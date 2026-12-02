@@ -21,6 +21,7 @@ use tokio::sync::watch;
 
 use crate::app::connections::ConnectionsModel;
 use crate::app::home::HomeModel;
+use crate::app::icons::IconsModel;
 use crate::app::logs::LogsModel;
 use crate::app::rules::RulesModel;
 use crate::app::sites::SitesModel;
@@ -240,6 +241,7 @@ pub struct Models {
     pub rules: Entity<RulesModel>,
     pub home: Entity<HomeModel>,
     pub sites: Entity<SitesModel>,
+    pub icons: Entity<IconsModel>,
 }
 
 impl Models {
@@ -264,6 +266,7 @@ impl Models {
             connections: ConnectionsModel::new(core, cx),
             rules: RulesModel::new(core, &run, cx),
             sites: SitesModel::new(cx),
+            icons: IconsModel::new(cx),
         }
     }
 }

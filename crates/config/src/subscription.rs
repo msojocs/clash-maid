@@ -149,7 +149,8 @@ pub fn parse_content_disposition(value: &str) -> Option<String> {
     (!stem.is_empty()).then(|| stem.to_owned())
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+/// 百分号解码，不认识的 `%` 原样保留
+pub fn percent_decode(s: &str) -> Vec<u8> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

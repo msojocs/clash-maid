@@ -21,7 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Render, ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div, px, size,
+    Task, Window, div, img, px, size,
 };
 use rust_i18n::t;
 
@@ -136,6 +136,7 @@ impl ProxiesPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
             cx.observe(&models.settings, |this, _, cx| this.invalidate(cx)),
+            cx.observe(&models.icons, |_, _, cx| cx.notify()),
         ];
         Self {
             fresh: None,
@@ -160,6 +161,18 @@ impl ProxiesPage {
     fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         cx.notify();
+    }
+
+    /// 重新排列后请求组图标，准备好时模型通知重绘
+    fn load_icons(&self, cx: &mut Context<Self>) {
+        if !models::settings(cx).ui.group_icons {
+            return;
+        }
+        let icons: Vec<String> = self.layout.groups.iter().filter_map(|g| g.group.icon.clone()).collect();
+        if !icons.is_empty() {
+            let model = app::models(cx).icons.clone();
+            model.update(cx, |model, cx| model.load(icons.iter().map(String::as_str), cx));
+        }
     }
 
     fn rebuild(&mut self, columns: u16, cx: &App) {
@@ -464,6 +477,8 @@ impl ProxiesPage {
         let tools = self.tools.get(&name);
         let sort = tools.map(|t| t.sort).unwrap_or_default();
         let filtering = tools.is_some_and(|t| t.filter.is_some());
+        let icons = app::models(cx).icons.read(cx);
+        let icon = group.group.icon.as_deref().filter(|_| settings.ui.group_icons).and_then(|icon| icons.path(icon));
         let count = if arranged.len() == group.members.len() {
             t!("proxies.nodes", n = group.members.len())
         } else {
@@ -483,6 +498,7 @@ impl ProxiesPage {
             .gap_2()
             .cursor_pointer()
             .child(Icon::from(if collapsed { Lucide::ChevronRight } else { Lucide::ChevronDown }).small())
+            .when_some(icon, |this, icon| this.child(img(icon).size_5().flex_shrink_0()))
             .child(div().flex_shrink_0().font_semibold().child(name.clone()))
             .child(Tag::secondary().small().child(group.group.kind.as_str().to_owned()))
             .when_some(group.group.now.clone(), |this, now| {
@@ -567,6 +583,7 @@ impl Render for ProxiesPage {
             let columns = self.columns(window, cx);
             if self.dirty || columns != self.layout.columns {
                 self.rebuild(columns, cx);
+                self.load_icons(cx);
             }
             if self.layout.groups.is_empty() {
                 empty(Lucide::Inbox, t!("proxies.empty"), None).into_any_element()

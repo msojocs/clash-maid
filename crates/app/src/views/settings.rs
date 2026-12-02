@@ -1251,6 +1251,11 @@ fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
         SettingGroup::new().items([
             SettingItem::new(t!("settings.appearance.proxy_columns").into_owned(), proxy_columns),
             SettingItem::new(
+                t!("settings.appearance.group_icons").into_owned(),
+                switch(|s| s.ui.group_icons, |s, v| s.ui.group_icons = v),
+            )
+            .description(t!("settings.appearance.group_icons_desc").into_owned()),
+            SettingItem::new(
                 t!("settings.appearance.traffic_graph").into_owned(),
                 switch(|s| s.ui.traffic_graph, |s, v| s.ui.traffic_graph = v),
             )

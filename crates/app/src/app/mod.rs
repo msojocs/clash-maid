@@ -6,6 +6,7 @@ pub mod cvr_import;
 pub mod effects;
 pub mod home;
 pub mod hotkeys;
+pub mod icons;
 pub mod logs;
 pub mod notify;
 pub mod rules;

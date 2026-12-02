@@ -31,7 +31,7 @@
 │   ├── providers/         #   proxy/rule provider 的缓存文件
 │   └── ui/                #   external-ui 面板
 ├── cores/                 # 用户升级的内核：stable/ alpha/ .staging/
-├── icons/                 # 代理组图标缓存
+├── icons/                 # 代理组图标缓存 group-<icon 的哈希>.<扩展名>，以及从 CVR 复制来的图标
 ├── themes/                # 自定义主题（GPUI Kit 的主题 JSON），修改后自动加载
 ├── logs/                  # app.log*、core.log*
 └── backups/               # 本地备份 zip；从 CVR 导入前的备份是目录 cvr-import-<时间>/

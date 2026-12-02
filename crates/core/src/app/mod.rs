@@ -34,6 +34,7 @@ use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDe
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::{CoreEvent, Notice, NoticeLevel};
+use crate::icons::{IconCache, IconDeps};
 use crate::ipinfo::IpInfo;
 use crate::logging::{self, CORE_LOG, FileSink, Limits};
 use crate::profiles::scheduler::{SchedulerDeps, UpdateScheduler};
@@ -101,6 +102,7 @@ struct Inner {
     sysproxy: SysProxyService,
     upgrader: Arc<CoreUpgrader>,
     sites: SiteTester,
+    icons: IconCache,
     booted: AtomicBool,
 }
 
@@ -256,6 +258,8 @@ impl AppCore {
             config: runtime.subscribe(),
             settings: stores.settings.clone(),
         });
+        let icons =
+            IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -275,6 +279,7 @@ impl AppCore {
                 sysproxy,
                 upgrader,
                 sites,
+                icons,
                 booted: AtomicBool::new(false),
             }),
         })
@@ -476,6 +481,12 @@ impl AppCore {
     pub fn ip_info(&self) -> CoreTask<IpInfo> {
         let sites = self.inner.sites.clone();
         CoreTask::spawn(&self.inner.rt, async move { sites.ip_info().await })
+    }
+
+    /// 代理组图标在本地缓存的文件，第一次用到时下载或解码
+    pub fn group_icon(&self, icon: String) -> CoreTask<PathBuf> {
+        let icons = self.inner.icons.clone();
+        CoreTask::spawn(&self.inner.rt, async move { icons.get(&icon).await })
     }
 
     /// 直接调用控制器 API（规则、provider、DNS 缓存等没有单独服务的功能）。内核不在运行时返回 `CoreNotRunning`。

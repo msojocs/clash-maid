@@ -1778,6 +1778,12 @@ settings:
     proxy_columns_auto:
       en: Auto
       zh-CN: 自动
+    group_icons:
+      en: Proxy group icons
+      zh-CN: 代理组图标
+    group_icons_desc:
+      en: Show the icon set by a group's icon field before its name. Icons are downloaded once and cached
+      zh-CN: 在组名前显示代理组 icon 字段指定的图标，下载一次后缓存在本地
     traffic_graph:
       en: Traffic graph
       zh-CN: 流量图

@@ -14,6 +14,8 @@ cg-mihomo.workspace = true
 cg-platform.workspace = true
 
 arc-swap.workspace = true
+# 代理组图标的 data URI
+base64.workspace = true
 bitflags.workspace = true
 chrono.workspace = true
 # 内核发行包：Linux 为 .gz，Windows 为 .zip（只需要解出单个文件，zip 自己解析）
