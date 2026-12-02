@@ -9,6 +9,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+arc-swap.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 futures.workspace = true

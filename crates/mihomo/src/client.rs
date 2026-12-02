@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use arc_swap::ArcSwap;
 use bytes::Bytes;
 use reqwest::{Method, RequestBuilder};
 use serde::Deserialize;
@@ -17,6 +18,7 @@ use crate::{
 };
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 重载配置时 mihomo 会同步加载 provider，可能很慢
 const RELOAD_TIMEOUT: Duration = Duration::from_secs(60);
 /// Geo 数据库更新、provider 更新与健康检查都要下载或逐个测速
@@ -54,23 +56,53 @@ impl DelayTest {
 }
 
 /// mihomo 控制器客户端。clone 开销很小，内部共享同一个连接池。
+///
+/// 所有克隆（包括 [`timed`](Self::timed) 派生的客户端）共享同一个控制器地址，
+/// [`retarget`](Self::retarget) 之后一起指向新地址：服务模式下控制器地址由服务决定。
 #[derive(Clone)]
 pub struct MihomoClient {
-    inner: Arc<Inner>,
+    target: Arc<ArcSwap<Target>>,
+    timeout: Duration,
 }
 
-struct Inner {
+struct Target {
     http: reqwest::Client,
     endpoint: Endpoint,
     base: Url,
-    timeout: Duration,
+}
+
+impl Target {
+    fn new(endpoint: Endpoint) -> Result<Self> {
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .user_agent(concat!("clash-gpui/", env!("CARGO_PKG_VERSION")));
+        let builder = match &endpoint {
+            #[cfg(unix)]
+            Endpoint::Unix(path) => builder.unix_socket(path.clone()),
+            #[cfg(windows)]
+            Endpoint::Pipe(name) => builder.windows_named_pipe(name.clone()),
+            Endpoint::Tcp { .. } => builder,
+        };
+        let http = builder.build()?;
+        let base = endpoint.http_base();
+        Ok(Self { http, endpoint, base })
+    }
+
+    /// 拼接路径。每一段都单独做百分号编码，组名和节点名里可能有 `/`、空格或 emoji。
+    fn url(&self, segments: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        url.path_segments_mut().expect("controller base url can be a base").pop_if_empty().extend(segments);
+        url
+    }
 }
 
 impl std::fmt::Debug for MihomoClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MihomoClient")
-            .field("endpoint", &self.inner.endpoint)
-            .field("timeout", &self.inner.timeout)
+            .field("endpoint", &self.target.load().endpoint)
+            .field("timeout", &self.timeout)
             .finish()
     }
 }
@@ -91,37 +123,35 @@ impl MihomoClient {
     }
 
     pub fn with_timeout(endpoint: Endpoint, timeout: Duration) -> Result<Self> {
-        let builder = reqwest::Client::builder()
-            .no_proxy()
-            .connect_timeout(timeout)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .user_agent(concat!("clash-gpui/", env!("CARGO_PKG_VERSION")));
-        let builder = match &endpoint {
-            #[cfg(unix)]
-            Endpoint::Unix(path) => builder.unix_socket(path.clone()),
-            #[cfg(windows)]
-            Endpoint::Pipe(name) => builder.windows_named_pipe(name.clone()),
-            Endpoint::Tcp { .. } => builder,
-        };
-        let http = builder.build()?;
-        let base = endpoint.http_base();
-        Ok(Self { inner: Arc::new(Inner { http, endpoint, base, timeout }) })
+        Ok(Self { target: Arc::new(ArcSwap::from_pointee(Target::new(endpoint)?)), timeout })
     }
 
-    pub fn endpoint(&self) -> &Endpoint {
-        &self.inner.endpoint
+    /// 默认超时不同、地址始终相同的客户端
+    pub fn timed(&self, timeout: Duration) -> Self {
+        Self { target: self.target.clone(), timeout }
     }
 
-    /// 拼接路径。每一段都单独做百分号编码，组名和节点名里可能有 `/`、空格或 emoji。
+    pub fn endpoint(&self) -> Endpoint {
+        self.target.load().endpoint.clone()
+    }
+
+    /// 改连另一个控制器。已经建立的 WebSocket 不受影响，由调用方重连
+    pub fn retarget(&self, endpoint: Endpoint) -> Result<()> {
+        if self.target.load().endpoint != endpoint {
+            self.target.store(Arc::new(Target::new(endpoint)?));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn url(&self, segments: &[&str]) -> Url {
-        let mut url = self.inner.base.clone();
-        url.path_segments_mut().expect("controller base url can be a base").pop_if_empty().extend(segments);
-        url
+        self.target.load().url(segments)
     }
 
     fn request(&self, method: Method, segments: &[&str]) -> RequestBuilder {
-        let mut req = self.inner.http.request(method, self.url(segments)).timeout(self.inner.timeout);
-        if let Some(secret) = self.inner.endpoint.secret() {
+        let target = self.target.load();
+        let mut req = target.http.request(method, target.url(segments)).timeout(self.timeout);
+        if let Some(secret) = target.endpoint.secret() {
             req = req.bearer_auth(secret);
         }
         req
@@ -300,32 +330,42 @@ impl MihomoClient {
 
     // ---- 流 ----
 
-    async fn stream<T: DeserializeOwned + Send + 'static>(&self, url: Url) -> Result<EventStream<T>> {
-        let ws = ws::connect(&self.inner.endpoint, url, self.inner.timeout).await?;
+    /// 地址和 URL 取自同一个目标，不会在 [`retarget`](Self::retarget) 的间隙里错配
+    async fn stream<T: DeserializeOwned + Send + 'static>(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<EventStream<T>> {
+        let (endpoint, url) = {
+            let target = self.target.load();
+            let mut url = target.url(segments);
+            if !query.is_empty() {
+                url.query_pairs_mut().extend_pairs(query);
+            }
+            (target.endpoint.clone(), url)
+        };
+        let ws = ws::connect(&endpoint, url, self.timeout).await?;
         Ok(ws::json_stream(ws))
     }
 
     /// 每秒一条
     pub async fn traffic(&self) -> Result<EventStream<Traffic>> {
-        self.stream(self.url(&["traffic"])).await
+        self.stream(&["traffic"], &[]).await
     }
 
     /// 每秒一条；mihomo 发送的第一条固定为 0
     pub async fn memory(&self) -> Result<EventStream<Memory>> {
-        self.stream(self.url(&["memory"])).await
+        self.stream(&["memory"], &[]).await
     }
 
     pub async fn connections_stream(&self, interval: Duration) -> Result<EventStream<ConnectionsSnapshot>> {
-        let mut url = self.url(&["connections"]);
-        url.query_pairs_mut().append_pair("interval", &interval.as_millis().max(1).to_string());
-        self.stream(url).await
+        let interval = interval.as_millis().max(1).to_string();
+        self.stream(&["connections"], &[("interval", &interval)]).await
     }
 
     /// 只推送不低于 `level` 的日志
     pub async fn logs(&self, level: LogLevel) -> Result<EventStream<LogMessage>> {
-        let mut url = self.url(&["logs"]);
-        url.query_pairs_mut().append_pair("level", level.as_str());
-        self.stream(url).await
+        self.stream(&["logs"], &[("level", level.as_str())]).await
     }
 }
 
@@ -368,6 +408,17 @@ mod tests {
         assert_eq!(c.url(&["version"]).as_str(), "http://example.com/api/version");
         let c = tcp_client("http://example.com/api");
         assert_eq!(c.url(&["version"]).as_str(), "http://example.com/api/version");
+    }
+
+    #[test]
+    fn clones_follow_retarget() {
+        let c = tcp_client("http://127.0.0.1:9097");
+        let quick = c.timed(Duration::from_secs(1));
+        let other = Endpoint::Tcp { base: Url::parse("http://127.0.0.1:9098").unwrap(), secret: None };
+        c.retarget(other.clone()).unwrap();
+        assert_eq!(quick.endpoint(), other);
+        assert_eq!(quick.url(&["version"]).as_str(), "http://127.0.0.1:9098/version");
+        assert_eq!(quick.timeout, Duration::from_secs(1));
     }
 
     #[test]

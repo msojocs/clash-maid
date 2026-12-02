@@ -1126,6 +1126,7 @@ dependencies = [
 name = "cg-mihomo"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "bytes",
  "chrono",
  "futures",

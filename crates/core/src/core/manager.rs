@@ -176,7 +176,7 @@ impl CoreManager {
         let _guard = rt.enter();
         let endpoint = deps.controller.endpoint().clone();
         let client = MihomoClient::new(endpoint.clone())?;
-        let probe = MihomoClient::with_timeout(endpoint.clone(), PROBE_TIMEOUT)?;
+        let probe = client.timed(PROBE_TIMEOUT);
         let tun_capable = deps.is_elevated;
         let initial = RunState {
             core: CoreState::Stopped,

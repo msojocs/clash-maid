@@ -202,8 +202,7 @@ pub enum Endpoint {
 }
 
 pub struct MihomoClient {
-    http: reqwest::Client,          // 由 Endpoint 构建：.unix_socket(p) / .windows_named_pipe(n) / 普通客户端
-    endpoint: Endpoint,
+    target: Arc<ArcSwap<Target>>,   // Target { http, endpoint }：http 由 Endpoint 构建（.unix_socket(p) / .windows_named_pipe(n) / 普通客户端）
     timeout: Duration,              // 默认 5 秒；测速请求单独指定
 }
 ```
@@ -211,7 +210,7 @@ pub struct MihomoClient {
 - HTTP 请求的 URL 统一写成 `http://localhost/<path>`，由 reqwest 的连接器决定实际传输方式。
 - 路径中的组名和节点名必须做百分号编码，因为它们可能含有 emoji、空格或 `/`。
 - WebSocket：先按 `Endpoint` 建立底层流（`tokio::net::UnixStream` 或 `tokio::net::windows::named_pipe::ClientOptions::open`），再用 `tokio_tungstenite::client_async("ws://localhost/<path>", stream)` 握手。命名管道忙时（`ERROR_PIPE_BUSY`）重试，最多 1 秒。
-- `MihomoClient` 可以 clone，内部用 `Arc`。控制器地址改变时，由 `StreamHub` 和 `CoreManager` 换上新的实例（`ArcSwap<MihomoClient>`）。
+- `MihomoClient` 可以 clone，所有克隆共享同一个 `Target`。控制器地址改变时（切换到服务模式或回到 Sidecar），CoreManager 调用 `retarget(endpoint)`，所有持有克隆的模块随之改用新地址；已经建立的 WebSocket 在内核离开 Running 时由 `StreamHub` 断开，之后按新地址重连。
 
 ### 8.2 接口
 
