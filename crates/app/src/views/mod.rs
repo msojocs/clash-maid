@@ -2,6 +2,7 @@
 
 mod common;
 mod connections;
+mod dns_dialog;
 mod group_form;
 mod home;
 mod logs;

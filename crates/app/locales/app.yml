@@ -200,6 +200,53 @@ dns:
   confirm_changed_desc:
     en: The DNS settings of the current profile changed since you last allowed the override. Allow it again?
     zh-CN: 当前订阅的 DNS 设置在上次确认之后发生了变化。是否仍然覆写？
+  title:
+    en: DNS Override
+    zh-CN: DNS 覆写
+  hint:
+    en: Empty fields keep the profile's own settings. Keys not in the form are kept as they are.
+    zh-CN: 留空的字段沿用订阅自己的设置；表单之外的键原样保留。
+  view_form:
+    en: Form
+    zh-CN: 表单
+  inherit:
+    en: From profile
+    zh-CN: 沿用订阅
+  group:
+    general:
+      en: General
+      zh-CN: 常规
+    servers:
+      en: Nameservers (one per line)
+      zh-CN: 服务器（每行一个）
+    fallback_filter:
+      en: Fallback filter
+      zh-CN: Fallback 过滤
+    domains:
+      en: Domains
+      zh-CN: 域名
+  desc:
+    nameserver-policy:
+      en: "One per line: domain or geosite = server, server"
+      zh-CN: 每行一条：域名或 geosite = 服务器, 服务器
+    hosts:
+      en: "One per line: domain = address, address. Replaces the profile's hosts as a whole, even when empty"
+      zh-CN: 每行一条：域名 = 地址, 地址。整体替换订阅的 hosts，留空也会替换
+  line_invalid:
+    en: "%{key}: line %{line} is not in the form “key = value, value”"
+    zh-CN: "%{key}：第 %{line} 行不是“键 = 值, 值”的格式"
+  yaml_error:
+    en: "Invalid YAML: %{error}"
+    zh-CN: YAML 格式错误：%{error}
+  unknown_key:
+    en: "Only dns and hosts can be set here, found: %{key}"
+    zh-CN: 这里只能设置 dns 和 hosts，发现：%{key}
+  not_mapping:
+    en: "%{key} must be a mapping"
+    zh-CN: "%{key} 必须是映射"
+  form_unsupported:
+    en: Some values cannot be shown in the form, edit them as YAML
+    zh-CN: 有些值无法在表单中显示，请在 YAML 中编辑
 
 proxies:
   test_all:
@@ -1291,6 +1338,43 @@ settings:
     groups_hidden:
       en: Hidden
       zh-CN: 不显示
+  dns:
+    title:
+      en: DNS
+      zh-CN: DNS
+    override:
+      en: DNS override
+      zh-CN: DNS 覆写
+    override_desc:
+      en: Replace the profile's DNS settings with the ones below
+      zh-CN: 用下面的 DNS 配置替换订阅中的 DNS 设置
+    config:
+      en: DNS config
+      zh-CN: DNS 配置
+    config_empty:
+      en: Not set, the profile's settings are used
+      zh-CN: 未设置，沿用订阅
+    status:
+      en: Current profile
+      zh-CN: 当前订阅
+    status_disabled:
+      en: Override is off
+      zh-CN: 没有开启覆写
+    status_applied:
+      en: Overridden
+      zh-CN: 已覆写
+    status_pending:
+      en: The profile has its own DNS settings, which are kept until you confirm the override
+      zh-CN: 订阅带有自己的 DNS 设置，确认之后才会覆写
+    status_changed:
+      en: The profile's DNS settings changed since your last confirmation, so they are kept until you confirm again
+      zh-CN: 订阅的 DNS 设置在上次确认后发生了变化，再次确认之后才会覆写
+    status_unknown:
+      en: The runtime config has not been generated yet
+      zh-CN: 运行配置还未生成
+    confirm:
+      en: Override
+      zh-CN: 确认覆写
   latency:
     title:
       en: Latency Test

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::{AppSettings, ClashBase, Profiles, Uid};
+use cg_config::{AppSettings, ClashBase, DnsConfig, Profiles, Uid};
 use cg_core::core::manager::RunState;
 use cg_core::profiles::TaskStatus;
 use cg_core::proxies::{DelayMap, ProxyView};
@@ -209,6 +209,8 @@ impl<T: Store> Synced<T> {
 pub struct Models {
     pub settings: Entity<Synced<AppSettings>>,
     pub base: Entity<Synced<ClashBase>>,
+    /// DNS 覆写的配置（dns.yaml）
+    pub dns: Entity<Live<Arc<DnsConfig>>>,
     pub run: Entity<Live<Arc<RunState>>>,
     pub profiles: Entity<Live<Arc<Profiles>>>,
     pub profile_status: Entity<Live<Arc<HashMap<Uid, TaskStatus>>>>,
@@ -233,6 +235,7 @@ impl Models {
         Self {
             settings: Synced::new(core.clone(), core.settings(), cx),
             base: Synced::new(core.clone(), core.base(), cx),
+            dns: Live::new(core.dns(), cx),
             run: run.clone(),
             profiles: Live::new(core.profiles().subscribe(), cx),
             profile_status: Live::new(core.profiles().status(), cx),

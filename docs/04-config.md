@@ -267,10 +267,15 @@ function main(config, profileName) {
 
 ## 7. DNS 覆写
 
-- `dns.yaml` 包含两个键：`dns`（mihomo 的 dns 配置）和 `hosts`。设置页提供可视化编辑器（DNS 服务器列表、fake-ip、fallback-filter、nameserver-policy），也提供 YAML 编辑。
+- `dns.yaml` 包含两个键：`dns`（mihomo 的 dns 配置）和 `hosts`。设置页的“DNS”中有覆写开关、配置摘要，以及当前订阅的覆写状态。
+- 编辑对话框有表单和 YAML 两种视图，切换时互相带上尚未保存的修改：
+  - 表单分为常规（开关、`enhanced-mode`、`fake-ip-range`、`listen` 等）、服务器列表、fallback-filter、域名（`fake-ip-filter`、`nameserver-policy`、`hosts`）四组。开关是“沿用订阅 / true / false”的下拉框；列表每行一项；`nameserver-policy` 和 `hosts` 每行一条“键 = 值, 值”，只有一个值时写成字符串。
+  - 表单中留空的字段不写入，沿用订阅自己的设置；表单之外的键原样保留。
+  - 有表单表示不了的值（例如列表中有非字符串、下拉框中没有的取值）时，只能用 YAML 编辑，打开时直接进入 YAML 视图。YAML 中只能有 `dns` 和 `hosts` 两个映射。
+  - 保存时，覆写生效的情况下会重新生成并校验运行配置，失败则不保存，对话框保持打开并显示内核的错误。“恢复默认”填入默认配置，保存后才生效。
 - 是否覆写有一个总开关（`dns.enable_override`），但还需要**按订阅确认**：
   - 如果订阅自己定义了 `nameserver-policy`、`proxy-server-nameserver` 或 `proxy-server-nameserver-policy`，覆写可能会把它们清掉，导致订阅失效。
-  - 因此遇到这类订阅时，先弹窗请用户确认，并记录指纹 `sha256(uid ‖ 0x00 ‖ 规范化 JSON(这三个字段))`。
+  - 因此遇到这类订阅时，先弹窗请用户确认，并记录指纹 `sha256(uid ‖ 0x00 ‖ 规范化 JSON(这三个字段))`。弹窗中取消后，也可以在设置页的当前订阅状态处确认。
   - 订阅更新后如果这些字段变了，指纹就对不上，该订阅的覆写自动失效，直到用户再次确认，同时给出提示。
   - 以上逻辑与 CVR 的 `DnsOverrideState` 一致。
 - 合并语义：`dns` 浅合并，`hosts` 整体替换。开启 IPv6 且使用 fake-ip 时，自动补全 `fake-ip-range6`。

@@ -4,8 +4,9 @@
 
 use std::path::PathBuf;
 
+use cg_config::enhance::DnsOverrideState;
 use cg_config::settings::{CloseBehavior, CoreChannel, DEFAULT_PAC, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
-use cg_config::{AppSettings, ClashBase};
+use cg_config::{AppSettings, ClashBase, DnsConfig};
 use cg_core::core::manager::CoreState;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
 use cg_core::settings::Timing;
@@ -22,7 +23,9 @@ use gpui_kit::{
     App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
+use serde_yaml_ng::Value;
 
+use super::dns_dialog;
 use super::text_dialog::TextDialog;
 use crate::app::{self, notify};
 use crate::command::Command;
@@ -71,6 +74,8 @@ impl SettingsPage {
         let subscriptions = vec![
             cx.observe(&models.settings, |_, _, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
+            cx.observe(&models.dns, |_, _, cx| cx.notify()),
+            cx.observe(&models.runtime, |_, _, cx| cx.notify()),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
@@ -104,6 +109,7 @@ impl Render for SettingsPage {
             general_page(),
             sysproxy_page(cx),
             core_page(cx),
+            dns_page(cx),
             tray_page(),
             latency_page(),
             about_page(cx),
@@ -432,6 +438,80 @@ fn upgrade_item(cx: &App) -> SettingItem {
 fn current_update(cx: &App) -> Option<&CoreUpdate> {
     let channel = models::settings(cx).core.channel;
     app::models(cx).upgrade.read(cx).update().filter(|u| u.channel == channel)
+}
+
+/// DNS 覆写（docs/04-config.md §7）
+fn dns_page(cx: &App) -> SettingPage {
+    let enabled = models::settings(cx).dns.enable_override;
+    let config = app::models(cx).dns.read(cx).get().clone();
+    let runtime = app::models(cx).runtime.read(cx).get().clone();
+    let status = match runtime.as_deref().map(|r| &r.dns_override) {
+        _ if !enabled => t!("settings.dns.status_disabled"),
+        Some(DnsOverrideState::Applied) => t!("settings.dns.status_applied"),
+        Some(DnsOverrideState::NeedsConfirmation { previously_confirmed: false, .. }) => {
+            t!("settings.dns.status_pending")
+        }
+        Some(DnsOverrideState::NeedsConfirmation { previously_confirmed: true, .. }) => {
+            t!("settings.dns.status_changed")
+        }
+        // 运行配置还没按新的设置重新生成
+        Some(DnsOverrideState::Disabled) | None => t!("settings.dns.status_unknown"),
+    };
+    let confirm = SettingField::render(|options, _, cx| {
+        let Some(pending) = pending_dns_confirmation(cx) else { return div().into_any_element() };
+        Button::new("confirm-dns")
+            .small()
+            .outline()
+            .label(SharedString::from(t!("settings.dns.confirm")))
+            .disabled(options.is_disabled())
+            .on_click(move |_, _, cx| {
+                let (uid, fingerprint) = pending.clone();
+                models::update_settings(cx, Timing::Immediate, move |s| {
+                    s.dns.confirmed.insert(uid.clone(), fingerprint.clone());
+                });
+            })
+            .into_any_element()
+    });
+    SettingPage::new(t!("settings.dns.title").into_owned()).icon(Icon::from(Lucide::Network)).group(
+        SettingGroup::new().items([
+            SettingItem::new(
+                t!("settings.dns.override").into_owned(),
+                switch(|s| s.dns.enable_override, |s, v| s.dns.enable_override = v),
+            )
+            .description(t!("settings.dns.override_desc").into_owned()),
+            SettingItem::new(t!("settings.dns.config").into_owned(), edit_button("edit-dns", dns_dialog::open))
+                .description(dns_summary(&config)),
+            SettingItem::new(t!("settings.dns.status").into_owned(), confirm)
+                .description(status.into_owned())
+                .disabled(!enabled),
+        ]),
+    )
+}
+
+/// 当前订阅等待确认的 uid 和指纹
+fn pending_dns_confirmation(cx: &App) -> Option<(String, String)> {
+    let runtime = app::models(cx).runtime.read(cx).get().clone()?;
+    let DnsOverrideState::NeedsConfirmation { fingerprint, .. } = &runtime.dns_override else { return None };
+    Some((runtime.profile_uid.as_ref()?.to_string(), fingerprint.clone()))
+}
+
+/// 描述里显示模式和前几个 nameserver
+fn dns_summary(config: &DnsConfig) -> String {
+    const SHOWN: usize = 2;
+    let mut parts = Vec::new();
+    if let Some(mode) = config.dns.get("enhanced-mode").and_then(Value::as_str) {
+        parts.push(mode.to_owned());
+    }
+    if let Some(servers) = config.dns.get("nameserver").and_then(Value::as_sequence) {
+        let mut shown: Vec<&str> = servers.iter().filter_map(Value::as_str).take(SHOWN).collect();
+        if servers.len() > SHOWN {
+            shown.push("…");
+        }
+        if !shown.is_empty() {
+            parts.push(shown.join(", "));
+        }
+    }
+    if parts.is_empty() { t!("settings.dns.config_empty").into_owned() } else { parts.join(" · ") }
 }
 
 fn tray_page() -> SettingPage {
