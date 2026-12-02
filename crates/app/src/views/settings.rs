@@ -2,7 +2,7 @@
 //!
 //! 设置组件按位置保存输入框的状态，所以每组的条目固定不变，不可用的条目用 `disabled` 表示。
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -12,13 +12,14 @@ use cg_config::settings::{
     CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, GeneralSettings, LogLevel,
     Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
 };
-use cg_config::{AppSettings, ClashBase, DnsConfig};
+use cg_config::{AppSettings, ClashBase, DnsConfig, yaml};
 use cg_core::core::manager::{CoreState, ServiceHealth};
 use cg_core::core::service_admin::ServiceAction;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
+use cg_core::{CoreError, CoreTask, ErrorKind};
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -42,7 +43,7 @@ use rust_i18n::t;
 use serde_yaml_ng::Value;
 
 use super::dns_dialog;
-use super::text_dialog::TextDialog;
+use super::text_dialog::{Preset, TextDialog};
 use crate::app::hotkeys::{self, Hotkeys, Unavailable};
 use crate::app::{self, notify, service};
 use crate::command::Command;
@@ -541,7 +542,235 @@ fn tun_page(cx: &App) -> SettingPage {
         )
         .description(tun_desc.into_owned())
         .disabled(tun_disabled)]),
+        tun_options_group(cx),
     ])
+}
+
+/// 协议栈、路由、DNS 劫持等，写在 clash-base 的 `tun` 下，订阅改不了（docs/07-platform.md §3）。
+/// 没有设置的项按内核的默认值显示
+fn tun_options_group(cx: &App) -> SettingGroup {
+    let base = models::base(cx);
+    let auto_route = tun_value(&base, "auto-route").and_then(Value::as_bool).unwrap_or(true);
+    let hijack = match tun_value(&base, "dns-hijack") {
+        None => t!("settings.tun.unset").into_owned(),
+        Some(_) => list_summary(&tun_list(&base, "dns-hijack"), t!("settings.tun.dns_hijack_none").into_owned()),
+    };
+    let exclude =
+        list_summary(&tun_list(&base, "route-exclude-address"), t!("settings.tun.route_exclude_none").into_owned());
+    let strict_desc =
+        if cfg!(windows) { t!("settings.tun.strict_route_desc_windows") } else { t!("settings.tun.strict_route_desc") };
+    let stack = SettingField::dropdown(
+        TUN_STACKS.iter().map(|(value, label)| (SharedString::from(*value), SharedString::from(*label))).collect(),
+        |cx| {
+            let base = models::base(cx);
+            tun_value(&base, "stack").and_then(Value::as_str).unwrap_or("gvisor").to_ascii_lowercase().into()
+        },
+        |value, cx| models::update_base(cx, Timing::Immediate, tun_edit("stack", Some(value.to_string().into()))),
+    );
+    SettingGroup::new().title(t!("settings.tun.group_options").into_owned()).items([
+        SettingItem::new(t!("settings.tun.stack").into_owned(), stack)
+            .description(t!("settings.tun.stack_desc").into_owned()),
+        SettingItem::new(t!("settings.tun.device").into_owned(), tun_device_field())
+            .description(t!("settings.tun.device_desc").into_owned()),
+        SettingItem::new(t!("settings.tun.auto_route").into_owned(), tun_switch("auto-route", true))
+            .description(t!("settings.tun.auto_route_desc").into_owned()),
+        SettingItem::new(t!("settings.tun.strict_route").into_owned(), tun_switch("strict-route", false))
+            .description(strict_desc.into_owned())
+            .disabled(!auto_route),
+        SettingItem::new(
+            t!("settings.tun.auto_detect_interface").into_owned(),
+            tun_switch("auto-detect-interface", true),
+        )
+        .description(t!("settings.tun.auto_detect_interface_desc").into_owned()),
+        SettingItem::new(t!("settings.tun.dns_hijack").into_owned(), edit_button("edit-dns-hijack", edit_dns_hijack))
+            .description(hijack),
+        SettingItem::new(t!("settings.tun.mtu").into_owned(), tun_mtu_field())
+            .description(t!("settings.tun.mtu_desc", min = TUN_MTU.start(), max = TUN_MTU.end()).into_owned()),
+        SettingItem::new(
+            t!("settings.tun.route_exclude").into_owned(),
+            edit_button("edit-route-exclude", edit_route_exclude),
+        )
+        .description(exclude)
+        .disabled(!auto_route),
+    ])
+}
+
+/// mihomo 的协议栈，大小写不敏感
+const TUN_STACKS: [(&str, &str); 3] = [("mixed", "Mixed"), ("gvisor", "gVisor"), ("system", "System")];
+/// IPv6 要求至少 1280
+const TUN_MTU: std::ops::RangeInclusive<u32> = 1280..=65535;
+/// mihomo 没有设置 MTU 时用的值
+const TUN_DEFAULT_MTU: u64 = 9000;
+/// Linux 的网卡名最长 15 字节
+const TUN_DEVICE_MAX: usize = 15;
+
+fn tun_value<'a>(base: &'a ClashBase, key: &str) -> Option<&'a Value> {
+    base.get("tun").and_then(Value::as_mapping).and_then(|tun| tun.get(key))
+}
+
+fn tun_list(base: &ClashBase, key: &str) -> Vec<String> {
+    let items = tun_value(base, key).and_then(Value::as_sequence).map(Vec::as_slice).unwrap_or_default();
+    items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// 改 clash-base 里 `tun` 下的一项，`None` 删除
+fn tun_edit(key: &'static str, value: Option<Value>) -> impl Fn(&mut ClashBase) + Send + Sync + 'static {
+    move |b| {
+        let tun = yaml::mapping_mut(&mut b.0, "tun");
+        match value.clone() {
+            Some(value) => {
+                tun.insert(key.into(), value);
+            }
+            None => {
+                tun.shift_remove(key);
+            }
+        }
+    }
+}
+
+fn tun_switch(key: &'static str, default: bool) -> SettingField<bool> {
+    SettingField::switch(
+        move |cx| tun_value(&models::base(cx), key).and_then(Value::as_bool).unwrap_or(default),
+        move |value, cx| models::update_base(cx, Timing::Immediate, tun_edit(key, Some(value.into()))),
+    )
+}
+
+/// 留空删除，由内核决定
+fn tun_device_field() -> SettingField<SharedString> {
+    SettingField::render(|options, window, cx| {
+        let value = tun_value(&models::base(cx), "device").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let input = CommitInput {
+            key: "tun-device".into(),
+            value: value.into(),
+            live: false,
+            normalize: |text| {
+                let text = text.trim();
+                valid_device(text).then(|| text.to_owned().into())
+            },
+        }
+        .build(
+            window,
+            cx,
+            |input| input.placeholder(t!("settings.tun.device_auto").into_owned()),
+            |value, cx| {
+                let device = (!value.is_empty()).then(|| Value::from(value.to_string()));
+                models::update_base(cx, Timing::Immediate, tun_edit("device", device));
+            },
+        );
+        Input::new(&input).with_size(options.size()).w_40().disabled(options.is_disabled())
+    })
+}
+
+fn valid_device(name: &str) -> bool {
+    name.len() <= TUN_DEVICE_MAX && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+
+fn tun_mtu_field() -> SettingField<SharedString> {
+    SettingField::render(|options, window, cx| {
+        let mtu = tun_value(&models::base(cx), "mtu").and_then(Value::as_u64).unwrap_or(TUN_DEFAULT_MTU);
+        let input = CommitInput {
+            key: "tun-mtu".into(),
+            value: mtu.to_string().into(),
+            live: true,
+            normalize: |text| {
+                text.trim().parse::<u32>().ok().filter(|m| TUN_MTU.contains(m)).map(|m| m.to_string().into())
+            },
+        }
+        .build(
+            window,
+            cx,
+            |input| input.step(1.0).min(f64::from(*TUN_MTU.start())).max(f64::from(*TUN_MTU.end())),
+            |value, cx| {
+                if let Ok(mtu) = value.parse::<u32>() {
+                    models::update_base_text(cx, tun_edit("mtu", Some(mtu.into())));
+                }
+            },
+        );
+        NumberInput::new(&input).with_size(options.size()).w_32().disabled(options.is_disabled())
+    })
+}
+
+/// 列表为空时不劫持，和没有设置（内核默认劫持）不同，所以保存空列表
+fn edit_dns_hijack(window: &mut Window, cx: &mut App) {
+    TextDialog::new(t!("settings.tun.dns_hijack"), tun_list(&models::base(cx), "dns-hijack").join("\n"))
+        .hint(t!("settings.tun.dns_hijack_hint"))
+        .default_text("any:53")
+        .validate(|text, cx| check_lines(&text, valid_hijack, "settings.tun.invalid_hijack", cx))
+        .on_save(|text, cx| {
+            let list = lines(&text).into_iter().map(Value::from).collect();
+            models::update_base(cx, Timing::Immediate, tun_edit("dns-hijack", Some(Value::Sequence(list))));
+        })
+        .open(window, cx);
+}
+
+/// `[tcp://|udp://]地址:端口`，地址可以写 any
+fn valid_hijack(text: &str) -> bool {
+    let addr = text.strip_prefix("tcp://").or_else(|| text.strip_prefix("udp://")).unwrap_or(text);
+    let addr = match addr.strip_prefix("any:") {
+        Some(port) => format!("0.0.0.0:{port}"),
+        None => addr.to_owned(),
+    };
+    addr.parse::<SocketAddr>().is_ok_and(|a| a.port() != 0)
+}
+
+fn edit_route_exclude(window: &mut Window, cx: &mut App) {
+    let list = tun_list(&models::base(cx), "route-exclude-address");
+    TextDialog::new(t!("settings.tun.route_exclude"), list.join("\n"))
+        .hint(t!("settings.tun.route_exclude_hint"))
+        .presets(route_exclude_presets())
+        .validate(|text, cx| check_lines(&text, |line| parse_cidr(line).is_some(), "settings.tun.invalid_cidr", cx))
+        .on_save(|text, cx| {
+            let list = cidr_list(&text);
+            let value = (!list.is_empty()).then(|| Value::Sequence(list.into_iter().map(Value::from).collect()));
+            models::update_base(cx, Timing::Immediate, tun_edit("route-exclude-address", value));
+        })
+        .open(window, cx);
+}
+
+/// 常见的会被 auto-route 影响的网段（docs/07-platform.md §3）
+fn route_exclude_presets() -> Vec<Preset> {
+    let mut presets = vec![
+        Preset { label: "Docker".into(), lines: vec!["172.17.0.0/16".into()] },
+        Preset { label: "Tailscale".into(), lines: vec!["100.64.0.0/10".into(), "fd7a:115c:a1e0::/48".into()] },
+    ];
+    let lan = cg_platform::net::lan_ipv4_networks();
+    if !lan.is_empty() {
+        presets.push(Preset { label: t!("settings.tun.preset_lan").into_owned().into(), lines: lan });
+    }
+    presets
+}
+
+/// `地址/前缀`；单个地址补上 /32 或 /128
+fn parse_cidr(text: &str) -> Option<String> {
+    let (ip, prefix) = match text.split_once('/') {
+        Some((ip, prefix)) if prefix.bytes().all(|b| b.is_ascii_digit()) => (ip, Some(prefix.parse::<u8>().ok()?)),
+        Some(_) => return None,
+        None => (text, None),
+    };
+    let ip: IpAddr = ip.parse().ok()?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let prefix = prefix.unwrap_or(max);
+    (prefix <= max).then(|| format!("{ip}/{prefix}"))
+}
+
+/// 每行一个网段，规范写法后去掉重复，跳过不合法的行
+fn cidr_list(text: &str) -> Vec<String> {
+    let mut list: Vec<String> = Vec::new();
+    for cidr in lines(text).iter().filter_map(|line| parse_cidr(line)) {
+        if !list.contains(&cidr) {
+            list.push(cidr);
+        }
+    }
+    list
+}
+
+/// 每行都合法时通过，否则指出第一个不合法的行。`error` 是带 `line` 参数的翻译键
+fn check_lines(text: &str, valid: fn(&str) -> bool, error: &str, cx: &App) -> CoreTask<()> {
+    let result = match lines(text).into_iter().find(|line| !valid(line)) {
+        None => Ok(()),
+        Some(line) => Err(CoreError::new(ErrorKind::Settings, t!(error, line = line).into_owned())),
+    };
+    CoreTask::ready(app::core(cx).rt(), result)
 }
 
 /// 服务状态的主要操作（安装、更新、授权、修复）和重新检查
@@ -1774,5 +2003,47 @@ mod tests {
     fn splits_lines() {
         assert_eq!(lines(" a \n\nb\na\n"), ["a", "b"]);
         assert!(lines("\n  \n").is_empty());
+    }
+
+    #[test]
+    fn tun_values() {
+        assert!(valid_device(""));
+        assert!(valid_device("Meta-0.tun_1"));
+        assert!(!valid_device("tun 0"));
+        assert!(!valid_device("a-very-long-name"));
+
+        for ok in ["any:53", "tcp://any:53", "udp://198.18.0.2:53", "0.0.0.0:5353", "[::]:53"] {
+            assert!(valid_hijack(ok), "{ok}");
+        }
+        for bad in ["any", "any:0", "dns://any:53", "example.com:53", "1.2.3.4:65536", "::1:53"] {
+            assert!(!valid_hijack(bad), "{bad}");
+        }
+
+        assert_eq!(parse_cidr("192.168.0.0/16").as_deref(), Some("192.168.0.0/16"));
+        assert_eq!(parse_cidr("10.0.0.1").as_deref(), Some("10.0.0.1/32"));
+        assert_eq!(parse_cidr("fd00:0::1").as_deref(), Some("fd00::1/128"));
+        assert_eq!(parse_cidr("fd7a:115c:a1e0::/48").as_deref(), Some("fd7a:115c:a1e0::/48"));
+        for bad in ["10.0.0.0/33", "::/129", "10.0.0.0/+8", "10.0.0.0/", "10.0.0/8", "localhost"] {
+            assert_eq!(parse_cidr(bad), None, "{bad}");
+        }
+        assert_eq!(cidr_list("10.0.0.1\n10.0.0.1/32\nbad\n172.17.0.0/16\n"), ["10.0.0.1/32", "172.17.0.0/16"]);
+    }
+
+    #[test]
+    fn tun_edits() {
+        let mut base = ClashBase::default();
+        tun_edit("device", Some("Meta".into()))(&mut base);
+        assert_eq!(tun_value(&base, "device").and_then(Value::as_str), Some("Meta"));
+        tun_edit("device", None)(&mut base);
+        assert_eq!(tun_value(&base, "device"), None);
+        tun_edit("dns-hijack", Some(Value::Sequence(Vec::new())))(&mut base);
+        assert!(tun_list(&base, "dns-hijack").is_empty());
+        assert!(tun_value(&base, "dns-hijack").is_some());
+        assert_eq!(tun_list(&ClashBase::default(), "dns-hijack"), ["any:53"]);
+
+        // tun 不是 Mapping 时换成新的
+        base.0.insert("tun".into(), Value::Null);
+        tun_edit("mtu", Some(1400u32.into()))(&mut base);
+        assert_eq!(tun_value(&base, "mtu").and_then(Value::as_u64), Some(1400));
     }
 }

@@ -43,8 +43,16 @@ pub struct TextDialog {
     validate: Option<Validate>,
     apply: Option<Apply>,
     action: Option<(SharedString, Lucide, Action)>,
+    presets: Vec<Preset>,
     large: bool,
     readonly: bool,
+}
+
+/// 编辑框上方的按钮：把这几行加到列表里，已有的不重复
+#[derive(Clone)]
+pub struct Preset {
+    pub label: SharedString,
+    pub lines: Vec<String>,
 }
 
 impl TextDialog {
@@ -58,6 +66,7 @@ impl TextDialog {
             validate: None,
             apply: None,
             action: None,
+            presets: Vec::new(),
             large: false,
             readonly: false,
         }
@@ -97,6 +106,11 @@ impl TextDialog {
         run: impl Fn(String, &mut Window, &mut App) -> Task<()> + 'static,
     ) -> Self {
         self.action = Some((label.into(), icon, Rc::new(run)));
+        self
+    }
+
+    pub fn presets(mut self, presets: Vec<Preset>) -> Self {
+        self.presets = presets;
         self
     }
 
@@ -143,6 +157,7 @@ struct DialogView {
     validate: Option<Rc<Validate>>,
     apply: Option<Rc<Apply>>,
     action: Option<(SharedString, Lucide, Action)>,
+    presets: Vec<Preset>,
     saving: Option<Task<()>>,
     running: Option<Task<()>>,
     error: Option<SharedString>,
@@ -170,6 +185,7 @@ impl DialogView {
             validate: options.validate.map(Rc::new),
             apply: options.apply.map(Rc::new),
             action: options.action,
+            presets: options.presets,
             saving: None,
             running: None,
             error: None,
@@ -227,6 +243,23 @@ impl DialogView {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    fn add_preset(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(preset) = self.presets.get(ix).filter(|_| !self.locked) else { return };
+        let mut text = self.editor.read(cx).value().to_string();
+        let present: Vec<String> = text.lines().map(|l| l.trim().to_owned()).collect();
+        for line in &preset.lines {
+            if present.contains(line) {
+                continue;
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(line);
+        }
+        self.editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
         cx.notify();
     }
 
@@ -297,6 +330,19 @@ impl Render for DialogView {
             .gap_3()
             .when_some(self.hint.clone(), |this, hint| {
                 this.child(div().text_sm().text_color(theme.muted_foreground).child(hint))
+            })
+            .when(!self.presets.is_empty() && !self.readonly, |this| {
+                let buttons = self.presets.iter().enumerate().map(|(ix, preset)| {
+                    Button::new(("preset", ix))
+                        .xsmall()
+                        .outline()
+                        .icon(Icon::from(Lucide::Plus))
+                        .label(preset.label.clone())
+                        .tooltip(SharedString::from(preset.lines.join("\n")))
+                        .disabled(saving || locked)
+                        .on_click(cx.listener(move |this, _, window, cx| this.add_preset(ix, window, cx)))
+                });
+                this.child(h_flex().gap_2().flex_wrap().children(buttons))
             })
             .when(locked, |this| {
                 this.child(

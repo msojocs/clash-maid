@@ -1712,6 +1712,81 @@ settings:
     needs_service:
       en: Needs the system service, which you will be asked to install
       zh-CN: 需要系统服务，打开时会提示安装
+    group_options:
+      en: Options
+      zh-CN: 选项
+    unset:
+      en: Not set; decided by the profile or the kernel
+      zh-CN: 未设置，由订阅或内核决定
+    stack:
+      en: Network stack
+      zh-CN: 协议栈
+    stack_desc:
+      en: System is the fastest, gVisor the most compatible; Mixed uses System for TCP and gVisor for UDP
+      zh-CN: System 性能最好，gVisor 兼容性最好；Mixed 的 TCP 用 System，UDP 用 gVisor
+    device:
+      en: Adapter name
+      zh-CN: 网卡名称
+    device_desc:
+      en: Letters, digits and - _ . , up to 15 characters; leave empty to let the kernel choose
+      zh-CN: 字母、数字和 - _ .，最多 15 个字符；留空由内核决定
+    device_auto:
+      en: Automatic
+      zh-CN: 自动
+    auto_route:
+      en: Auto route
+      zh-CN: 自动设置路由
+    auto_route_desc:
+      en: Add routes that send traffic into the virtual adapter
+      zh-CN: 添加路由，把流量导入虚拟网卡
+    strict_route:
+      en: Strict route
+      zh-CN: 严格路由
+    strict_route_desc:
+      en: Keep traffic from bypassing TUN; devices on the LAN may lose access to services on this machine
+      zh-CN: 防止流量绕过 TUN；局域网设备可能无法访问本机的服务
+    strict_route_desc_windows:
+      en: Block DNS queries through other adapters to prevent DNS leaks; recommended on Windows
+      zh-CN: 阻止经由其他网卡的 DNS 查询，防止 DNS 泄漏；Windows 上建议开启
+    auto_detect_interface:
+      en: Auto detect interface
+      zh-CN: 自动选择出口网卡
+    auto_detect_interface_desc:
+      en: Send outgoing traffic through the default adapter to avoid loops
+      zh-CN: 出站流量走默认网卡，避免回环
+    dns_hijack:
+      en: DNS hijack
+      zh-CN: DNS 劫持
+    dns_hijack_hint:
+      en: One address per line in the form [tcp://|udp://]address:port, where any matches every address, e.g. any:53. Leave empty to turn hijacking off.
+      zh-CN: 每行一个地址，格式为 [tcp://|udp://]地址:端口，any 表示所有地址，例如 any:53。留空表示不劫持。
+    dns_hijack_none:
+      en: "Off"
+      zh-CN: 不劫持
+    invalid_hijack:
+      en: "Invalid address: %{line}. Use [tcp://|udp://]address:port, e.g. any:53"
+      zh-CN: 地址无效：%{line}。格式为 [tcp://|udp://]地址:端口，例如 any:53
+    mtu:
+      en: MTU
+      zh-CN: MTU
+    mtu_desc:
+      en: Largest packet size of the virtual adapter, %{min}–%{max}; usually no need to change
+      zh-CN: 虚拟网卡的最大包长，%{min}–%{max}，一般不用修改
+    route_exclude:
+      en: Excluded addresses
+      zh-CN: 排除地址
+    route_exclude_hint:
+      en: Traffic to these networks bypasses TUN. One network per line, e.g. 192.168.0.0/16; a single address counts as /32 or /128. Takes effect with auto route.
+      zh-CN: 发往这些网段的流量不经过 TUN。每行一个网段，例如 192.168.0.0/16；单个地址按 /32 或 /128 处理。开启自动设置路由时生效。
+    route_exclude_none:
+      en: None
+      zh-CN: 无
+    invalid_cidr:
+      en: "Invalid network: %{line}. Use a form such as 192.168.0.0/16"
+      zh-CN: 网段无效：%{line}。格式例如 192.168.0.0/16
+    preset_lan:
+      en: LAN networks of this machine
+      zh-CN: 本机局域网
   tray:
     title:
       en: Tray
