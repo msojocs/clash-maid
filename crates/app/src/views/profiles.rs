@@ -1,16 +1,18 @@
-//! 订阅页：导入、切换、更新、删除订阅（docs/06-ui.md §4.3）。
+//! 订阅页：导入、切换、更新、删除订阅，编辑订阅和增强项文件（docs/06-ui.md §4）。
 //! 本地文件可以从文件对话框选择，也可以拖到页面上。
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use cg_config::Uid;
-use cg_config::profile::{ProfileItem, ProfileKind};
+use cg_config::enhance::ChainLog;
+use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
 use cg_core::profiles::{ImportOptions, TaskStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -21,12 +23,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div,
+    Anchor, AnyElement, App, AppContext as _, Context, ElementId, Entity, ExternalPaths, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 
+use super::profile_editor;
 use crate::app::{self, notify};
 use crate::fmt;
 
@@ -45,6 +48,7 @@ impl ProfilesPage {
         let subscriptions = vec![
             cx.observe(&models.profiles, |_, _, cx| cx.notify()),
             cx.observe(&models.profile_status, |_, _, cx| cx.notify()),
+            cx.observe(&models.runtime, |_, _, cx| cx.notify()),
             cx.subscribe_in(&url, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.import(window, cx);
@@ -217,11 +221,10 @@ impl Render for ProfilesPage {
         let status = models.profile_status.read(cx).get().clone();
         let items: Vec<&ProfileItem> = profiles.items.iter().filter(|p| p.kind.is_profile()).collect();
 
-        let body = if items.is_empty() {
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
+        let now = SystemTime::now();
+        let profiles_block = if items.is_empty() {
+            div()
+                .py_8()
                 .child(
                     Empty::new().header(
                         EmptyHeader::new()
@@ -236,7 +239,6 @@ impl Render for ProfilesPage {
                 )
                 .into_any_element()
         } else {
-            let now = SystemTime::now();
             let cards: Vec<AnyElement> = items
                 .iter()
                 .enumerate()
@@ -245,14 +247,33 @@ impl Render for ProfilesPage {
                     render_card(ix, item, current, status.get(&item.uid), now, cx).into_any_element()
                 })
                 .collect();
-            div()
-                .id("profiles")
-                .size_full()
-                .p_4()
-                .overflow_y_scrollbar()
-                .child(div().grid().grid_cols(2).gap_3().children(cards))
-                .into_any_element()
+            div().grid().grid_cols(2).gap_3().children(cards).into_any_element()
         };
+        let globals: Vec<AnyElement> = [GLOBAL_MERGE, GLOBAL_SCRIPT]
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, uid)| Some(render_global(ix, profiles.find(uid)?, cx).into_any_element()))
+            .collect();
+        let body = div().id("profiles").size_full().p_4().overflow_y_scrollbar().child(
+            v_flex().gap_4().child(profiles_block).when(!globals.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .text_sm()
+                                .child(div().font_semibold().child(SharedString::from(t!("profiles.globals"))))
+                                .child(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(SharedString::from(t!("profiles.globals_desc"))),
+                                ),
+                        )
+                        .child(div().grid().grid_cols(2).gap_3().children(globals)),
+                )
+            }),
+        );
 
         v_flex()
             .id("profiles-page")
@@ -334,8 +355,19 @@ fn render_card(
         div().into_any_element()
     };
 
+    // 当前订阅的增强项在运行时配置里有日志
+    let logs = if current {
+        let uids: Vec<Uid> = item.option.chain().map(|(_, uid)| uid.clone()).collect();
+        profile_editor::chain_logs(&uids, cx)
+    } else {
+        Vec::new()
+    };
     let actions = h_flex()
         .gap_1()
+        .when(!logs.is_empty(), |this| {
+            let title: SharedString = t!("profiles.logs_title", name = item.name).into();
+            this.child(logs_button(("logs", ix), title, logs, cx))
+        })
         .when(remote, |this| {
             let uid = uid.clone();
             this.child(
@@ -349,18 +381,6 @@ fn render_card(
             )
         })
         .child({
-            let file = item.file.clone();
-            Button::new(("open", ix))
-                .xsmall()
-                .ghost()
-                .icon(Icon::from(Lucide::FolderOpen))
-                .tooltip(SharedString::from(t!("profiles.open_file")))
-                .on_click(move |_, _, cx| {
-                    let path = app::core(cx).paths().profile_file(&file);
-                    cx.open_with_system(&path);
-                })
-        })
-        .child({
             let (uid, name) = (uid.clone(), item.name.clone());
             Button::new(("delete", ix))
                 .xsmall()
@@ -370,7 +390,8 @@ fn render_card(
                 // 当前订阅不能删除
                 .disabled(current || running)
                 .on_click(move |_, window, cx| confirm_delete(uid.clone(), name.clone(), window, cx))
-        });
+        })
+        .child(profile_menu(ix, item));
 
     v_flex()
         .id(("profile", ix))
@@ -390,7 +411,126 @@ fn render_card(
         .child(title)
         .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(source.unwrap_or_default()))
         .when_some(usage, |this, usage| this.child(div().text_xs().text_color(theme.muted_foreground).child(usage)))
-        .child(h_flex().justify_between().text_xs().text_color(theme.muted_foreground).child(state).child(actions))
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_2()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(state)
+                // 按钮的点击不算点击卡片
+                .child(div().id(("actions", ix)).on_click(|_, _, cx| cx.stop_propagation()).child(actions)),
+        )
+}
+
+/// 编辑订阅文件和绑定的增强项，打开文件
+fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
+    let uid = item.uid.clone();
+    let file = item.file.clone();
+    let chain: Vec<(SharedString, Lucide, Uid)> = item
+        .option
+        .chain()
+        .filter_map(|(kind, uid)| {
+            Some((profile_editor::enhancement_label(&kind, uid)?, profile_editor::enhancement_icon(&kind), uid.clone()))
+        })
+        .collect();
+    Button::new(("profile-menu", ix))
+        .xsmall()
+        .ghost()
+        .icon(Icon::from(Lucide::EllipsisVertical))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let uid = uid.clone();
+            let mut menu = menu.item(
+                PopupMenuItem::new(SharedString::from(t!("profiles.edit_file")))
+                    .icon(Icon::from(Lucide::FilePen))
+                    .on_click(move |_, window, cx| profile_editor::edit_file(uid.clone(), window, cx)),
+            );
+            if !chain.is_empty() {
+                menu = menu.separator().label(SharedString::from(t!("profiles.enhancements")));
+            }
+            for (label, icon, uid) in chain.iter().cloned() {
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .icon(Icon::from(icon))
+                        .on_click(move |_, window, cx| profile_editor::edit_file(uid.clone(), window, cx)),
+                );
+            }
+            let file = file.clone();
+            menu.separator().item(
+                PopupMenuItem::new(SharedString::from(t!("profiles.open_file")))
+                    .icon(Icon::from(Lucide::FolderOpen))
+                    .on_click(move |_, _, cx| open_file(&file, cx)),
+            )
+        })
+}
+
+/// 全局扩展配置和脚本：点击卡片编辑
+fn render_global(ix: usize, item: &ProfileItem, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let label = profile_editor::enhancement_label(&item.kind, &item.uid).unwrap_or_else(|| item.name.clone().into());
+    let desc = if item.kind == ProfileKind::Script {
+        t!("profiles.global_script_desc")
+    } else {
+        t!("profiles.global_merge_desc")
+    };
+    let logs = profile_editor::chain_logs(std::slice::from_ref(&item.uid), cx);
+    let (uid, file) = (item.uid.clone(), item.file.clone());
+    h_flex()
+        .id(("global", ix))
+        .p_3()
+        .gap_3()
+        .min_w_0()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.list_hover))
+        .on_click(move |_, window, cx| profile_editor::edit_file(uid.clone(), window, cx))
+        .child(Icon::from(profile_editor::enhancement_icon(&item.kind)).text_color(theme.muted_foreground))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().truncate().font_semibold().child(label.clone()))
+                .child(div().text_xs().truncate().text_color(theme.muted_foreground).child(SharedString::from(desc))),
+        )
+        .child(
+            h_flex()
+                .id(("global-actions", ix))
+                .gap_1()
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .when(!logs.is_empty(), |this| this.child(logs_button(("global-logs", ix), label, logs, cx)))
+                .child(
+                    Button::new(("global-open", ix))
+                        .xsmall()
+                        .ghost()
+                        .icon(Icon::from(Lucide::FolderOpen))
+                        .tooltip(SharedString::from(t!("profiles.open_file")))
+                        .on_click(move |_, _, cx| open_file(&file, cx)),
+                ),
+        )
+}
+
+/// 颜色取最严重的一条日志
+fn logs_button(
+    id: impl Into<ElementId>,
+    title: SharedString,
+    logs: Vec<(Uid, Vec<ChainLog>)>,
+    cx: &App,
+) -> impl IntoElement {
+    let color = profile_editor::logs_color(&logs, cx);
+    Button::new(id)
+        .xsmall()
+        .ghost()
+        .icon(Icon::from(Lucide::ScrollText).text_color(color))
+        .tooltip(SharedString::from(t!("profiles.logs")))
+        .on_click(move |_, window, cx| profile_editor::show_logs(title.clone(), logs.clone(), window, cx))
+}
+
+fn open_file(file: &str, cx: &mut App) {
+    let path = app::core(cx).paths().profile_file(file);
+    cx.open_with_system(&path);
 }
 
 fn is_yaml(path: &std::path::Path) -> bool {

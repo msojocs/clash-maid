@@ -353,6 +353,86 @@ profiles:
   error:
     en: Error
     zh-CN: 出错
+  edit_file:
+    en: Edit File
+    zh-CN: 编辑文件
+  enhancements:
+    en: Enhancements
+    zh-CN: 增强
+  globals:
+    en: Global Enhancements
+    zh-CN: 全局增强
+  globals_desc:
+    en: Apply to every profile
+    zh-CN: 对所有订阅生效
+  global_merge_desc:
+    en: YAML merged into the profile in use
+    zh-CN: 合并进正在使用的订阅的 YAML
+  global_script_desc:
+    en: JavaScript that rewrites the profile in use
+    zh-CN: 改写正在使用的订阅的 JavaScript
+  logs:
+    en: Enhancement logs
+    zh-CN: 增强日志
+  logs_title:
+    en: "Enhancement logs · %{name}"
+    zh-CN: "增强日志 · %{name}"
+
+editor:
+  merge:
+    en: Merge
+    zh-CN: 扩展配置
+  script:
+    en: Script
+    zh-CN: 扩展脚本
+  rules:
+    en: Rules
+    zh-CN: 规则
+  proxies:
+    en: Proxies
+    zh-CN: 节点
+  groups:
+    en: Proxy Groups
+    zh-CN: 代理组
+  global_merge:
+    en: Global Merge
+    zh-CN: 全局扩展配置
+  global_script:
+    en: Global Script
+    zh-CN: 全局扩展脚本
+  hint_remote:
+    en: Updating the subscription overwrites changes made here.
+    zh-CN: 更新订阅时会覆盖这里的修改。
+  hint_global_merge:
+    en: Applies to every profile, before the profile's own Merge. Mappings are merged key by key; lists and other values replace the original.
+    zh-CN: 对所有订阅生效，在订阅自己的扩展配置之前执行。映射逐个键合并，列表和其他值直接替换原值。
+  hint_global_script:
+    en: Applies to every profile, after the Global Merge. main(config, profileName) returns the config to use.
+    zh-CN: 对所有订阅生效，在全局扩展配置之后执行。main(config, profileName) 返回要使用的配置。
+  hint_merge:
+    en: "Applies to “%{name}”, after the global enhancements. Mappings are merged key by key; lists and other values replace the original."
+    zh-CN: "对“%{name}”生效，在全局增强之后执行。映射逐个键合并，列表和其他值直接替换原值。"
+  hint_script:
+    en: "Applies to “%{name}”, last of all. main(config, profileName) returns the config to use."
+    zh-CN: "对“%{name}”生效，最后执行。main(config, profileName) 返回要使用的配置。"
+  hint_rules:
+    en: "Applies to “%{name}”: prepend goes first, append goes last, delete removes original rules with the same text."
+    zh-CN: "对“%{name}”生效：prepend 放在最前，append 放在最后，delete 删除文字相同的原有规则。"
+  hint_named:
+    en: "Applies to “%{name}”: prepend goes first, append goes last, delete removes original entries by name. An added entry with an existing name replaces it."
+    zh-CN: "对“%{name}”生效：prepend 放在最前，append 放在最后，delete 按名字删除原有项。新增项与原有项同名时替换原有项。"
+  large_readonly:
+    en: This file is large and opened read-only. Editing it may be slow.
+    zh-CN: 文件较大，已只读打开，编辑时可能卡顿。
+  edit_anyway:
+    en: Edit Anyway
+    zh-CN: 仍要编辑
+  saved:
+    en: Saved
+    zh-CN: 已保存
+  saved_with_problems:
+    en: Saved, but the enhancement reported problems
+    zh-CN: 已保存，但增强项执行时有问题
 
 logs:
   debug:

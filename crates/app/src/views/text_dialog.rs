@@ -1,5 +1,5 @@
-//! 在对话框里编辑较长的文本（PAC 脚本、绕过列表等，docs/06-ui.md §5）。可以在保存前异步校验，
-//! 校验失败时对话框保持打开，错误显示在编辑框下面。
+//! 在对话框里编辑较长的文本（PAC 脚本、绕过列表、订阅和增强项文件等，docs/06-ui.md §5）。可以在保存前异步校验，
+//! 校验失败时对话框保持打开，错误显示在编辑框下面。超过 1 MiB 的文本先只读打开（docs/05-profiles.md §7.1）。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use cg_core::CoreTask;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -18,6 +18,12 @@ use rust_i18n::t;
 
 const DIALOG_WIDTH: f32 = 720.;
 const EDITOR_HEIGHT: f32 = 360.;
+/// `large` 对话框的宽度；编辑框的高度随窗口变化，标题、说明和按钮大约占这么高
+const LARGE_WIDTH: f32 = 960.;
+const LARGE_CHROME: f32 = 300.;
+const LARGE_EDITOR_HEIGHT: (f32, f32) = (200., 640.);
+/// 超过这个大小先只读打开，编辑器处理很大的文件可能卡顿
+const READONLY_BYTES: usize = 1024 * 1024;
 
 type Validate = Box<dyn Fn(String, &App) -> CoreTask<()>>;
 type Apply = Box<dyn Fn(String, &mut App)>;
@@ -33,11 +39,21 @@ pub struct TextDialog {
     default: Option<String>,
     validate: Option<Validate>,
     apply: Option<Apply>,
+    large: bool,
 }
 
 impl TextDialog {
     pub fn new(title: impl Into<SharedString>, text: String) -> Self {
-        Self { title: title.into(), hint: None, language: None, text, default: None, validate: None, apply: None }
+        Self {
+            title: title.into(),
+            hint: None,
+            language: None,
+            text,
+            default: None,
+            validate: None,
+            apply: None,
+            large: false,
+        }
     }
 
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
@@ -66,8 +82,15 @@ impl TextDialog {
         self
     }
 
+    /// 编辑整个文件用的大对话框
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
     pub fn open(self, window: &mut Window, cx: &mut App) {
         let title = self.title.clone();
+        let width = if self.large { LARGE_WIDTH } else { DIALOG_WIDTH };
         let view = cx.new(|cx| DialogView::new(self, window, cx));
         let initial_focus = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
@@ -77,7 +100,7 @@ impl TextDialog {
             let view_ok = view.clone();
             dialog
                 .title(title.clone())
-                .w(px(DIALOG_WIDTH))
+                .w(px(width))
                 .overlay_closable(false)
                 // 编辑框之外按回车也是保存，不直接关闭
                 .on_ok(move |_, window, cx| {
@@ -97,10 +120,14 @@ struct DialogView {
     apply: Option<Rc<Apply>>,
     saving: Option<Task<()>>,
     error: Option<SharedString>,
+    large: bool,
+    /// 大文件只读，点击“仍要编辑”后解除
+    locked: bool,
 }
 
 impl DialogView {
     fn new(options: TextDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locked = options.text.len() > READONLY_BYTES;
         let editor = cx.new(|cx| {
             let state =
                 EditorState::new(window, cx).line_number(options.language.is_some()).default_value(options.text);
@@ -117,11 +144,13 @@ impl DialogView {
             apply: options.apply.map(Rc::new),
             saving: None,
             error: None,
+            large: options.large,
+            locked,
         }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
+        if self.saving.is_some() || self.locked {
             return;
         }
         let text = self.editor.read(cx).value().to_string();
@@ -155,7 +184,7 @@ impl DialogView {
     }
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self.default.clone() else { return };
+        let Some(text) = self.default.clone().filter(|_| !self.locked) else { return };
         self.editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
         self.error = None;
         cx.notify();
@@ -163,16 +192,23 @@ impl DialogView {
 }
 
 impl Render for DialogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let saving = self.saving.is_some();
+        let locked = self.locked;
+        let height = if self.large {
+            let viewport: f32 = window.viewport_size().height.into();
+            (viewport - LARGE_CHROME).clamp(LARGE_EDITOR_HEIGHT.0, LARGE_EDITOR_HEIGHT.1)
+        } else {
+            EDITOR_HEIGHT
+        };
         let footer = DialogFooter::new()
             .when(self.default.is_some(), |this| {
                 this.child(
                     Button::new("reset")
                         .ghost()
                         .label(SharedString::from(t!("common.reset_default")))
-                        .disabled(saving)
+                        .disabled(saving || locked)
                         .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                 )
                 .child(div().flex_1())
@@ -187,7 +223,7 @@ impl Render for DialogView {
                     .primary()
                     .label(SharedString::from(t!("common.save")))
                     .loading(saving)
-                    .disabled(saving)
+                    .disabled(saving || locked)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         v_flex()
@@ -195,7 +231,24 @@ impl Render for DialogView {
             .when_some(self.hint.clone(), |this, hint| {
                 this.child(div().text_sm().text_color(theme.muted_foreground).child(hint))
             })
-            .child(Editor::new(&self.editor).h(px(EDITOR_HEIGHT)))
+            .when(locked, |this| {
+                this.child(
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .text_color(theme.warning)
+                        .child(div().flex_1().child(SharedString::from(t!("editor.large_readonly"))))
+                        .child(
+                            Button::new("unlock").small().label(SharedString::from(t!("editor.edit_anyway"))).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.locked = false;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+            })
+            .child(Editor::new(&self.editor).readonly(locked).h(px(height)))
             .when_some(self.error.clone(), |this, error| {
                 this.child(div().text_sm().text_color(theme.danger).child(error))
             })

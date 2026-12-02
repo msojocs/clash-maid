@@ -33,6 +33,12 @@ gpui_kit::assets::icon_assets!(
         LayoutGrid,
         Monitor,
         MapPin,
+        FilePen,
+        FileCode,
+        Layers,
+        ListOrdered,
+        Server,
+        Boxes,
     ]
 );
 

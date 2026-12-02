@@ -11,6 +11,7 @@ use cg_config::{AppSettings, ClashBase, Profiles, Uid};
 use cg_core::core::manager::RunState;
 use cg_core::profiles::TaskStatus;
 use cg_core::proxies::{DelayMap, ProxyView};
+use cg_core::runtime::RuntimeConfig;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::SysProxyStatus;
 use cg_core::{AppCore, CoreTask};
@@ -211,6 +212,8 @@ pub struct Models {
     pub run: Entity<Live<Arc<RunState>>>,
     pub profiles: Entity<Live<Arc<Profiles>>>,
     pub profile_status: Entity<Live<Arc<HashMap<Uid, TaskStatus>>>>,
+    /// 内核正在用的配置，增强项的日志在这里
+    pub runtime: Entity<Live<Option<Arc<RuntimeConfig>>>>,
     pub proxies: Entity<Live<Arc<ProxyView>>>,
     pub delays: Entity<Live<DelayMap>>,
     pub traffic: Entity<Live<Traffic>>,
@@ -233,6 +236,7 @@ impl Models {
             run: run.clone(),
             profiles: Live::new(core.profiles().subscribe(), cx),
             profile_status: Live::new(core.profiles().status(), cx),
+            runtime: Live::new(core.runtime_config(), cx),
             proxies: Live::new(core.proxies().subscribe(), cx),
             delays: Live::new(core.proxies().delays().subscribe(), cx),
             home: HomeModel::new(&traffic, cx),

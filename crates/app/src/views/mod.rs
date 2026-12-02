@@ -4,6 +4,7 @@ mod common;
 mod connections;
 mod home;
 mod logs;
+mod profile_editor;
 mod profiles;
 mod providers;
 mod proxies;
