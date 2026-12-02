@@ -35,10 +35,11 @@ use crate::events::{CoreEvent, Notice, NoticeLevel};
 use crate::logging::{self, CORE_LOG, FileSink, Limits};
 use crate::profiles::scheduler::{SchedulerDeps, UpdateScheduler};
 use crate::profiles::{ProfileDeps, ProfileService};
-use crate::proxies::{AutoLatencyTest, ProxyDeps, ProxyService};
+use crate::proxies::{AutoLatencyTest, DelayState, ProxyDeps, ProxyService};
 use crate::runtime::service::{Candidate, RuntimeDeps, RuntimeService};
 use crate::runtime::{Generator, RuntimeConfig};
 use crate::settings::{EffectHandler, SettingsDeps, SettingsService, Timing};
+use crate::sites::{SiteDeps, SiteTester};
 use crate::streams::StreamHub;
 use crate::sysproxy::{SysProxyDeps, SysProxyService};
 use crate::task::CoreTask;
@@ -96,6 +97,7 @@ struct Inner {
     proxies: ProxyService,
     sysproxy: SysProxyService,
     upgrader: Arc<CoreUpgrader>,
+    sites: SiteTester,
     booted: AtomicBool,
 }
 
@@ -246,6 +248,11 @@ impl AppCore {
         settings
             .register(Effects::SYSPROXY | Effects::SYSPROXY_GUARD | Effects::PAC_SERVER, Arc::new(sysproxy.clone()));
         core.set_stop_hook(Arc::new(sysproxy.clone()));
+        let sites = SiteTester::new(SiteDeps {
+            core: core.subscribe(),
+            config: runtime.subscribe(),
+            settings: stores.settings.clone(),
+        });
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -264,6 +271,7 @@ impl AppCore {
                 proxies,
                 sysproxy,
                 upgrader,
+                sites,
                 booted: AtomicBool::new(false),
             }),
         })
@@ -447,6 +455,12 @@ impl AppCore {
                 .await?
                 .map_err(|e| CoreError::with_source(ErrorKind::PacInvalid, e.to_string(), e))
         })
+    }
+
+    /// “测试”页：经内核的代理端口请求网站，返回收到响应头用的时间
+    pub fn test_site(&self, url: String) -> CoreTask<DelayState> {
+        let sites = self.inner.sites.clone();
+        CoreTask::spawn(&self.inner.rt, async move { sites.test(&url).await })
     }
 
     /// 直接调用控制器 API（规则、provider、DNS 缓存等没有单独服务的功能）。内核不在运行时返回 `CoreNotRunning`。

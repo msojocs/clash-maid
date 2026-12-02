@@ -4,12 +4,12 @@ mod common;
 mod connections;
 mod home;
 mod logs;
-mod placeholder;
 mod profiles;
 mod providers;
 mod proxies;
 mod rules;
 mod settings;
+mod sites;
 mod text_dialog;
 
 use cg_config::AppSettings;
@@ -29,21 +29,13 @@ use rust_i18n::t;
 use self::connections::ConnectionsPage;
 use self::home::HomePage;
 use self::logs::LogsPage;
-use self::placeholder::Placeholder;
 use self::profiles::ProfilesPage;
 use self::proxies::ProxiesPage;
 use self::rules::RulesPage;
 use self::settings::SettingsPage;
+use self::sites::SitesPage;
 use crate::app::{self, effects, window};
 use crate::{fmt, models};
-
-/// 还没有实现的页面
-const PLACEHOLDERS: [Page; 1] = [Page::Tests];
-
-/// 启动时打开的页面：还没有实现的页面换成代理页
-pub fn available(page: Page) -> Page {
-    if PLACEHOLDERS.contains(&page) { Page::Proxies } else { page }
-}
 
 fn page_title(page: Page) -> SharedString {
     let key = match page {
@@ -87,6 +79,7 @@ pub struct MainView {
     connections: Option<Entity<ConnectionsPage>>,
     /// 同上，每次进入时重新拉取规则
     rules: Option<Entity<RulesPage>>,
+    sites: Option<Entity<SitesPage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -115,6 +108,7 @@ impl MainView {
             logs: None,
             connections: None,
             rules: None,
+            sites: None,
             _subscriptions: subscriptions,
         };
         view.set_page(page, cx);
@@ -139,6 +133,9 @@ impl MainView {
         }
         if page != Page::Rules {
             self.rules = None;
+        }
+        if page != Page::Tests {
+            self.sites = None;
         }
         cx.notify();
     }
@@ -225,7 +222,9 @@ impl MainView {
             Page::Rules => {
                 self.rules.get_or_insert_with(|| cx.new(|cx| RulesPage::new(window, cx))).clone().into_any_element()
             }
-            page => Placeholder::new(page_title(page), page_icon(page)).into_any_element(),
+            Page::Tests => {
+                self.sites.get_or_insert_with(|| cx.new(|cx| SitesPage::new(window, cx))).clone().into_any_element()
+            }
         }
     }
 

@@ -651,6 +651,44 @@ home:
     en: Operating system
     zh-CN: 操作系统
 
+tests:
+  desc:
+    en: Requests each site through the core's proxy port and shows the time to the first response.
+    zh-CN: 经内核的代理端口请求各个网站，显示收到响应用的时间。
+  add_site:
+    en: Add Site
+    zh-CN: 添加网站
+  edit_site:
+    en: Edit Site
+    zh-CN: 编辑网站
+  test_all:
+    en: Test All
+    zh-CN: 全部测试
+  name:
+    en: Name
+    zh-CN: 名称
+  name_placeholder:
+    en: Defaults to the host name
+    zh-CN: 留空时使用主机名
+  url:
+    en: URL
+    zh-CN: 网址
+  url_placeholder:
+    en: https://example.com
+    zh-CN: https://example.com
+  invalid_url:
+    en: Enter an http or https URL with a host name
+    zh-CN: 请输入带主机名的 http 或 https 网址
+  empty:
+    en: No sites
+    zh-CN: 没有网站
+  empty_desc:
+    en: Add the sites you want to test, or restore the default list
+    zh-CN: 添加要测试的网站，或者恢复默认列表
+  restore_defaults:
+    en: Restore Defaults
+    zh-CN: 恢复默认
+
 settings:
   general:
     title:
@@ -933,14 +971,6 @@ toast:
   settings_reloaded:
     en: Settings reloaded
     zh-CN: 已重新读取设置
-
-placeholder:
-  title:
-    en: Coming soon
-    zh-CN: 即将推出
-  desc:
-    en: This page will be available in a later version.
-    zh-CN: 这个页面会在后续版本中提供。
 
 quitting:
   en: Quitting…

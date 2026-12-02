@@ -75,7 +75,7 @@ impl CoreProxy {
         Some(Self { host, port, auth: first_credential(&config.config) })
     }
 
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         match self.host {
             IpAddr::V4(ip) => format!("http://{ip}:{}", self.port),
             IpAddr::V6(ip) => format!("http://[{ip}]:{}", self.port),
@@ -305,7 +305,7 @@ fn parse_headers(headers: &HeaderMap, text: String, strategy: Strategy) -> Downl
 }
 
 /// reqwest 的错误信息本身很简略，原因在 source 链里。去掉 URL，避免令牌进入日志和界面。
-fn describe(e: reqwest::Error) -> String {
+pub(crate) fn describe(e: reqwest::Error) -> String {
     let e = e.without_url();
     let mut message = e.to_string();
     let mut source = e.source();

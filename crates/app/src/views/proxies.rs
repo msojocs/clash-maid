@@ -12,7 +12,6 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, VirtualListScrollHandle,
@@ -20,22 +19,19 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, px, size,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Render, ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, div, px, size,
 };
 use rust_i18n::t;
 
-use super::common::{empty, not_running};
+use super::common::{auto_columns, delay_badge, empty, not_running};
 use super::providers::ProvidersPanel;
 use crate::app::{self, notify};
-use crate::fmt::{self, DelayGrade};
 use crate::models;
 
 /// 自动列数时每张节点卡片的最小宽度
 const NODE_MIN_WIDTH: f32 = 200.0;
-/// 侧栏展开、收起时的宽度，用来估算内容区宽度
-const SIDEBAR_WIDTH: (f32, f32) = (255.0, 48.0);
 /// 列数的上限，也用来给每行的卡片分配元素 id
 const MAX_COLUMNS: u16 = 6;
 
@@ -550,11 +546,7 @@ impl ProxiesPage {
         if ui.proxy_columns > 0 {
             return u16::from(ui.proxy_columns).min(MAX_COLUMNS);
         }
-        let sidebar = if ui.sidebar_collapsed { SIDEBAR_WIDTH.1 } else { SIDEBAR_WIDTH.0 };
-        let width: f32 = window.viewport_size().width.into();
-        // 两边的内边距和卡片的边框
-        let content = (width - sidebar - 64.0).max(NODE_MIN_WIDTH);
-        ((content / NODE_MIN_WIDTH) as u16).clamp(1, MAX_COLUMNS)
+        auto_columns(NODE_MIN_WIDTH, MAX_COLUMNS, window, cx)
     }
 }
 
@@ -661,37 +653,10 @@ pub(super) fn render_delay(
     delay: Option<&DelayState>,
     cx: &App,
 ) -> impl IntoElement {
-    let theme = cx.theme();
     let (group, name) = (group.to_owned(), name.to_owned());
-    let content = match delay {
-        Some(DelayState::Testing) => Spinner::new().xsmall().into_any_element(),
-        Some(state) => {
-            let color = grade_color(fmt::delay_grade(state), cx);
-            div().text_color(color).child(fmt::delay(state).unwrap_or_default()).into_any_element()
-        }
-        None => Icon::from(Lucide::Zap).xsmall().text_color(theme.muted_foreground).into_any_element(),
-    };
-    div()
-        .id(("delay", id))
-        .px_1()
-        .rounded(theme.radius)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.secondary))
-        .child(content)
-        // 不要冒泡成选择节点
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            app::core(cx).proxies().test_proxy(Some(&group), &name, None).detach();
-        })
-}
-
-fn grade_color(grade: DelayGrade, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match grade {
-        DelayGrade::Good => theme.success,
-        DelayGrade::Fair => theme.warning,
-        DelayGrade::Poor | DelayGrade::Bad => theme.danger,
-    }
+    delay_badge(("delay", id), delay, cx, move |cx| {
+        app::core(cx).proxies().test_proxy(Some(&group), &name, None).detach();
+    })
 }
 
 fn unfix(group: &str, cx: &mut App) {

@@ -6,6 +6,7 @@ pub mod home;
 pub mod logs;
 pub mod notify;
 pub mod rules;
+pub mod sites;
 pub mod tray_ctl;
 pub mod upgrade;
 pub mod window;

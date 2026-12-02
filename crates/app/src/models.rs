@@ -22,6 +22,7 @@ use crate::app::connections::ConnectionsModel;
 use crate::app::home::HomeModel;
 use crate::app::logs::LogsModel;
 use crate::app::rules::RulesModel;
+use crate::app::sites::SitesModel;
 use crate::app::upgrade::CoreUpgrade;
 use crate::app::{self, notify};
 
@@ -219,6 +220,7 @@ pub struct Models {
     pub connections: Entity<ConnectionsModel>,
     pub rules: Entity<RulesModel>,
     pub home: Entity<HomeModel>,
+    pub sites: Entity<SitesModel>,
 }
 
 impl Models {
@@ -240,6 +242,7 @@ impl Models {
             logs: LogsModel::new(core, cx),
             connections: ConnectionsModel::new(core, cx),
             rules: RulesModel::new(core, &run, cx),
+            sites: SitesModel::new(cx),
         }
     }
 }

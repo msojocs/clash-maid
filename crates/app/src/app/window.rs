@@ -121,9 +121,7 @@ fn remember(window: &Window, cx: &mut App) {
 }
 
 fn initial_page(cx: &App) -> Page {
-    let global = cx.global::<AppGlobal>();
-    let page = global.last_page.unwrap_or_else(|| models::settings(cx).general.start_page);
-    crate::views::available(page)
+    cx.global::<AppGlobal>().last_page.unwrap_or_else(|| models::settings(cx).general.start_page)
 }
 
 fn restore_bounds(saved: &WindowState, cx: &App) -> WindowBounds {

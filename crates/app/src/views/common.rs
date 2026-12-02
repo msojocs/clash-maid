@@ -1,17 +1,28 @@
 //! 几个页面共用的小部件
 
 use cg_core::core::manager::CoreState;
+use cg_core::proxies::DelayState;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, v_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _};
+use gpui_kit::{
+    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
+};
 use rust_i18n::t;
 
 use crate::app::{self, notify};
+use crate::fmt::{self, DelayGrade};
+use crate::models;
+
+/// 侧栏展开、收起时的宽度，用来估算内容区宽度
+const SIDEBAR_WIDTH: (f32, f32) = (255.0, 48.0);
 
 pub fn centered(content: impl IntoElement) -> impl IntoElement {
     v_flex().size_full().items_center().justify_center().child(content)
@@ -77,4 +88,57 @@ pub fn not_running(core: &CoreState) -> impl IntoElement {
                 ),
             ),
     )
+}
+
+/// 按窗口宽度放得下的卡片列数，每列至少 `min_width`
+pub fn auto_columns(min_width: f32, max: u16, window: &Window, cx: &App) -> u16 {
+    let sidebar = if models::settings(cx).ui.sidebar_collapsed { SIDEBAR_WIDTH.1 } else { SIDEBAR_WIDTH.0 };
+    let width: f32 = window.viewport_size().width.into();
+    // 两边的内边距和卡片的边框
+    let content = (width - sidebar - 64.0).max(min_width);
+    ((content / min_width) as u16).clamp(1, max)
+}
+
+/// 延迟徽标：还没测过是闪电图标，测试中转圈，失败的原因放在提示里。点击时调用 `on_click`，不冒泡到外面
+pub fn delay_badge(
+    id: impl Into<ElementId>,
+    delay: Option<&DelayState>,
+    cx: &App,
+    on_click: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let content = match delay {
+        Some(DelayState::Testing) => Spinner::new().xsmall().into_any_element(),
+        Some(state) => {
+            div().text_color(delay_color(state, cx)).child(fmt::delay(state).unwrap_or_default()).into_any_element()
+        }
+        None => Icon::from(Lucide::Zap).xsmall().text_color(theme.muted_foreground).into_any_element(),
+    };
+    let reason = match delay {
+        Some(DelayState::Failed(reason)) if !reason.is_empty() => Some(SharedString::from(reason.clone())),
+        _ => None,
+    };
+    div()
+        .id(id)
+        .px_1()
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.secondary))
+        .child(content)
+        .when_some(reason, |this, reason| {
+            this.tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+        })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_click(cx);
+        })
+}
+
+pub fn delay_color(state: &DelayState, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match fmt::delay_grade(state) {
+        DelayGrade::Good => theme.success,
+        DelayGrade::Fair => theme.warning,
+        DelayGrade::Poor | DelayGrade::Bad => theme.danger,
+    }
 }
