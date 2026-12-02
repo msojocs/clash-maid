@@ -13,6 +13,7 @@ use cg_config::enhance::{DnsOverrideState, LocalController, ScriptTrial};
 use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
+use rand::Rng as _;
 use serde_yaml_ng::{Mapping, Value};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -239,6 +240,7 @@ impl Inner {
     }
 
     async fn apply(&self, config: Arc<RuntimeConfig>) -> Result<ApplyReport> {
+        check_duplicate_ports(&config.config)?;
         if self.deps.core.state().core.is_running() {
             let current = self.current.borrow().clone();
             if let Some(current) = current {
@@ -327,13 +329,35 @@ pub(crate) fn listen_host(config: &Mapping) -> IpAddr {
     yaml::str_of(config, "bind-address").and_then(|s| s.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED.into())
 }
 
+fn port_of(config: &Mapping, key: &str) -> Option<u16> {
+    config.get(key).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0)
+}
+
 fn ports(config: &Mapping) -> BTreeSet<u16> {
-    PORT_KEYS
-        .iter()
-        .filter_map(|key| config.get(*key).and_then(Value::as_u64))
-        .filter_map(|p| u16::try_from(p).ok())
-        .filter(|p| *p != 0)
-        .collect()
+    PORT_KEYS.iter().filter_map(|key| port_of(config, key)).collect()
+}
+
+/// 两个入站用同一个端口时，内核只能监听上其中一个，而且只记一条日志
+fn check_duplicate_ports(config: &Mapping) -> Result<()> {
+    let mut seen: Vec<(&str, u16)> = Vec::new();
+    for key in PORT_KEYS {
+        let Some(port) = port_of(config, key) else { continue };
+        if let Some((other, _)) = seen.iter().find(|(_, p)| *p == port) {
+            return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is set for both {other} and {key}")));
+        }
+        seen.push((key, port));
+    }
+    Ok(())
+}
+
+/// 随机挑一个现在能监听的端口，避开 `taken`。`base` 决定监听地址。
+/// 取值低于 Linux（32768 起）和 Windows（49152 起）的临时端口范围，免得以后被出站连接占用。
+pub fn random_port(base: &Mapping, taken: &[u16]) -> Option<u16> {
+    let host = listen_host(base);
+    let mut rng = rand::rng();
+    (0..100)
+        .map(|_| rng.random_range(10_000..=32_767))
+        .find(|port| !taken.contains(port) && TcpListener::bind((host, *port)).is_ok())
 }
 
 /// mihomo 绑定端口失败时只记一条日志，所以下发之前先试着绑定新增的端口。
@@ -389,6 +413,15 @@ pub(crate) mod tests {
         );
         assert_eq!(listen_host(&config("allow-lan: true\nbind-address: '::1'\n".into())).to_string(), "::1");
         assert_eq!(ports(&config("port: 1\nsocks-port: 2\nmixed-port: 70000\nredir-port: 1\n".into())), [1, 2].into());
+
+        let e = check_duplicate_ports(&config("mixed-port: 7897\nport: 0\nsocks-port: 7897\n".into())).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::PortInUse);
+        assert!(e.detail.contains("socks-port") && e.detail.contains("mixed-port"), "{e}");
+        assert!(check_duplicate_ports(&config("mixed-port: 7897\nport: 0\nsocks-port: 0\n".into())).is_ok());
+
+        let random = random_port(&config("allow-lan: false\n".into()), &[port]).unwrap();
+        assert!((10_000..32_768).contains(&random) && random != port);
+        TcpListener::bind((Ipv4Addr::LOCALHOST, random)).unwrap();
     }
 
     pub(crate) struct Fixture {

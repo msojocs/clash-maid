@@ -21,6 +21,7 @@ flate2.workspace = true
 futures.workspace = true
 hex.workspace = true
 parking_lot.workspace = true
+rand.workspace = true
 # 订阅下载：TLS 证书用系统信任库校验（rustls-platform-verifier），可走内核或系统代理
 reqwest = { workspace = true, features = ["rustls-no-provider", "gzip", "brotli", "socks", "system-proxy", "http2"] }
 rustls.workspace = true

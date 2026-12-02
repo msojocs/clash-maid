@@ -2,25 +2,35 @@
 //!
 //! 设置组件按位置保存输入框的状态，所以每组的条目固定不变，不可用的条目用 `disabled` 表示。
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
+use cg_config::base::LINUX_ONLY_PORTS;
 use cg_config::enhance::DnsOverrideState;
-use cg_config::settings::{CloseBehavior, CoreChannel, DEFAULT_PAC, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
+use cg_config::settings::{
+    CloseBehavior, CoreChannel, DEFAULT_PAC, LogLevel, PortSwitches, Theme, TrayClickAction, TrayProxyGroups,
+    parse_listen,
+};
 use cg_config::{AppSettings, ClashBase, DnsConfig};
 use cg_core::core::manager::CoreState;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
+use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 use serde_yaml_ng::Value;
@@ -62,9 +72,61 @@ const CORE_LOG_LEVELS: [&str; 5] = ["silent", "error", "warning", "info", "debug
 const CORE_CHANNELS: &[(CoreChannel, &str)] =
     &[(CoreChannel::Stable, "settings.core.channel_stable"), (CoreChannel::Alpha, "settings.core.channel_alpha")];
 
+/// 入站端口：端口号在 clash-base.yaml 中，开关在应用设置中
+struct InboundPort {
+    key: &'static str,
+    title: &'static str,
+    desc: &'static str,
+    enabled: fn(&PortSwitches) -> bool,
+    set_enabled: fn(&mut PortSwitches, bool),
+}
+
+static PORTS: [InboundPort; 5] = [
+    InboundPort {
+        key: "mixed-port",
+        title: "settings.network.mixed_port",
+        desc: "settings.network.mixed_port_desc",
+        enabled: |p| p.mixed,
+        set_enabled: |p, v| p.mixed = v,
+    },
+    InboundPort {
+        key: "port",
+        title: "settings.network.http_port",
+        desc: "settings.network.http_port_desc",
+        enabled: |p| p.http,
+        set_enabled: |p, v| p.http = v,
+    },
+    InboundPort {
+        key: "socks-port",
+        title: "settings.network.socks_port",
+        desc: "settings.network.socks_port_desc",
+        enabled: |p| p.socks,
+        set_enabled: |p, v| p.socks = v,
+    },
+    InboundPort {
+        key: "redir-port",
+        title: "settings.network.redir_port",
+        desc: "settings.network.redir_port_desc",
+        enabled: |p| p.redir,
+        set_enabled: |p, v| p.redir = v,
+    },
+    InboundPort {
+        key: "tproxy-port",
+        title: "settings.network.tproxy_port",
+        desc: "settings.network.tproxy_port_desc",
+        enabled: |p| p.tproxy,
+        set_enabled: |p, v| p.tproxy = v,
+    },
+];
+
+/// 网卡地址的缓存时间
+const LAN_REFRESH: Duration = Duration::from_secs(5);
+
 pub struct SettingsPage {
     /// 正在更新 Geo 数据
     geo: Option<Task<()>>,
+    /// 本机的局域网地址和读取的时间，允许局域网连接时才读取
+    lan: Option<(Instant, Vec<Ipv4Addr>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,7 +142,22 @@ impl SettingsPage {
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
         ];
-        Self { geo: None, _subscriptions: subscriptions }
+        Self { geo: None, lan: None, _subscriptions: subscriptions }
+    }
+
+    fn lan_addresses(&mut self, cx: &App) -> Vec<Ipv4Addr> {
+        if !base_bool(&models::base(cx), "allow-lan") {
+            self.lan = None;
+            return Vec::new();
+        }
+        match &self.lan {
+            Some((at, addrs)) if at.elapsed() < LAN_REFRESH => addrs.clone(),
+            _ => {
+                let addrs = cg_platform::net::lan_ipv4();
+                self.lan = Some((Instant::now(), addrs.clone()));
+                addrs
+            }
+        }
     }
 
     fn update_geo(&mut self, cx: &mut Context<Self>) {
@@ -105,9 +182,11 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lan = self.lan_addresses(cx);
         Settings::new("settings").pages([
             general_page(),
             sysproxy_page(cx),
+            network_page(&lan, cx),
             core_page(cx),
             dns_page(cx),
             tray_page(),
@@ -265,6 +344,132 @@ fn edit_button(id: &'static str, open: fn(&mut Window, &mut App)) -> SettingFiel
     })
 }
 
+/// 入站端口和内核的网络选项
+fn network_page(lan: &[Ipv4Addr], cx: &App) -> SettingPage {
+    let run = app::models(cx).run.read(cx).get().clone();
+    let lan_desc = if lan.is_empty() {
+        t!("settings.network.allow_lan_desc")
+    } else {
+        let addresses = lan.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        t!("settings.network.allow_lan_addresses", addresses = addresses)
+    };
+    let log_level = SettingField::dropdown(
+        CORE_LOG_LEVELS.iter().map(|l| (SharedString::from(*l), SharedString::from(*l))).collect(),
+        |cx| base_str(&models::base(cx), "log-level").unwrap_or("info").to_owned().into(),
+        |value, cx| {
+            let level = value.to_string();
+            models::update_base(cx, Timing::Immediate, move |b| {
+                b.0.insert("log-level".into(), level.as_str().into());
+            });
+        },
+    );
+    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
+    let tun_desc = if run.tun_capable { t!("settings.network.tun_desc") } else { t!("core.tun_unavailable") };
+    // redir / tproxy 只在 Linux 上可用
+    let ports = PORTS.iter().filter(|p| !cfg!(windows) || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
+        SettingItem::new(t!(port.title).into_owned(), port_field(port)).description(t!(port.desc).into_owned())
+    });
+    SettingPage::new(t!("settings.network.title").into_owned()).icon(Icon::from(Lucide::EthernetPort)).groups([
+        SettingGroup::new().title(t!("settings.network.group_ports").into_owned()).items(ports),
+        SettingGroup::new().title(t!("settings.network.group_general").into_owned()).items([
+            SettingItem::new(t!("settings.network.allow_lan").into_owned(), base_switch("allow-lan"))
+                .description(lan_desc.into_owned()),
+            SettingItem::new(t!("settings.network.ipv6").into_owned(), base_switch("ipv6"))
+                .description(t!("settings.network.ipv6_desc").into_owned()),
+            SettingItem::new(t!("settings.network.unified_delay").into_owned(), base_switch("unified-delay"))
+                .description(t!("settings.network.unified_delay_desc").into_owned()),
+            SettingItem::new(t!("settings.network.log_level").into_owned(), log_level),
+            SettingItem::new(t!("settings.network.tun").into_owned(), tun)
+                .description(tun_desc.into_owned())
+                .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
+        ]),
+    ])
+}
+
+/// 端口号、随机端口按钮和开关。端口被占用时由 AppCore 在下发前发现，提示后恢复原值。
+fn port_field(port: &'static InboundPort) -> SettingField<SharedString> {
+    SettingField::render(move |options, window, cx| {
+        let enabled = (port.enabled)(&models::settings(cx).core.ports);
+        let input = port_input(port.key, window, cx);
+        let disabled = options.is_disabled();
+        h_flex()
+            .gap_2()
+            .child(NumberInput::new(&input).with_size(options.size()).w_32().disabled(disabled))
+            .child(
+                Button::new((port.key, 0usize))
+                    .ghost()
+                    .with_size(options.size())
+                    .icon(Icon::from(Lucide::Dices))
+                    .tooltip(SharedString::from(t!("settings.network.random_port")))
+                    .disabled(disabled)
+                    .on_click(move |_, _, cx| set_random_port(port.key, cx)),
+            )
+            .child(
+                Switch::new((port.key, 1usize)).checked(enabled).with_size(options.size()).disabled(disabled).on_click(
+                    move |checked, _, cx| {
+                        let checked = *checked;
+                        models::update_settings(cx, Timing::Immediate, move |s| {
+                            (port.set_enabled)(&mut s.core.ports, checked);
+                        });
+                    },
+                ),
+            )
+    })
+}
+
+/// 端口输入框的状态，按端口保存在窗口里
+struct PortInput {
+    input: Entity<InputState>,
+    /// 输入框显示的端口号，与 clash-base 不同时说明是从别处改的
+    port: u16,
+    _subscription: Subscription,
+}
+
+fn port_input(key: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    let port = models::base(cx).port(key).unwrap_or(0);
+    let state = window.use_keyed_state(SharedString::from(format!("port-input-{key}")), cx, |window, cx| {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).default_value(port.to_string()).step(1.0).min(1.0).max(65535.0));
+        let subscription = cx.subscribe(&input, move |state: &mut PortInput, input, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            // 输入到一半的值（空、超出范围）先不提交
+            let Ok(port) = input.read(cx).value().parse::<u16>() else { return };
+            if port == 0 || port == state.port {
+                return;
+            }
+            state.port = port;
+            models::update_base_text(cx, move |b| {
+                b.0.insert(key.into(), port.into());
+            });
+        });
+        PortInput { input, port, _subscription: subscription }
+    });
+    state.update(cx, |state, cx| {
+        if state.port != port {
+            state.port = port;
+            state.input.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
+        }
+    });
+    state.read(cx).input.clone()
+}
+
+/// 避开其他入站和外部控制器的端口
+fn set_random_port(key: &'static str, cx: &mut App) {
+    let base = models::base(cx);
+    let mut taken: Vec<u16> = PORTS.iter().filter(|p| p.key != key).filter_map(|p| base.port(p.key)).collect();
+    if let Ok((_, port)) = parse_listen(&models::settings(cx).core.external_controller.listen) {
+        taken.push(port);
+    }
+    match random_port(&base.0, &taken) {
+        Some(port) => models::update_base(cx, Timing::Immediate, move |b| {
+            b.0.insert(key.into(), port.into());
+        }),
+        None => notify::warning(t!("settings.network.random_port_failed"), cx),
+    }
+}
+
 fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
     let page = cx.entity().downgrade();
     let run = app::models(cx).run.read(cx).get().clone();
@@ -289,28 +494,6 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
         },
         set_core_running,
     );
-    let mixed_port = SettingField::number_input(
-        NumberFieldOptions { min: 1.0, max: 65535.0, step: 1.0 },
-        |cx| f64::from(models::base(cx).port("mixed-port").unwrap_or(0)),
-        |value, cx| {
-            let port = value as u16;
-            models::update_base_text(cx, move |b| {
-                b.0.insert("mixed-port".into(), port.into());
-            });
-        },
-    );
-    let log_level = SettingField::dropdown(
-        CORE_LOG_LEVELS.iter().map(|l| (SharedString::from(*l), SharedString::from(*l))).collect(),
-        |cx| base_str(&models::base(cx), "log-level").unwrap_or("info").to_owned().into(),
-        |value, cx| {
-            let level = value.to_string();
-            models::update_base(cx, Timing::Immediate, move |b| {
-                b.0.insert("log-level".into(), level.as_str().into());
-            });
-        },
-    );
-    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
-    let tun_desc = if run.tun_capable { t!("settings.core.tun_desc") } else { t!("core.tun_unavailable") };
     let mut version = SettingItem::new(
         t!("settings.core.version").into_owned(),
         text_field(run.core_version.clone().unwrap_or_else(|| "—".to_owned())),
@@ -344,8 +527,8 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             })
     });
 
-    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([
-        SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
+    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([SettingGroup::new()
+        .items([
             SettingItem::new(t!("settings.core.running").into_owned(), running)
                 .description(running_desc)
                 .disabled(busy),
@@ -359,17 +542,7 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             SettingItem::new(t!("settings.core.restart").into_owned(), restart),
             SettingItem::new(t!("settings.core.geo").into_owned(), geo)
                 .description(t!("settings.core.geo_desc").into_owned()),
-            SettingItem::new(t!("settings.core.log_level").into_owned(), log_level),
-        ]),
-        SettingGroup::new().title(t!("settings.core.group_network").into_owned()).items([
-            SettingItem::new(t!("settings.core.mixed_port").into_owned(), mixed_port),
-            SettingItem::new(t!("settings.core.allow_lan").into_owned(), base_switch("allow-lan")),
-            SettingItem::new(t!("settings.core.ipv6").into_owned(), base_switch("ipv6")),
-            SettingItem::new(t!("settings.core.tun").into_owned(), tun)
-                .description(tun_desc.into_owned())
-                .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
-        ]),
-    ])
+        ])])
 }
 
 /// 检查更新；有新版本时换成升级按钮，下载期间显示进度和取消按钮
@@ -614,13 +787,17 @@ where
 /// clash-base 里的布尔项
 fn base_switch(key: &'static str) -> SettingField<bool> {
     SettingField::switch(
-        move |cx| models::base(cx).get(key).and_then(|v| v.as_bool()).unwrap_or(false),
+        move |cx| base_bool(&models::base(cx), key),
         move |value, cx| {
             models::update_base(cx, Timing::Immediate, move |b: &mut ClashBase| {
                 b.0.insert(key.into(), value.into());
             });
         },
     )
+}
+
+fn base_bool(base: &ClashBase, key: &str) -> bool {
+    base.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn base_str<'a>(base: &'a ClashBase, key: &str) -> Option<&'a str> {

@@ -44,6 +44,8 @@ gpui_kit::assets::icon_assets!(
         ArrowDownToLine,
         Pencil,
         Code,
+        Dices,
+        EthernetPort,
     ]
 );
 

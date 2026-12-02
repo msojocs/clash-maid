@@ -569,7 +569,7 @@ fn network_card(cx: &App) -> AnyElement {
     };
     let sysproxy_warn = status.error.is_some() || status.no_port || (!status.honored && status.backend.is_some());
     let tun = settings.tun.enable;
-    let tun_desc = if run.tun_capable { t!("settings.core.tun_desc") } else { t!("core.tun_unavailable") };
+    let tun_desc = if run.tun_capable { t!("settings.network.tun_desc") } else { t!("core.tun_unavailable") };
 
     let row = |label: SharedString, desc: String, warn: bool, switch: Switch| {
         h_flex()
@@ -599,7 +599,7 @@ fn network_card(cx: &App) -> AnyElement {
                 .on_click(|&checked, _, cx| app::set_system_proxy(checked, cx)),
         ))
         .child(row(
-            t!("settings.core.tun").into(),
+            t!("settings.network.tun").into(),
             tun_desc.into_owned(),
             !run.tun_capable,
             Switch::new("tun")

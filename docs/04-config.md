@@ -155,7 +155,7 @@ bitflags! {
 
 1. 合并：多次修改的 Effects 会按位或在一起。`RUNTIME_CONFIG` 有 300 ms 防抖，其他副作用立即执行。
 2. 顺序：配置相关的副作用先于系统代理执行，例如先让内核监听新端口，再把系统代理指向它。
-3. 事务性：`RUNTIME_CONFIG`、`RESTART_CORE`、`SYSPROXY`、`AUTOSTART`、`HOTKEYS` 失败时，调用 `ConfigStore::revert` 回滚这次修改，并把错误返回给 UI（例如“端口 7897 已被占用”“快捷键已被其他程序注册”）。其余副作用失败时只记日志并提示，不回滚。
+3. 事务性：`RUNTIME_CONFIG`、`RESTART_CORE`、`SYSPROXY`、`AUTOSTART`、`HOTKEYS` 失败时，调用 `ConfigStore::revert` 回滚这次修改，并把错误返回给 UI（例如“端口 7897 已被占用”“两个入站用了同一个端口”“快捷键已被其他程序注册”）。其余副作用失败时只记日志并提示，不回滚。
 4. 设置变化以 `watch` 快照的形式发布，UI 的 `SettingsModel` 自动刷新。因为 UI 收到的始终是最终的快照，所以回滚后界面会自然恢复到原来的值。
 
 ## 6. 运行时配置生成（增强管道）

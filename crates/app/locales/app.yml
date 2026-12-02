@@ -1220,33 +1220,12 @@ settings:
     running:
       en: Core running
       zh-CN: 运行内核
-    mixed_port:
-      en: Mixed port
-      zh-CN: 混合端口
-    allow_lan:
-      en: Allow LAN
-      zh-CN: 允许局域网连接
-    ipv6:
-      en: IPv6
-      zh-CN: IPv6
-    log_level:
-      en: Core log level
-      zh-CN: 内核日志级别
-    tun:
-      en: TUN mode
-      zh-CN: TUN 模式
-    tun_desc:
-      en: Take over all traffic with a virtual network adapter
-      zh-CN: 通过虚拟网卡接管全部流量
     version:
       en: Core version
       zh-CN: 内核版本
     group_runtime:
       en: Runtime
       zh-CN: 运行
-    group_network:
-      en: Network
-      zh-CN: 网络
     channel:
       en: Core channel
       zh-CN: 内核渠道
@@ -1307,6 +1286,82 @@ settings:
     upgraded:
       en: "The core was upgraded to %{version}"
       zh-CN: "内核已升级到 %{version}"
+  network:
+    title:
+      en: Network
+      zh-CN: 网络
+    group_ports:
+      en: Inbound ports
+      zh-CN: 入站端口
+    group_general:
+      en: General
+      zh-CN: 常规
+    mixed_port:
+      en: Mixed port
+      zh-CN: 混合端口
+    mixed_port_desc:
+      en: HTTP and SOCKS5 on one port, preferred by the system proxy
+      zh-CN: HTTP 与 SOCKS5 共用，系统代理优先使用
+    http_port:
+      en: HTTP port
+      zh-CN: HTTP 端口
+    http_port_desc:
+      en: HTTP only, used by the system proxy when the mixed port is off
+      zh-CN: 仅 HTTP；混合端口关闭时由系统代理使用
+    socks_port:
+      en: SOCKS5 port
+      zh-CN: SOCKS5 端口
+    socks_port_desc:
+      en: SOCKS5 only
+      zh-CN: 仅 SOCKS5
+    redir_port:
+      en: Redir port
+      zh-CN: Redir 端口
+    redir_port_desc:
+      en: Transparent proxy for iptables / nftables REDIRECT
+      zh-CN: 透明代理，配合 iptables / nftables 的 REDIRECT
+    tproxy_port:
+      en: TProxy port
+      zh-CN: TProxy 端口
+    tproxy_port_desc:
+      en: Transparent proxy for TCP and UDP with TPROXY
+      zh-CN: 透明代理，配合 TPROXY 转发 TCP 和 UDP
+    random_port:
+      en: Pick a free port
+      zh-CN: 随机选择空闲端口
+    random_port_failed:
+      en: No free port was found, please try again
+      zh-CN: 没有找到空闲端口，请重试
+    allow_lan:
+      en: Allow LAN
+      zh-CN: 允许局域网连接
+    allow_lan_desc:
+      en: Let other devices on the network use this proxy
+      zh-CN: 允许局域网中的其他设备使用本机代理
+    allow_lan_addresses:
+      en: "Other devices can connect to %{addresses}"
+      zh-CN: "其他设备可连接 %{addresses}"
+    ipv6:
+      en: IPv6
+      zh-CN: IPv6
+    ipv6_desc:
+      en: Resolve and connect to IPv6 addresses
+      zh-CN: 解析并连接 IPv6 地址
+    unified_delay:
+      en: Unified delay
+      zh-CN: 统一延迟
+    unified_delay_desc:
+      en: Leave handshakes out of latency tests so different protocols compare fairly
+      zh-CN: 延迟测试不计握手耗时，不同协议的结果可以直接比较
+    log_level:
+      en: Core log level
+      zh-CN: 内核日志级别
+    tun:
+      en: TUN mode
+      zh-CN: TUN 模式
+    tun_desc:
+      en: Take over all traffic with a virtual network adapter
+      zh-CN: 通过虚拟网卡接管全部流量
   tray:
     title:
       en: Tray
