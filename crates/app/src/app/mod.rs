@@ -4,6 +4,7 @@ pub mod connections;
 pub mod effects;
 pub mod logs;
 pub mod notify;
+pub mod rules;
 pub mod tray_ctl;
 pub mod upgrade;
 pub mod window;

@@ -20,6 +20,7 @@ use tokio::sync::watch;
 
 use crate::app::connections::ConnectionsModel;
 use crate::app::logs::LogsModel;
+use crate::app::rules::RulesModel;
 use crate::app::upgrade::CoreUpgrade;
 use crate::app::{self, notify};
 
@@ -215,14 +216,16 @@ pub struct Models {
     pub upgrade: Entity<CoreUpgrade>,
     pub logs: Entity<LogsModel>,
     pub connections: Entity<ConnectionsModel>,
+    pub rules: Entity<RulesModel>,
 }
 
 impl Models {
     pub fn new(core: &AppCore, cx: &mut App) -> Self {
+        let run = Live::new(core.run_state(), cx);
         Self {
             settings: Synced::new(core.clone(), core.settings(), cx),
             base: Synced::new(core.clone(), core.base(), cx),
-            run: Live::new(core.run_state(), cx),
+            run: run.clone(),
             profiles: Live::new(core.profiles().subscribe(), cx),
             profile_status: Live::new(core.profiles().status(), cx),
             proxies: Live::new(core.proxies().subscribe(), cx),
@@ -232,6 +235,7 @@ impl Models {
             upgrade: CoreUpgrade::new(core, cx),
             logs: LogsModel::new(core, cx),
             connections: ConnectionsModel::new(core, cx),
+            rules: RulesModel::new(core, &run, cx),
         }
     }
 }

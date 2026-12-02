@@ -519,6 +519,57 @@ connections:
       en: ID
       zh-CN: ID
 
+rules:
+  rules:
+    en: "Rules (%{n})"
+    zh-CN: "规则 (%{n})"
+  providers:
+    en: "Rule Sets (%{n})"
+    zh-CN: "规则集 (%{n})"
+  search:
+    en: Search rules
+    zh-CN: 搜索规则
+  empty:
+    en: The configuration has no rules
+    zh-CN: 当前配置没有规则
+  no_match:
+    en: No matching rules
+    zh-CN: 没有匹配的规则
+  providers_empty:
+    en: The configuration has no rule sets
+    zh-CN: 当前配置没有规则集
+  providers_no_match:
+    en: No matching rule sets
+    zh-CN: 没有匹配的规则集
+  toggle:
+    en: Turn the rule on or off until the configuration is reloaded
+    zh-CN: 临时启用或停用，重新加载配置后恢复
+  count:
+    en: "%{n} rules"
+    zh-CN: "%{n} 条规则"
+  col:
+    index:
+      en: "#"
+      zh-CN: "#"
+    kind:
+      en: Type
+      zh-CN: 类型
+    payload:
+      en: Content
+      zh-CN: 内容
+    proxy:
+      en: Target
+      zh-CN: 目标
+    hits:
+      en: Hits
+      zh-CN: 命中
+    last_hit:
+      en: Last hit
+      zh-CN: 最近命中
+    enabled:
+      en: "On"
+      zh-CN: 启用
+
 settings:
   general:
     title:

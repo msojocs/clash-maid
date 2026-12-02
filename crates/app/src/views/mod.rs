@@ -7,6 +7,7 @@ mod placeholder;
 mod profiles;
 mod providers;
 mod proxies;
+mod rules;
 mod settings;
 mod text_dialog;
 
@@ -30,12 +31,13 @@ use self::logs::LogsPage;
 use self::placeholder::Placeholder;
 use self::profiles::ProfilesPage;
 use self::proxies::ProxiesPage;
+use self::rules::RulesPage;
 use self::settings::SettingsPage;
 use crate::app::{self, effects, window};
 use crate::{fmt, models};
 
 /// 还没有实现的页面
-const PLACEHOLDERS: [Page; 3] = [Page::Home, Page::Rules, Page::Tests];
+const PLACEHOLDERS: [Page; 2] = [Page::Home, Page::Tests];
 
 /// 启动时打开的页面：还没有实现的页面换成代理页
 pub fn available(page: Page) -> Page {
@@ -80,6 +82,8 @@ pub struct MainView {
     logs: Option<Entity<LogsPage>>,
     /// 同上，连接订阅
     connections: Option<Entity<ConnectionsPage>>,
+    /// 同上，每次进入时重新拉取规则
+    rules: Option<Entity<RulesPage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,6 +110,7 @@ impl MainView {
             settings,
             logs: None,
             connections: None,
+            rules: None,
             _subscriptions: subscriptions,
         };
         view.set_page(page, cx);
@@ -124,6 +129,9 @@ impl MainView {
         }
         if page != Page::Connections {
             self.connections = None;
+        }
+        if page != Page::Rules {
+            self.rules = None;
         }
         cx.notify();
     }
@@ -212,6 +220,9 @@ impl MainView {
                 .get_or_insert_with(|| cx.new(|cx| ConnectionsPage::new(window, cx)))
                 .clone()
                 .into_any_element(),
+            Page::Rules => {
+                self.rules.get_or_insert_with(|| cx.new(|cx| RulesPage::new(window, cx))).clone().into_any_element()
+            }
             page => Placeholder::new(page_title(page), page_icon(page)).into_any_element(),
         }
     }
