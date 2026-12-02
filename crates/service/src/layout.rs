@@ -8,7 +8,7 @@ use cg_service_ipc::ControllerAddr;
 use crate::users::UserId;
 
 pub const SERVICE_NAME: &str = "clash-gpui-service";
-pub const BINARY_NAME: &str = if cfg!(windows) { "clash-gpui-service.exe" } else { "clash-gpui-service" };
+pub const BINARY_NAME: &str = cg_service_ipc::PROGRAM;
 
 #[derive(Clone, Debug)]
 pub struct Layout {

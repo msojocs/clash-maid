@@ -1,16 +1,17 @@
 //! 经服务运行内核。设置 `CG_TEST_SERVICE=<clash-gpui-service 路径>` 和 `CG_TEST_MIHOMO=<mihomo 路径>` 时运行，
 //! 否则跳过。
 //!
-//! 服务以普通权限运行在临时目录里（`--root`），不安装到系统；配置不开入站端口，也不开 TUN。
+//! 服务以普通权限运行在临时目录里（`--root`），不安装到系统，也不提权；配置不开入站端口，也不开 TUN。
 
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use cg_config::enhance::DnsOverrideState;
+use cg_config::settings::CoreChannel;
 use cg_config::{AppPaths, AppSettings, ConfigStore, Profiles};
 use cg_core::ErrorKind;
 use cg_core::controller::Controller;
@@ -20,11 +21,11 @@ use cg_core::core::manager::{
 };
 use cg_core::core::output::CoreOutput;
 use cg_core::core::service::ServiceClient;
+use cg_core::core::service_admin::{Ran, ServiceAction, ServiceAdmin, ServiceFiles};
 use cg_core::core::validator::Validator;
 use cg_core::events::CoreEvent;
 use cg_core::runtime::RuntimeConfig;
 use cg_mihomo::Endpoint;
-use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, watch};
 
 const BASE: &str = "mode: rule\nlog-level: info\nproxies: []\n\
@@ -123,10 +124,6 @@ fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
-fn sha256_file(path: &Path) -> String {
-    hex::encode(Sha256::digest(std::fs::read(path).unwrap()))
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn runs_the_core_through_the_service() {
     let (Some(service), Some(binary)) = (std::env::var_os("CG_TEST_SERVICE"), std::env::var_os("CG_TEST_MIHOMO"))
@@ -139,13 +136,15 @@ async fn runs_the_core_through_the_service() {
     // SAFETY: 没有前置条件
     let uid = unsafe { libc::geteuid() }.to_string();
     let mut service = Service { binary: service.into(), root: tmp.path().join("service"), child: None };
-    let sha = sha256_file(&binary);
-    let install = service
-        .command(&["install", "--allow", &uid, "--core", binary.to_str().unwrap(), "--sha256", &sha])
-        .stdout(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(install.success(), "{install}");
+    // 与应用里安装服务相同，只是不提权：文件先复制到暂存目录，服务从那里读取
+    let admin = ServiceAdmin {
+        program: service.binary.clone(),
+        staging: Some(tmp.path().join("staging")),
+        root: Some(service.root.clone()),
+    };
+    let files = ServiceFiles { core: Some((CoreChannel::Stable, binary.clone())), geo: None };
+    assert_eq!(admin.run(ServiceAction::Install, files).await.unwrap(), Ran::Finished);
+    assert!(!tmp.path().join("staging").exists());
     service.run().await;
 
     let paths = AppPaths::at(tmp.path().join("data"));
@@ -257,14 +256,35 @@ async fn runs_the_core_through_the_service() {
     assert!(!alive(sidecar));
     assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");
 
+    // 维护服务（例如修复）时服务停止：不算崩溃，立即改为直接运行，服务回来后再迁回
+    let maintenance = manager.service_maintenance();
+    service.terminate().await;
+    assert!(!alive(third));
+    let recovered =
+        wait_state(&mut state, "maintenance", |s| matches!(s, CoreState::Running { mode: RunMode::Sidecar, .. })).await;
+    let (_, sidecar) = running(&recovered);
+    service.run().await;
+    drop(maintenance);
+    assert_eq!(manager.check_service().await, ServiceHealth::Ready);
+    let moved =
+        wait_state(&mut state, "move back", |s| matches!(s, CoreState::Running { mode: RunMode::Service, .. })).await;
+    let (_, fourth) = running(&moved);
+    assert!(!alive(sidecar));
+    let seen: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
+    assert!(seen.is_empty(), "{seen:?}");
+
     manager.stop().await.unwrap();
     assert_eq!(manager.state().core, CoreState::Stopped);
-    assert!(!alive(third));
+    assert!(!alive(fourth));
     manager.restart().await.unwrap();
-    let (mode, fourth) = running(&manager.state().core);
+    let (mode, fifth) = running(&manager.state().core);
     assert_eq!(mode, RunMode::Service);
     manager.shutdown().await;
     assert_eq!(manager.state().core, CoreState::Stopped);
-    assert!(!alive(fourth));
+    assert!(!alive(fifth));
     service.terminate().await;
+
+    // 卸载删除服务的状态目录（可信内核、所有者目录）
+    assert_eq!(admin.run(ServiceAction::Uninstall, ServiceFiles::default()).await.unwrap(), Ran::Finished);
+    assert!(!service.root.join("state").exists());
 }

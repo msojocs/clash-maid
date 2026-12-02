@@ -21,7 +21,7 @@ pub mod sysproxy;
 pub mod task;
 mod zip;
 
-pub use app::{AppCore, Bundled, StartupReport};
+pub use app::{AppCore, Bundled, ServiceOutcome, StartupReport};
 pub use error::{CoreError, ErrorKind, Result};
 pub use task::CoreTask;
 

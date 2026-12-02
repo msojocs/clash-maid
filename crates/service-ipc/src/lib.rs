@@ -9,3 +9,6 @@ mod proto;
 
 pub use codec::{Connection, IpcError, MAX_FRAME};
 pub use proto::*;
+
+/// 服务程序的文件名。安装包里它与主程序在同一个目录
+pub const PROGRAM: &str = if cfg!(windows) { "clash-gpui-service.exe" } else { "clash-gpui-service" };

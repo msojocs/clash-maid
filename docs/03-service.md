@@ -183,13 +183,21 @@ sequenceDiagram
     U->>A: 打开 TUN / 点击“安装服务”
     A->>U: 说明对话框（将以管理员身份安装系统服务）
     U->>A: 确认
-    A->>E: clash-gpui-service install --allow <me> --core <bundled> --sha256 <h>
+    A->>E: clash-gpui-service install --allow <me> --core <内核> --sha256 <h> --channel <c> --geo <dir>
     E->>S: 以管理员 / root 身份执行
     S->>S: 复制自身与内核到受保护目录 → 写 manifest 与 allowed_users → 注册并启动服务
     S-->>A: 退出码 0
     A->>S: Hello（轮询直到就绪，最多 10 秒）
-    A->>A: ServiceHealth = Ready → CoreManager.SwitchRunMode(Service)
+    A->>A: ServiceHealth = Ready → CoreManager 把内核迁到服务
 ```
+
+**应用一侧**（`cg-core::core::service_admin`，入口 `AppCore::manage_service`）
+
+- 交给服务的内核是设置中所选通道当前解析到的那个（用户升级的副本或内置内核，见 [02-core.md](02-core.md#11-分发与定位)），附上它的 sha256 和 `--channel`；内置 geo 数据目录用 `--geo` 传入。卸载不带文件。
+- AppImage：root 读不到当前用户的 FUSE 挂载目录，所以先把服务程序、内核和 geo 数据复制到 `$XDG_RUNTIME_DIR/clash-gpui/service-install/`（0700），提权运行那里的副本，结束后删除。
+- 提权见 [07-platform.md](07-platform.md#72-提权)。用户取消认证时什么都不做；服务程序失败时显示它输出的 `error: …` 那一行（Windows 上经 UAC 拿不到输出，只有退出码）。没有认证代理时给出手动命令，暂存的文件保留给这条命令，用户运行后点“重新检查”。
+- 安装、修复、卸载期间服务会停止，内核的租约随之断开。这段时间里断开不算崩溃，不发通知，立即重新启动内核（服务不可用时按 [02-core.md](02-core.md#2-运行模式) 暂时直接运行），服务就绪后再迁回。给出手动命令时这个窗口保持 10 分钟。
+- 开发：设置 `CLASH_GPUI_SERVICE_ROOT=<dir>` 时以普通权限运行 `clash-gpui-service --root <dir> …`，不提权。这种安装不会启动服务，需要另外运行 `clash-gpui-service --root <dir> run`，并用 `CLASH_GPUI_SERVICE_ENDPOINT=<dir>/run/service.sock` 让应用连接它。
 
 **Windows**
 
@@ -201,7 +209,7 @@ sequenceDiagram
 
 **Linux**
 
-- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-gpui/clash-gpui-service` 和 `/usr/lib/systemd/system/clash-gpui-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-gpui/clash-gpui-service install --allow <uid>`。`install` 发现自己就是包里的二进制、且包里的 unit 存在时，不复制文件，只授权并启用服务；以前用复制方式装过的话，先删掉那份文件和 `/etc` 下会盖住包里 unit 的那份 unit。
+- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-gpui/clash-gpui-service` 和 `/usr/lib/systemd/system/clash-gpui-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-gpui/clash-gpui-service install --allow <uid> …`。`install` 发现自己就是包里的二进制、且包里的 unit 存在时，不复制文件，只授权并启用服务；以前用复制方式装过的话，先删掉那份文件和 `/etc` 下会盖住包里 unit 的那份 unit。
 - 通过 AppImage 或 tar 包安装时：`install` 会把二进制复制到 `/usr/local/lib/clash-gpui-service/`，由模板生成 unit 写到 `/etc/systemd/system/`。
 - 两种方式最后都执行 `daemon-reload`、`enable` 和 `restart`。unit 是 `Type=notify`，`restart` 在服务就绪后才返回，失败时 `install` 报错。
 - 没有 `pkexec`（无 polkit 代理）时，不代为收集 sudo 密码，而是展示一条可复制的 `sudo ...` 命令，让用户在终端中执行。

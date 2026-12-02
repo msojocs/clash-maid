@@ -29,9 +29,10 @@ pub use self::geo::{GEO_FILES, seed_geo_data};
 pub use self::import::HotkeyNormalizer;
 use crate::controller::Controller;
 use crate::core::locator::CoreLocator;
-use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState};
+use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState, ServiceHealth};
 use crate::core::output::CoreOutput;
 use crate::core::service::ServiceClient;
+use crate::core::service_admin::{ROOT_ENV, Ran, ServiceAction, ServiceAdmin, ServiceFiles};
 use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDeps};
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
@@ -52,6 +53,10 @@ use crate::task::CoreTask;
 
 /// 退出时写入选择、停止内核最多等待的时间
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// 安装、修复服务之后等服务可用的时间
+const SERVICE_READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// 手动命令给出后，服务停止造成的租约断开在这段时间里不算崩溃
+const MANUAL_MAINTENANCE: Duration = Duration::from_secs(600);
 const EVENT_CAPACITY: usize = 64;
 /// 定时测速在 UpdateScheduler 中的名字
 pub const AUTO_LATENCY_JOB: &str = "auto-latency-test";
@@ -63,13 +68,31 @@ pub struct Bundled {
     pub core_dirs: Vec<PathBuf>,
     /// 内置 geo 数据所在的目录
     pub resources: Option<PathBuf>,
+    /// 服务程序，用于在应用里安装服务
+    pub service: Option<PathBuf>,
+    /// 安装服务前先把文件复制出来（AppImage：root 读不到当前用户的 FUSE 挂载目录）
+    pub stage_service: bool,
 }
 
 impl Bundled {
-    /// 标准安装布局：`<install>/cores/` 和 `<install>/resources/`（docs/08-build.md）
+    /// 标准安装布局：`<install>/cores/`、`<install>/resources/` 和同目录的服务程序（docs/08-build.md）
     pub fn in_install_dir(install: &Path) -> Self {
-        Self { core_dirs: vec![install.join("cores")], resources: Some(install.join("resources")) }
+        Self {
+            core_dirs: vec![install.join("cores")],
+            resources: Some(install.join("resources")),
+            service: Some(install.join(cg_service_ipc::PROGRAM)),
+            stage_service: false,
+        }
     }
+}
+
+/// 应用内管理服务的结果
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServiceOutcome {
+    /// 服务程序运行完了，附上之后的服务状态
+    Done(ServiceHealth),
+    /// 没有认证代理：用户在终端里运行这条命令，之后调用 [`AppCore::check_service`]
+    Manual { command: String },
 }
 
 /// 启动时读取配置的情况，供 UI 提示
@@ -91,6 +114,9 @@ struct Inner {
     rt: Handle,
     paths: AppPaths,
     bundled: Bundled,
+    locator: Arc<CoreLocator>,
+    /// 这个构建没有服务程序时为 None
+    service_admin: Option<ServiceAdmin>,
     events: broadcast::Sender<CoreEvent>,
     stores: Stores,
     output: Arc<CoreOutput>,
@@ -192,7 +218,7 @@ impl AppCore {
         );
         let upgrader = Arc::new(CoreUpgrader::new(UpgraderDeps {
             cores_dir: paths.cores_dir(),
-            locator,
+            locator: locator.clone(),
             settings: stores.settings.clone(),
             core: core.clone(),
             config: runtime.subscribe(),
@@ -263,12 +289,19 @@ impl AppCore {
         });
         let icons =
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
+        let service_admin = bundled.service.clone().map(|program| ServiceAdmin {
+            program,
+            staging: bundled.stage_service.then(|| paths.runtime_dir().join("service-install")),
+            root: std::env::var_os(ROOT_ENV).map(PathBuf::from),
+        });
 
         Ok(Self {
             inner: Arc::new(Inner {
                 rt,
                 paths,
                 bundled,
+                locator,
+                service_admin,
                 events,
                 stores,
                 output,
@@ -411,6 +444,50 @@ impl AppCore {
 
     pub fn upgrade_progress(&self) -> watch::Receiver<UpgradeProgress> {
         self.inner.upgrader.subscribe()
+    }
+
+    /// 立即检查服务状态，服务刚变为可用时把内核切换过去
+    pub fn check_service(&self) -> CoreTask<ServiceHealth> {
+        let core = self.inner.core.clone();
+        CoreTask::spawn(&self.inner.rt, async move { Ok(core.check_service().await) })
+    }
+
+    /// 以管理员身份安装、修复或卸载服务（docs/03-service.md §7）。安装和修复时交给服务设置中所选通道的内核和
+    /// 内置 geo 数据，之后等服务可用。用户取消认证时返回 [`ErrorKind::Cancelled`]
+    pub fn manage_service(&self, action: ServiceAction) -> CoreTask<ServiceOutcome> {
+        let inner = self.inner.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            let Some(admin) = &inner.service_admin else {
+                return Err(CoreError::new(ErrorKind::Unsupported, "this build does not include the system service"));
+            };
+            let mut files = ServiceFiles::default();
+            if action != ServiceAction::Uninstall {
+                let channel = inner.stores.settings.get().core.channel;
+                let core = inner.locator.resolve(channel).await?;
+                files = ServiceFiles { core: Some((channel, core.path)), geo: inner.bundled.resources.clone() };
+            }
+            let maintenance = inner.core.service_maintenance();
+            match admin.run(action, files).await? {
+                Ran::Manual(command) => {
+                    maintenance.linger(MANUAL_MAINTENANCE);
+                    Ok(ServiceOutcome::Manual { command })
+                }
+                Ran::Finished if action == ServiceAction::Uninstall => {
+                    Ok(ServiceOutcome::Done(inner.core.check_service().await))
+                }
+                Ran::Finished => {
+                    // 服务由 systemd / SCM 启动，要等一会才能连接
+                    let deadline = tokio::time::Instant::now() + SERVICE_READY_TIMEOUT;
+                    loop {
+                        let health = inner.core.check_service().await;
+                        if health == ServiceHealth::Ready || tokio::time::Instant::now() >= deadline {
+                            return Ok(ServiceOutcome::Done(health));
+                        }
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                }
+            }
+        })
     }
 
     async fn remember_running(&self, running: bool) {

@@ -20,7 +20,7 @@ use std::time::Duration;
 use cg_config::AppPaths;
 use cg_config::settings::LoggingSettings;
 use cg_core::{AppCore, Bundled, crash, logging};
-use cg_platform::install::Install;
+use cg_platform::install::{Install, InstallKind};
 use cg_platform::single_instance::SingleInstance;
 use gpui_kit::QuitMode;
 
@@ -107,9 +107,10 @@ fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 安装目录里的内核和资源。开发构建另外查找 `<workspace>/target/cores` 和 `<workspace>/resources`
+/// 安装目录里的内核、资源和服务程序。开发构建另外查找 `<workspace>/target/cores` 和 `<workspace>/resources`
 fn bundled(install: &Install) -> Bundled {
     let mut bundled = Bundled::in_install_dir(&install.dir);
+    bundled.stage_service = install.kind == InstallKind::AppImage;
     if cfg!(debug_assertions) {
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         bundled.core_dirs.push(workspace.join("target").join("cores"));

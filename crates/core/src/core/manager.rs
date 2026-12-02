@@ -39,6 +39,10 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// 就绪探测的单次请求超时
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const SERVICE_CHECK: Duration = Duration::from_secs(30);
+/// 服务维护守卫的上限，防止守卫泄漏后一直不报告崩溃
+const MAINTENANCE_LIMIT: Duration = Duration::from_secs(3600);
+/// 守卫释放后再等一会：服务停止后租约断开的通知可能晚到
+const MAINTENANCE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunMode {
@@ -177,6 +181,27 @@ struct Shared {
     /// 当前启动操作的取消令牌
     op: Mutex<CancellationToken>,
     hook: Mutex<Option<Arc<dyn StopHook>>>,
+    /// 服务维护（安装、修复、卸载）在这个时刻之前进行
+    maintenance: Mutex<Option<Instant>>,
+}
+
+/// 见 [`CoreManager::service_maintenance`]
+pub struct ServiceMaintenance {
+    shared: Arc<Shared>,
+    grace: Duration,
+}
+
+impl ServiceMaintenance {
+    /// 释放后维护期再持续这么久，例如等用户在终端里运行手动命令
+    pub fn linger(mut self, grace: Duration) {
+        self.grace = grace;
+    }
+}
+
+impl Drop for ServiceMaintenance {
+    fn drop(&mut self) {
+        *self.shared.maintenance.lock() = Some(Instant::now() + self.grace);
+    }
 }
 
 /// CoreManager 的句柄，可以随意克隆。所有句柄释放后 actor 停止内核并退出。
@@ -288,6 +313,13 @@ impl CoreManager {
         let health = probe.health.clone();
         let _ = self.tx.send(Command::ServiceProbe(probe));
         health
+    }
+
+    /// 应用要安装、修复或卸载服务。守卫存在期间服务停止造成的租约断开不算崩溃：
+    /// 不发出 CoreCrashed，立即重新启动内核（服务不可用时按设置改为 Sidecar）
+    pub fn service_maintenance(&self) -> ServiceMaintenance {
+        *self.shared.maintenance.lock() = Some(Instant::now() + MAINTENANCE_LIMIT);
+        ServiceMaintenance { shared: self.shared.clone(), grace: MAINTENANCE_GRACE }
     }
 
     /// 应用退出：恢复系统代理、停止内核。之后的命令都会失败。
@@ -862,11 +894,24 @@ impl Actor {
             InstanceEvent::Service(Err(e)) => {
                 self.instance = None;
                 self.active = None;
+                if self.in_maintenance() {
+                    tracing::info!("the system service stopped for maintenance ({e}), starting the core again");
+                    match self.start().await {
+                        Ok(()) => {}
+                        Err(e) if e.is_cancelled() => self.set_core(CoreState::Stopped),
+                        Err(e) => self.record_crash(e).await,
+                    }
+                    return;
+                }
                 let error = lost_service(e);
                 tracing::warn!("{error}");
                 self.record_crash(error).await;
             }
         }
+    }
+
+    fn in_maintenance(&self) -> bool {
+        self.shared.maintenance.lock().is_some_and(|until| Instant::now() < until)
     }
 
     async fn on_unexpected_exit(&mut self, info: ExitInfo) {

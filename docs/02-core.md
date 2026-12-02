@@ -172,6 +172,7 @@ Start（Service）
   - `CoreRestarted { pid }` → 就绪探测、恢复选择、回到 `Running`。服务重启的内核加载最近一次暂存的配置；内核不在运行期间又有新配置时，随后补上；
   - `CoreExited { restarting: false }`（服务放弃了）→ `Failed`，错误详情用服务带来的最后几行输出；
   - 租约断开（服务停止或崩溃）按普通崩溃处理：退避后重新启动，这时服务不可用，所以按 §2 改为 Sidecar。
+  - 应用自己在安装、修复、卸载服务时（`CoreManager::service_maintenance` 返回的守卫存在期间，释放后再宽限 5 秒），租约断开不算崩溃：不发 `CoreCrashed`，立即重新启动。服务就绪后由周期检查迁回服务。
 - **应用退出**：`Shutdown` 命令依次执行：恢复系统代理 → 停止内核（服务模式下通知服务停止）→ 回复。主进程收到回复后才真正退出。退出入口包括：托盘“退出”、Linux 的 `SIGTERM`/`SIGINT`/`SIGHUP`（`signal-hook`），以及 Windows 会话结束（`WM_QUERYENDSESSION` / `WM_ENDSESSION`，见 [07-platform.md](07-platform.md#8-会话结束与关机)）。
 
 ## 6. 配置下发策略
