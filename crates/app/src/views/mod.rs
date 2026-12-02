@@ -5,6 +5,7 @@ mod profiles;
 mod providers;
 mod proxies;
 mod settings;
+mod text_dialog;
 
 use cg_config::AppSettings;
 use cg_config::settings::Page;

@@ -40,6 +40,8 @@ pub enum ErrorKind {
     Controller,
     /// 系统代理设置无法读取或写入
     SystemProxy,
+    /// PAC 脚本有语法错误或没有定义 FindProxyForURL
+    PacInvalid,
     Cancelled,
     Internal,
     Unsupported,
@@ -63,6 +65,7 @@ impl ErrorKind {
             Self::Io => "error.io",
             Self::Controller => "error.controller",
             Self::SystemProxy => "error.system_proxy",
+            Self::PacInvalid => "error.pac_invalid",
             Self::Cancelled => "error.cancelled",
             Self::Internal => "error.internal",
             Self::Unsupported => "error.unsupported",

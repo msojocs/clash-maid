@@ -1,4 +1,5 @@
 //! Script 增强：在 boa 中执行用户的 `main(config, profileName)`（docs/04-config.md §6.3）。
+//! 保存 PAC 脚本之前的检查也用同样的执行环境。
 //!
 //! boa 无法从外部中断，脚本在独立线程中执行，超时后放弃等待，线程由迭代和递归上限保证最终停下。
 //! boa 自带的 `JSON.stringify` 和 `JsValue::to_json` 递归时没有深度上限，返回值改由这里的导出器转换，
@@ -67,6 +68,8 @@ pub enum ScriptError {
     Timeout(Duration),
     #[error("the script does not define a `main` function")]
     NoMain,
+    #[error("the PAC script does not define a `FindProxyForURL` function")]
+    NoFindProxyForUrl,
     #[error("`main` must return an object, got {0}")]
     NotObject(&'static str),
     #[error("{0}")]
@@ -105,7 +108,6 @@ fn execute(
         return Err(ScriptError::InputTooLarge(limits.max_io_bytes));
     }
 
-    let (tx, rx) = mpsc::sync_channel(1);
     let job = Job {
         code: code.to_owned(),
         input: Json::Object(input),
@@ -113,22 +115,72 @@ fn execute(
         limits: limits.clone(),
         console: console.clone(),
     };
+    on_script_thread(limits.timeout, move || job.run())
+}
+
+/// PAC 环境里辅助函数的替身，让顶层代码调用它们时不报错。用赋值定义（可配置的属性），
+/// 用户脚本可以用 `function`、`let` 等重新声明
+const PAC_STUBS: &str = r#"
+globalThis.isPlainHostName = () => false;
+globalThis.dnsDomainIs = () => false;
+globalThis.localHostOrDomainIs = () => false;
+globalThis.isResolvable = () => false;
+globalThis.isInNet = () => false;
+globalThis.dnsResolve = () => "127.0.0.1";
+globalThis.myIpAddress = () => "127.0.0.1";
+globalThis.dnsDomainLevels = () => 0;
+globalThis.shExpMatch = () => false;
+globalThis.weekdayRange = () => false;
+globalThis.dateRange = () => false;
+globalThis.timeRange = () => false;
+globalThis.alert = () => {};
+"#;
+
+/// 保存 PAC 之前的检查（docs/07-platform.md §2.4）：执行顶层代码，确认定义了 `FindProxyForURL` 函数。
+/// 资源限制与 Script 增强相同，不调用这个函数
+pub fn check_pac(code: &str, limits: &ScriptLimits) -> Result<(), ScriptError> {
+    let (code, limits) = (code.to_owned(), limits.clone());
+    on_script_thread(limits.timeout, move || {
+        let mut ctx = limited_context(&limits);
+        ctx.eval(Source::from_bytes(PAC_STUBS)).map_err(|e| js_error(e, &mut ctx))?;
+        ctx.eval(Source::from_bytes(&code)).map_err(|e| js_error(e, &mut ctx))?;
+        let find =
+            ctx.global_object().get(js_string!("FindProxyForURL"), &mut ctx).map_err(|e| js_error(e, &mut ctx))?;
+        find.as_callable().map(drop).ok_or(ScriptError::NoFindProxyForUrl)
+    })
+}
+
+/// 在独立线程中执行 `job`，最多等待 `timeout`
+fn on_script_thread<T: Send + 'static>(
+    timeout: Duration,
+    job: impl FnOnce() -> Result<T, ScriptError> + Send + 'static,
+) -> Result<T, ScriptError> {
+    let (tx, rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("cg-script".into())
         .stack_size(SCRIPT_STACK_BYTES)
         .spawn(move || {
-            let _ = tx.send(job.run());
+            let _ = tx.send(job());
         })
         .map_err(|e| ScriptError::Js(format!("cannot start the script thread: {e}")))?;
 
-    match rx.recv_timeout(limits.timeout) {
+    match rx.recv_timeout(timeout) {
         Ok(result) => result,
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            tracing::warn!(timeout = ?limits.timeout, "script timed out, abandoning its thread");
-            Err(ScriptError::Timeout(limits.timeout))
+            tracing::warn!(?timeout, "script timed out, abandoning its thread");
+            Err(ScriptError::Timeout(timeout))
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(ScriptError::Crashed),
     }
+}
+
+fn limited_context(limits: &ScriptLimits) -> Context {
+    let mut ctx = Context::default();
+    let runtime = ctx.runtime_limits_mut();
+    runtime.set_loop_iteration_limit(limits.loop_iterations);
+    runtime.set_recursion_limit(limits.recursion);
+    runtime.set_stack_size_limit(limits.stack_size);
+    ctx
 }
 
 struct Job {
@@ -142,11 +194,7 @@ struct Job {
 impl Job {
     /// 在脚本线程中执行
     fn run(self) -> Result<Mapping, ScriptError> {
-        let mut ctx = Context::default();
-        let runtime = ctx.runtime_limits_mut();
-        runtime.set_loop_iteration_limit(self.limits.loop_iterations);
-        runtime.set_recursion_limit(self.limits.recursion);
-        runtime.set_stack_size_limit(self.limits.stack_size);
+        let mut ctx = limited_context(&self.limits);
 
         // 在用户代码运行之前取出 Object.keys，脚本改写它不会影响导出
         let object_keys = original_object_keys(&mut ctx).map_err(|e| js_error(e, &mut ctx))?;
@@ -602,6 +650,29 @@ mod tests {
         assert!(
             matches!(err(run("function main(c) { throw 'boom'; }", "{}")), ScriptError::Js(m) if m.contains("boom"))
         );
+    }
+
+    #[test]
+    fn pac_scripts() {
+        let limits = ScriptLimits::default();
+        assert_eq!(check_pac(crate::settings::DEFAULT_PAC, &limits), Ok(()));
+        // 顶层代码可以调用 PAC 辅助函数，也可以重新声明它们
+        let code = "var ip = myIpAddress().split('.'); let isInNet = 1; \
+                    function shExpMatch() { return true; } \
+                    function FindProxyForURL(url, host) { return 'DIRECT'; }";
+        assert_eq!(check_pac(code, &limits), Ok(()));
+        assert_eq!(check_pac("var FindProxyForURL = (u, h) => 'DIRECT';", &limits), Ok(()));
+
+        assert_eq!(check_pac("function findProxyForURL() {}", &limits), Err(ScriptError::NoFindProxyForUrl));
+        assert_eq!(check_pac("var FindProxyForURL = 'DIRECT';", &limits), Err(ScriptError::NoFindProxyForUrl));
+        let e = check_pac("function FindProxyForURL(url, host) {", &limits).unwrap_err();
+        assert!(matches!(e, ScriptError::Js(m) if m.contains("SyntaxError")));
+        let e = check_pac("undefinedHelper(); function FindProxyForURL() {}", &limits).unwrap_err();
+        assert!(matches!(e, ScriptError::Js(m) if m.contains("ReferenceError")));
+
+        let limits = ScriptLimits { loop_iterations: 100_000, ..ScriptLimits::default() };
+        let e = check_pac("while (true) {} function FindProxyForURL() {}", &limits).unwrap_err();
+        assert!(matches!(e, ScriptError::Js(_)), "{e:?}");
     }
 
     #[test]

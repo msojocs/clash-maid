@@ -75,6 +75,15 @@ common:
   delete:
     en: Delete
     zh-CN: 删除
+  edit:
+    en: Edit
+    zh-CN: 编辑
+  save:
+    en: Save
+    zh-CN: 保存
+  reset_default:
+    en: Restore default
+    zh-CN: 恢复默认
 
 command:
   close_all_connections:
@@ -411,12 +420,51 @@ settings:
     guard_paused:
       en: Paused because the settings kept being changed
       zh-CN: 设置被反复修改，本次运行已暂停守护
+    guard_interval:
+      en: Check interval (seconds)
+      zh-CN: 检查间隔（秒）
+    group_manual:
+      en: Manual proxy
+      zh-CN: 手动代理
+    group_guard:
+      en: Guard
+      zh-CN: 守护
+    pac:
+      en: PAC mode
+      zh-CN: PAC 模式
+    pac_desc:
+      en: Point the system settings at a PAC script served by this app instead of a fixed proxy
+      zh-CN: 系统设置指向本应用提供的 PAC 脚本，而不是固定的代理地址
+    pac_script:
+      en: PAC script
+      zh-CN: PAC 脚本
+    pac_script_desc:
+      en: Checked before saving; it must define FindProxyForURL
+      zh-CN: 保存前会检查，必须定义 FindProxyForURL
+    pac_hint:
+      en: "%{placeholder} is replaced with the port in use."
+      zh-CN: "%{placeholder} 会被替换为实际使用的端口。"
     host:
       en: Proxy host
       zh-CN: 代理主机
     default_bypass:
       en: Use the default bypass list
       zh-CN: 使用默认的绕过列表
+    default_bypass_desc:
+      en: Localhost and private networks; custom entries are added to it
+      zh-CN: 本机和私有网段，自定义的条目会追加在后面
+    bypass:
+      en: Custom bypass list
+      zh-CN: 自定义绕过列表
+    bypass_empty:
+      en: Not set, the default list is used
+      zh-CN: 未设置，使用默认列表
+    bypass_more:
+      en: "%{list} and %{n} more"
+      zh-CN: "%{list} 等，另有 %{n} 项"
+    bypass_hint:
+      en: "One entry per line; commas and semicolons also work. For example: *.example.com, 192.168.0.0/16"
+      zh-CN: "每行一项，也可以用逗号或分号分隔。例如：*.example.com、192.168.0.0/16"
   core:
     title:
       en: Core
@@ -664,6 +712,9 @@ error:
   system_proxy:
     en: Cannot change the system proxy
     zh-CN: 无法修改系统代理
+  pac_invalid:
+    en: The PAC script is invalid
+    zh-CN: PAC 脚本无效
   cancelled:
     en: Cancelled
     zh-CN: 已取消

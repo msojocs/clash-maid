@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use cg_config::enhance::{ScriptLimits, check_pac};
 use cg_config::fs::write_atomic;
 use cg_config::store::Persist;
 use cg_config::{
@@ -437,6 +438,15 @@ impl AppCore {
     pub fn check(&self, candidate: Candidate) -> CoreTask<RuntimeConfig> {
         let runtime = self.inner.runtime.clone();
         CoreTask::spawn(&self.inner.rt, async move { runtime.check(candidate).await })
+    }
+
+    /// 保存 PAC 脚本之前的检查：语法正确，并且定义了 `FindProxyForURL` 函数
+    pub fn check_pac(&self, content: String) -> CoreTask<()> {
+        CoreTask::spawn(&self.inner.rt, async move {
+            tokio::task::spawn_blocking(move || check_pac(&content, &ScriptLimits::default()))
+                .await?
+                .map_err(|e| CoreError::with_source(ErrorKind::PacInvalid, e.to_string(), e))
+        })
     }
 
     /// 直接调用控制器 API（规则、provider、DNS 缓存等没有单独服务的功能）。内核不在运行时返回 `CoreNotRunning`。

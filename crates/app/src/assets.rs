@@ -28,6 +28,7 @@ gpui_kit::assets::icon_assets!(
         FileUp,
         ClipboardPaste,
         RotateCw,
+        SquarePen,
     ]
 );
 

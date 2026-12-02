@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 
 pub use merge::merge_into;
-pub use script::{ScriptError, ScriptLimits, ScriptRun, run_script};
+pub use script::{ScriptError, ScriptLimits, ScriptRun, check_pac, run_script};
 
 use crate::base::CONTROLLER_KEYS;
 use crate::dns::{self, DnsConfig};

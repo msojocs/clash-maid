@@ -4,11 +4,13 @@
 
 use std::path::PathBuf;
 
-use cg_config::settings::{CloseBehavior, CoreChannel, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
+use cg_config::settings::{CloseBehavior, CoreChannel, DEFAULT_PAC, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
 use cg_config::{AppSettings, ClashBase};
 use cg_core::core::manager::CoreState;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
 use cg_core::settings::Timing;
+use cg_core::sysproxy::PORT_PLACEHOLDER;
+use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -21,6 +23,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::text_dialog::TextDialog;
 use crate::app::{self, notify};
 use crate::command::Command;
 use crate::{fmt, i18n, models};
@@ -145,7 +148,8 @@ fn general_page() -> SettingPage {
 
 fn sysproxy_page(cx: &App) -> SettingPage {
     let status = app::models(cx).sysproxy.read(cx).get().clone();
-    let enabled = models::settings(cx).system_proxy.enable;
+    let settings = models::settings(cx);
+    let sp = &settings.system_proxy;
     let enable_desc = if let Some(error) = &status.error {
         error.clone()
     } else if status.no_port {
@@ -165,23 +169,94 @@ fn sysproxy_page(cx: &App) -> SettingPage {
             models::update_settings_text(cx, move |s| s.system_proxy.host = host.clone());
         },
     );
-    SettingPage::new(t!("settings.sysproxy.title").into_owned()).icon(Icon::from(Lucide::Globe)).group(
+    let guard_interval = SettingField::number_input(
+        NumberFieldOptions { min: 5.0, max: 3600.0, step: 5.0 },
+        |cx| f64::from(models::settings(cx).system_proxy.guard_interval),
+        |value, cx| {
+            let secs = value as u32;
+            models::update_settings_text(cx, move |s| s.system_proxy.guard_interval = secs);
+        },
+    );
+    SettingPage::new(t!("settings.sysproxy.title").into_owned()).icon(Icon::from(Lucide::Globe)).groups([
         SettingGroup::new().items([
             SettingItem::new(t!("settings.sysproxy.enable").into_owned(), enable)
                 .description(enable_desc)
-                .disabled(status.no_port && !enabled),
+                .disabled(status.no_port && !sp.enable),
+            SettingItem::new(
+                t!("settings.sysproxy.pac").into_owned(),
+                switch(|s| s.system_proxy.pac, |s, v| s.system_proxy.pac = v),
+            )
+            .description(t!("settings.sysproxy.pac_desc").into_owned()),
+            SettingItem::new(t!("settings.sysproxy.pac_script").into_owned(), edit_button("edit-pac", edit_pac))
+                .description(t!("settings.sysproxy.pac_script_desc").into_owned())
+                .disabled(!sp.pac),
+        ]),
+        SettingGroup::new().title(t!("settings.sysproxy.group_manual").into_owned()).items([
+            SettingItem::new(t!("settings.sysproxy.host").into_owned(), host).disabled(sp.pac),
+            SettingItem::new(
+                t!("settings.sysproxy.default_bypass").into_owned(),
+                switch(|s| s.system_proxy.use_default_bypass, |s, v| s.system_proxy.use_default_bypass = v),
+            )
+            .description(t!("settings.sysproxy.default_bypass_desc").into_owned())
+            .disabled(sp.pac),
+            SettingItem::new(t!("settings.sysproxy.bypass").into_owned(), edit_button("edit-bypass", edit_bypass))
+                .description(bypass_summary(&sp.bypass))
+                .disabled(sp.pac),
+        ]),
+        SettingGroup::new().title(t!("settings.sysproxy.group_guard").into_owned()).items([
             SettingItem::new(
                 t!("settings.sysproxy.guard").into_owned(),
                 switch(|s| s.system_proxy.guard, |s, v| s.system_proxy.guard = v),
             )
             .description(guard_desc.into_owned()),
-            SettingItem::new(t!("settings.sysproxy.host").into_owned(), host),
-            SettingItem::new(
-                t!("settings.sysproxy.default_bypass").into_owned(),
-                switch(|s| s.system_proxy.use_default_bypass, |s, v| s.system_proxy.use_default_bypass = v),
-            ),
+            SettingItem::new(t!("settings.sysproxy.guard_interval").into_owned(), guard_interval).disabled(!sp.guard),
         ]),
-    )
+    ])
+}
+
+/// 描述里列出前几项
+fn bypass_summary(bypass: &[String]) -> String {
+    const SHOWN: usize = 4;
+    match bypass.len() {
+        0 => t!("settings.sysproxy.bypass_empty").into_owned(),
+        n if n <= SHOWN => bypass.join(", "),
+        n => t!("settings.sysproxy.bypass_more", list = bypass[..SHOWN].join(", "), n = n - SHOWN).into_owned(),
+    }
+}
+
+fn edit_pac(window: &mut Window, cx: &mut App) {
+    TextDialog::new(t!("settings.sysproxy.pac_script"), models::settings(cx).system_proxy.pac_content.clone())
+        .hint(t!("settings.sysproxy.pac_hint", placeholder = PORT_PLACEHOLDER))
+        .language("javascript")
+        .default_text(DEFAULT_PAC)
+        .validate(|content, cx| app::core(cx).check_pac(content))
+        .on_save(|content, cx| {
+            models::update_settings(cx, Timing::Immediate, move |s| s.system_proxy.pac_content = content.clone());
+        })
+        .open(window, cx);
+}
+
+fn edit_bypass(window: &mut Window, cx: &mut App) {
+    TextDialog::new(t!("settings.sysproxy.bypass"), models::settings(cx).system_proxy.bypass.join("\n"))
+        .hint(t!("settings.sysproxy.bypass_hint"))
+        .on_save(|text, cx| {
+            let bypass = split_bypass(&text);
+            models::update_settings(cx, Timing::Immediate, move |s| s.system_proxy.bypass = bypass.clone());
+        })
+        .open(window, cx);
+}
+
+/// 打开编辑对话框的按钮
+fn edit_button(id: &'static str, open: fn(&mut Window, &mut App)) -> SettingField<SharedString> {
+    SettingField::render(move |options, _, _| {
+        Button::new(id)
+            .small()
+            .outline()
+            .icon(Icon::from(Lucide::SquarePen))
+            .label(SharedString::from(t!("common.edit")))
+            .disabled(options.is_disabled())
+            .on_click(move |_, window, cx| open(window, cx))
+    })
 }
 
 fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
