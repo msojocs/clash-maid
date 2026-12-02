@@ -1616,6 +1616,12 @@ settings:
     traffic_graph_desc:
       en: Show the last 10 minutes of traffic on the home page
       zh-CN: 在主页显示最近 10 分钟的流量曲线
+    show_memory:
+      en: Core memory in the sidebar
+      zh-CN: 侧栏显示内核内存
+    show_memory_desc:
+      en: Show the memory used by the core below the speeds in the sidebar
+      zh-CN: 在侧栏的实时速率下方显示内核占用的内存
   advanced:
     title:
       en: Advanced

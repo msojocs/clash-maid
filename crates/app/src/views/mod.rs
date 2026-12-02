@@ -28,7 +28,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 
@@ -86,6 +86,8 @@ pub struct MainView {
     /// 同上，每次进入时重新拉取规则
     rules: Option<Entity<RulesPage>>,
     sites: Option<Entity<SitesPage>>,
+    /// 侧栏显示内存占用时才订阅，窗口关闭后随之释放
+    memory: Option<(Option<u64>, Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,7 +95,10 @@ impl MainView {
     pub fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
         let subscriptions = vec![
-            cx.observe(&models.settings, |_, _, cx| cx.notify()),
+            cx.observe(&models.settings, |this, _, cx| {
+                this.sync_memory(cx);
+                cx.notify();
+            }),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.traffic, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| effects::apply_theme(cx)),
@@ -115,9 +120,11 @@ impl MainView {
             connections: None,
             rules: None,
             sites: None,
+            memory: None,
             _subscriptions: subscriptions,
         };
         view.set_page(page, cx);
+        view.sync_memory(cx);
         view
     }
 
@@ -147,6 +154,36 @@ impl MainView {
             hotkeys::stop_recording(cx);
         }
         cx.notify();
+    }
+
+    fn sync_memory(&mut self, cx: &mut Context<Self>) {
+        let ui = &models::settings(cx).ui;
+        let wanted = ui.show_memory && !ui.sidebar_collapsed;
+        if wanted == self.memory.is_some() {
+            return;
+        }
+        if !wanted {
+            self.memory = None;
+            return;
+        }
+        let mut memory = app::core(cx).streams().memory();
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                let value = memory.borrow_and_update().inuse;
+                let updated = this.update(cx, |this, cx| {
+                    if let Some((shown, _)) = &mut this.memory
+                        && *shown != Some(value)
+                    {
+                        *shown = Some(value);
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() || memory.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.memory = Some((None, task));
     }
 
     /// 退出期间盖住窗口，防止继续操作
@@ -180,7 +217,7 @@ impl MainView {
         )
     }
 
-    /// 内核状态和实时速率
+    /// 内核状态、实时速率和内存占用
     fn render_status(&self, cx: &App) -> impl IntoElement {
         let models = app::models(cx);
         let run = models.run.read(cx).get();
@@ -188,6 +225,7 @@ impl MainView {
         let theme = cx.theme();
         let (label, color) = common::core_status(&run.core, cx);
         let running = run.core.is_running();
+        let memory = self.memory.as_ref().and_then(|(m, _)| *m).filter(|m| running && *m > 0);
         v_flex()
             .w_full()
             .gap_1()
@@ -209,6 +247,9 @@ impl MainView {
                         .child(Icon::from(Lucide::ArrowDown).xsmall().ml_2())
                         .child(fmt::speed(traffic.down)),
                 )
+            })
+            .when_some(memory, |this, memory| {
+                this.child(h_flex().gap_1().child(Icon::from(Lucide::MemoryStick).xsmall()).child(fmt::bytes(memory)))
             })
     }
 

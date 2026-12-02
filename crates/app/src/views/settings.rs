@@ -1156,6 +1156,11 @@ fn appearance_page() -> SettingPage {
                 switch(|s| s.ui.traffic_graph, |s, v| s.ui.traffic_graph = v),
             )
             .description(t!("settings.appearance.traffic_graph_desc").into_owned()),
+            SettingItem::new(
+                t!("settings.appearance.show_memory").into_owned(),
+                switch(|s| s.ui.show_memory, |s, v| s.ui.show_memory = v),
+            )
+            .description(t!("settings.appearance.show_memory_desc").into_owned()),
         ]),
     )
 }
