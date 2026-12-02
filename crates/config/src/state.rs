@@ -25,6 +25,8 @@ pub struct AppState {
     pub tables: BTreeMap<String, TableLayout>,
     /// 主页的 IP 信息卡片不显示 IP
     pub hide_ip: bool,
+    /// 已经提示过的最新一份崩溃记录的文件名，更新的记录在下次启动时提示
+    pub reported_panic: Option<String>,
     #[serde(flatten)]
     pub unknown: Mapping,
 }
@@ -40,6 +42,7 @@ impl Default for AppState {
             skipped_version: None,
             tables: BTreeMap::new(),
             hide_ip: false,
+            reported_panic: None,
             unknown: Mapping::new(),
         }
     }

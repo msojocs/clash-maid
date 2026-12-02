@@ -2138,6 +2138,20 @@ notify:
   mode:
     en: "Proxy mode: %{mode}"
     zh-CN: 代理模式：%{mode}
+  open_settings:
+    en: Open Settings
+    zh-CN: 打开设置
+
+crash:
+  title:
+    en: Clash GPUI ran into an error last time
+    zh-CN: Clash GPUI 上次运行时出错了
+  body:
+    en: "Details were saved to %{file} in the logs folder. Attach the exported diagnostics to a bug report to help find the cause."
+    zh-CN: "详细信息已保存到日志目录中的 %{file}。把导出的诊断信息附在问题报告中，可以帮助找到原因。"
+  body_system:
+    en: "Details were saved to %{file} in the logs folder. Export diagnostics in Settings → Advanced and attach them to a bug report to help find the cause."
+    zh-CN: "详细信息已保存到日志目录中的 %{file}。在“设置 → 高级”中导出诊断信息并附在问题报告中，可以帮助找到原因。"
 
 quitting:
   en: Quitting…

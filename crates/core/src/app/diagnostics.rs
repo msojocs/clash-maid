@@ -17,6 +17,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use super::AppCore;
 use crate::core::manager::{CoreState, RunState};
+use crate::crash;
 use crate::error::CoreError;
 use crate::logging::{APP_LOG, CORE_LOG};
 use crate::runtime::RuntimeConfig;
@@ -105,7 +106,7 @@ impl Snapshot {
             let note = format!("# lines about connections and DNS queries removed: {removed}\n");
             zip.add(&format!("logs/{CORE_LOG}"), (note + &scrub.text(&log)).as_bytes());
         }
-        for path in panic_logs(&self.logs_dir) {
+        for path in crash::logs(&self.logs_dir).into_iter().take(PANIC_LOGS) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if let Ok((log, _)) = tail(&path, PANIC_LOG_BYTES) {
                 zip.add(&format!("logs/{name}"), scrub.text(&String::from_utf8_lossy(&log)).as_bytes());
@@ -293,21 +294,6 @@ fn drop_browsing(log: &str) -> (String, usize) {
         })
         .collect();
     (kept, removed)
-}
-
-/// 最近的几份 `panic-<时间>.log`，新的在前
-fn panic_logs(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-    let mut logs: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("panic-") && n.ends_with(".log"))
-        })
-        .collect();
-    // 文件名里的时间戳按字典序就是时间顺序
-    logs.sort_unstable_by(|a, b| b.cmp(a));
-    logs.truncate(PANIC_LOGS);
-    logs
 }
 
 #[cfg(test)]

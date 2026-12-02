@@ -483,7 +483,7 @@ std::thread::Builder::new().name("cg-signal".into()).spawn(move || {
 | Sidecar 模式的 mihomo | Windows：`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；Linux：`PR_SET_PDEATHSIG`（[02-core.md](02-core.md#4-启动流程sidecar)） |
 | 服务模式的 mihomo | `Watch` 连接断开后 30 秒租约到期，服务停止内核（[03-service.md](03-service.md#63-租约)） |
 | 系统代理 | 下次启动时自检（§2.6） |
-| 现场信息 | panic hook 把 backtrace 写到 `logs/panic-<时间戳>.log`，下次启动时提示用户，可以一键打开或导出诊断包 |
+| 现场信息 | panic hook（`cg-core::crash`）先把版本、线程、位置和 backtrace 写到 `logs/panic-<时间>.log`（同一秒内的追加到同一个文件，一次运行最多记 5 次），再交给默认的 hook。下次启动时，有比 `state.yaml` 的 `reported-panic` 更新的记录就提示一次：窗口打开时在窗口里提示，带“导出诊断信息”按钮；静默启动时发系统通知，按钮打开设置页。崩溃记录和其他旧日志一样按保留天数清理，诊断包带上最近 5 份 |
 
 ### 8.5 睡眠与唤醒
 

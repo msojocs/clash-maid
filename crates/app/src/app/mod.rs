@@ -2,6 +2,7 @@
 
 pub mod columns;
 pub mod connections;
+pub mod crash;
 pub mod cvr_import;
 pub mod diagnostics;
 pub mod effects;
@@ -143,6 +144,7 @@ pub fn init(startup: Startup, cx: &mut App) {
     if first_run {
         cvr_import::offer(cx);
     }
+    crash::offer(cx);
 
     cx.spawn(async move |cx| {
         if let Err(e) = core.boot().await {

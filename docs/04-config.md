@@ -22,7 +22,7 @@
 ├── dns.yaml               # DNS / hosts 覆写（对应 CVR dns_config.yaml）
 ├── profiles.yaml          # 订阅索引，格式与 CVR 兼容（见 05-profiles.md）
 ├── profiles/              # 订阅正文与增强项：<uid>.yaml / <uid>.js
-├── state.yaml             # 非设置类的界面状态：窗口尺寸、上次停留的页面、表格的列宽和隐藏的列、是否隐藏 IP 等
+├── state.yaml             # 非设置类的界面状态：窗口尺寸、上次停留的页面、表格的列宽和隐藏的列、是否隐藏 IP、已提示过的崩溃记录等
 ├── mihomo/                # Sidecar 模式下的内核工作目录（-d）
 │   ├── config.yaml        #   当前生效的运行时配置
 │   ├── check.yaml         #   校验用的临时配置

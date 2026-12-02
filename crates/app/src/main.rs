@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use cg_config::AppPaths;
 use cg_config::settings::LoggingSettings;
-use cg_core::{AppCore, Bundled, logging};
+use cg_core::{AppCore, Bundled, crash, logging};
 use cg_platform::install::Install;
 use cg_platform::single_instance::SingleInstance;
 use gpui_kit::QuitMode;
@@ -80,6 +80,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
 
     logging::init(&paths.logs_dir(), &LoggingSettings::default());
+    crash::install_hook(paths.logs_dir(), format!("{} {}", cg_platform::APP_NAME, env!("CARGO_PKG_VERSION")));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %paths.data_dir().display(), "starting");
     cg_core::ensure_crypto_provider();
 
