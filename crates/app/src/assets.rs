@@ -39,6 +39,11 @@ gpui_kit::assets::icon_assets!(
         ListOrdered,
         Server,
         Boxes,
+        GripVertical,
+        ArrowUpToLine,
+        ArrowDownToLine,
+        Pencil,
+        Code,
     ]
 );
 

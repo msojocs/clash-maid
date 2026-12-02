@@ -473,6 +473,117 @@ editor:
     en: View Result
     zh-CN: 查看结果
 
+seq:
+  hint_rules:
+    en: "Applies to “%{name}”: prepended rules come before the original rules of the profile, appended rules after them. Drag to reorder added rules."
+    zh-CN: "对“%{name}”生效：前置规则排在订阅原有规则之前，后置规则排在之后。添加的规则可以拖动排序。"
+  invalid_file:
+    en: "The file cannot be edited visually, opened as text: %{error}"
+    zh-CN: "文件无法可视化编辑，已按文本打开：%{error}"
+  search:
+    en: Search rules
+    zh-CN: 搜索规则
+  section_prepend:
+    en: "Prepend · %{n}"
+    zh-CN: "前置 · %{n}"
+  section_original:
+    en: "Original · %{n}, %{deleted} deleted"
+    zh-CN: "原有 · %{n}，已删除 %{deleted}"
+  section_append:
+    en: "Append · %{n}"
+    zh-CN: "后置 · %{n}"
+  empty_added:
+    en: None yet, drop rules here
+    zh-CN: 暂无，可以把规则拖到这里
+  empty_original:
+    en: The profile has no rules
+    zh-CN: 订阅中没有规则
+  no_match:
+    en: No matching rules
+    zh-CN: 没有匹配的规则
+  add_prepend:
+    en: Prepend
+    zh-CN: 添加到前置
+  add_append:
+    en: Append
+    zh-CN: 添加到后置
+  update:
+    en: Update
+    zh-CN: 更新
+  remove:
+    en: Remove
+    zh-CN: 移除
+  delete:
+    en: Delete from the profile
+    zh-CN: 从订阅中删除
+  restore:
+    en: Restore
+    zh-CN: 恢复
+  cannot_edit:
+    en: This rule cannot be edited in the form, use Edit Text instead
+    zh-CN: 这条规则无法用表单修改，请使用“编辑文本”
+  edit_text:
+    en: Edit Text
+    zh-CN: 编辑文本
+  no_payload:
+    en: No payload, matches everything
+    zh-CN: 没有内容，匹配所有流量
+  rule_set_placeholder:
+    en: Rule provider
+    zh-CN: 规则集
+  rule_set_required:
+    en: Choose a rule provider
+    zh-CN: 请选择规则集
+  target_placeholder:
+    en: Target
+    zh-CN: 目标
+  target_required:
+    en: Choose a target
+    zh-CN: 请选择目标
+  groups:
+    en: Proxy groups
+    zh-CN: 代理组
+  proxies:
+    en: Proxies
+    zh-CN: 节点
+  builtin:
+    en: Built-in
+    zh-CN: 内置策略
+  sub_rules:
+    en: Sub-rules
+    zh-CN: 子规则
+  other:
+    en: Not in the config
+    zh-CN: 不在配置中
+  rule_error:
+    empty:
+      en: The content is empty
+      zh-CN: 内容为空
+    comma:
+      en: The content must not contain a comma
+      zh-CN: 内容中不能有逗号
+    cidr:
+      en: "Expected an address with a prefix length, such as 10.0.0.0/8"
+      zh-CN: 应为带前缀长度的地址，例如 10.0.0.0/8
+    asn:
+      en: Expected an AS number, such as 13335
+      zh-CN: 应为 AS 号，例如 13335
+    port:
+      en: "Expected ports or ranges separated by “/”, such as 80/443/8000-9000"
+      zh-CN: 应为用“/”分隔的端口或范围，例如 80/443/8000-9000
+    uid:
+      en: "Expected user ids or ranges separated by “/”"
+      zh-CN: 应为用“/”分隔的用户 ID 或范围
+    dscp:
+      en: Expected values from 0 to 63
+      zh-CN: 应为 0 到 63 之间的值
+    network:
+      en: Expected tcp or udp
+      zh-CN: 应为 tcp 或 udp
+    logic:
+      en: "Expected sub-rules in balanced parentheses, such as ((DOMAIN,a.com),(NETWORK,udp))"
+      zh-CN: 应为括号配对的子规则，例如 ((DOMAIN,a.com),(NETWORK,udp))
+
 logs:
   debug:
     en: Debug

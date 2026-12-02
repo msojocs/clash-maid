@@ -99,6 +99,14 @@ pub fn edit_file(uid: Uid, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+/// 用给定的内容打开文本编辑，例如可视化编辑中尚未保存的修改
+pub fn edit_text(uid: &Uid, text: String, window: &mut Window, cx: &mut App) {
+    let profiles = app::models(cx).profiles.read(cx).get().clone();
+    let Some(item) = profiles.find(uid).cloned() else { return };
+    let owner = owner(&profiles, uid).map(|p| p.name.clone());
+    open_editor(item, owner, text, window, cx);
+}
+
 fn open_editor(item: ProfileItem, owner: Option<String>, text: String, window: &mut Window, cx: &mut App) {
     let title: SharedString = match (&owner, item.kind.is_profile()) {
         (Some(owner), false) => format!("{} · {owner}", kind_label(&item)).into(),
@@ -258,7 +266,7 @@ fn is_problem(log: &ChainLog) -> bool {
 }
 
 /// 这个增强项在新配置里出错或有警告时一并提示。直接读 watch，界面的模型可能还没收到新配置。
-fn report_saved(uid: &Uid, cx: &mut App) {
+pub(super) fn report_saved(uid: &Uid, cx: &mut App) {
     let runtime = app::core(cx).runtime_config().borrow().clone();
     let logs = runtime.as_ref().and_then(|r| r.chain_logs.get(uid));
     let problems: Vec<&str> =

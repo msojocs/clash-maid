@@ -7,7 +7,7 @@ mod authority;
 mod merge;
 mod normalize;
 mod script;
-mod seq;
+pub mod seq;
 mod trial;
 
 use std::collections::{BTreeMap, BTreeSet};

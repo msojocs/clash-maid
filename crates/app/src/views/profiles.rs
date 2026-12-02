@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use super::profile_editor;
+use super::{profile_editor, seq_editor};
 use crate::app::{self, notify};
 use crate::fmt;
 
@@ -427,11 +427,12 @@ fn render_card(
 fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
     let uid = item.uid.clone();
     let file = item.file.clone();
-    let chain: Vec<(SharedString, Lucide, Uid)> = item
+    let chain: Vec<(SharedString, Lucide, ProfileKind, Uid)> = item
         .option
         .chain()
         .filter_map(|(kind, uid)| {
-            Some((profile_editor::enhancement_label(&kind, uid)?, profile_editor::enhancement_icon(&kind), uid.clone()))
+            let label = profile_editor::enhancement_label(&kind, uid)?;
+            Some((label, profile_editor::enhancement_icon(&kind), kind, uid.clone()))
         })
         .collect();
     Button::new(("profile-menu", ix))
@@ -448,12 +449,15 @@ fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
             if !chain.is_empty() {
                 menu = menu.separator().label(SharedString::from(t!("profiles.enhancements")));
             }
-            for (label, icon, uid) in chain.iter().cloned() {
-                menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .icon(Icon::from(icon))
-                        .on_click(move |_, window, cx| profile_editor::edit_file(uid.clone(), window, cx)),
-                );
+            for (label, icon, kind, uid) in chain.iter().cloned() {
+                menu = menu.item(PopupMenuItem::new(label).icon(Icon::from(icon)).on_click(move |_, window, cx| {
+                    // 规则有可视化编辑，里面可以切换到文本
+                    if kind == ProfileKind::Rules {
+                        seq_editor::open(uid.clone(), window, cx);
+                    } else {
+                        profile_editor::edit_file(uid.clone(), window, cx);
+                    }
+                }));
             }
             let file = file.clone();
             menu.separator().item(

@@ -23,22 +23,38 @@ impl Target {
     }
 }
 
+/// 增强项文件的内容，格式与 CVR 相同
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct SeqPatch {
-    prepend: Vec<Value>,
-    append: Vec<Value>,
-    delete: Vec<Value>,
+pub struct SeqPatch {
+    pub prepend: Vec<Value>,
+    pub append: Vec<Value>,
+    pub delete: Vec<Value>,
+    /// 其他键，写回时原样保留
+    pub extra: Mapping,
 }
 
+const KEYS: [&str; 3] = ["prepend", "append", "delete"];
+
 impl SeqPatch {
-    pub(super) fn parse(text: &str) -> Result<Self, String> {
-        let map = yaml::parse_mapping(text).map_err(|e| e.to_string())?;
-        let list = |key: &str| match map.get(key) {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut map = yaml::parse_mapping(text).map_err(|e| e.to_string())?;
+        let mut list = |key: &str| match map.remove(key) {
             None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Sequence(seq)) => Ok(seq.clone()),
-            Some(other) => Err(format!("`{key}` must be a sequence, found {}", yaml::kind(other))),
+            Some(Value::Sequence(seq)) => Ok(seq),
+            Some(other) => Err(format!("`{key}` must be a sequence, found {}", yaml::kind(&other))),
         };
-        Ok(Self { prepend: list("prepend")?, append: list("append")?, delete: list("delete")? })
+        let [prepend, append, delete] = KEYS.map(&mut list);
+        Ok(Self { prepend: prepend?, append: append?, delete: delete?, extra: map })
+    }
+
+    /// 可视化编辑器写回文件的内容，三个列表在前
+    pub fn to_yaml(&self) -> String {
+        let mut map = Mapping::new();
+        for (key, list) in KEYS.into_iter().zip([&self.prepend, &self.append, &self.delete]) {
+            map.insert(key.into(), Value::Sequence(list.clone()));
+        }
+        map.extend(self.extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+        serde_yaml_ng::to_string(&map).unwrap_or_default()
     }
 
     fn is_empty(&self) -> bool {
@@ -79,7 +95,7 @@ pub(super) fn apply(config: &mut Mapping, target: Target, patch: &SeqPatch) -> V
 }
 
 /// 规则按逗号分隔的各段去掉空白后比较
-fn rule_key(rule: &Value) -> Option<String> {
+pub fn rule_key(rule: &Value) -> Option<String> {
     let rule = rule.as_str()?;
     Some(rule.split(',').map(str::trim).collect::<Vec<_>>().join(","))
 }
@@ -99,7 +115,7 @@ fn apply_rules(existing: Vec<Value>, patch: &SeqPatch, warnings: &mut Vec<String
 }
 
 /// 节点和组的名字。`delete` 中可以直接写名字，也可以写整个条目。
-fn item_name(item: &Value) -> Option<&str> {
+pub fn item_name(item: &Value) -> Option<&str> {
     item.as_str().or_else(|| yaml::name_of(item))
 }
 
@@ -199,6 +215,15 @@ mod tests {
         assert_eq!(patch("prepend: null\n"), SeqPatch::default());
         assert!(SeqPatch::parse("prepend: x").is_err());
         assert!(SeqPatch::parse("[").is_err());
+    }
+
+    #[test]
+    fn round_trip_keeps_other_keys() {
+        let p = patch("note: keep\ndelete: [a]\nprepend: ['DOMAIN,x.com,DIRECT']\n");
+        assert_eq!(p.extra, parse_mapping("note: keep").unwrap());
+        let text = p.to_yaml();
+        assert_eq!(text, "prepend:\n- DOMAIN,x.com,DIRECT\nappend: []\ndelete:\n- a\nnote: keep\n");
+        assert_eq!(patch(&text), p);
     }
 
     #[test]

@@ -15,9 +15,10 @@ use cg_config::enhance::ScriptTrial;
 use cg_config::fs::{remove_if_exists, with_suffix, write_atomic};
 use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, SubscriptionUsage};
 use cg_config::subscription::{self, MAX_BODY_BYTES};
-use cg_config::{AppPaths, ConfigStore, ProfileItem, ProfileKind, ProfileOption, Profiles, Uid, yaml};
+use cg_config::{AppPaths, ConfigNames, ConfigStore, ProfileItem, ProfileKind, ProfileOption, Profiles, Uid, yaml};
 use futures::StreamExt;
 use parking_lot::Mutex;
+use serde_yaml_ng::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 
@@ -33,6 +34,16 @@ pub const DEFAULT_UPDATE_INTERVAL: u64 = 24 * 60;
 /// “全部更新”同时下载的数量
 const UPDATE_ALL_CONCURRENCY: usize = 2;
 const SELECTION_DEBOUNCE: Duration = Duration::from_secs(1);
+
+/// 序列增强的可视化编辑所需的内容
+#[derive(Clone, Debug)]
+pub struct SeqContext {
+    /// 增强项文件的内容
+    pub text: String,
+    /// 订阅文件中原有的条目
+    pub original: Vec<Value>,
+    pub names: ConfigNames,
+}
 
 pub struct ProfileDeps {
     pub paths: AppPaths,
@@ -221,15 +232,13 @@ impl ProfileService {
     /// 文件内容；文件不存在时返回该类型的模板
     pub fn read_content(&self, uid: Uid) -> CoreTask<String> {
         let inner = self.inner.clone();
-        CoreTask::spawn(&self.inner.rt, async move {
-            let item = inner.item(&uid)?;
-            let path = inner.deps.paths.profile_file(&item.file);
-            match tokio::fs::read_to_string(&path).await {
-                Ok(text) => Ok(text),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(item.kind.template().to_owned()),
-                Err(e) => Err(CoreError::from(e).context(format!("reading {}", item.file))),
-            }
-        })
+        CoreTask::spawn(&self.inner.rt, async move { inner.read(&inner.item(&uid)?).await })
+    }
+
+    /// 规则、节点、代理组增强项的可视化编辑（docs/05-profiles.md §7.2）需要的内容
+    pub fn seq_context(&self, uid: Uid) -> CoreTask<SeqContext> {
+        let inner = self.inner.clone();
+        CoreTask::spawn(&self.inner.rt, async move { inner.seq_context(uid).await })
     }
 
     /// 编辑器保存。YAML 先做语法检查；文件属于当前配置时还要生成、校验、下发，失败则不保存。
@@ -262,6 +271,16 @@ impl ProfileService {
 }
 
 impl Inner {
+    /// 文件不存在时返回该类型的初始内容
+    async fn read(&self, item: &ProfileItem) -> Result<String> {
+        let path = self.deps.paths.profile_file(&item.file);
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(item.kind.template().to_owned()),
+            Err(e) => Err(CoreError::from(e).context(format!("reading {}", item.file))),
+        }
+    }
+
     fn item(&self, uid: &str) -> Result<ProfileItem> {
         self.deps
             .profiles
@@ -591,6 +610,35 @@ impl Inner {
         Ok(report)
     }
 
+    async fn seq_context(&self, uid: Uid) -> Result<SeqContext> {
+        let item = self.item(&uid)?;
+        let key = seq_key(&item.kind).ok_or_else(|| {
+            CoreError::new(ErrorKind::ProfileInvalid, format!("{} is not a rules, proxies or groups file", item.name))
+        })?;
+        let mut profiles = self.deps.profiles.get();
+        let owner = self.owner(&profiles, &item)?;
+        let text = self.read(&item).await?;
+        let config = yaml::parse_mapping(&self.read(&owner).await?)
+            .map_err(|e| CoreError::new(ErrorKind::ProfileInvalid, e.to_string()).context(owner.name.clone()))?;
+        let original = config.get(key).and_then(Value::as_sequence).cloned().unwrap_or_default();
+        // 名字取自用这个订阅生成的配置，其他增强项的修改也算在内
+        Arc::make_mut(&mut profiles).current = Some(owner.uid);
+        let runtime = self.deps.runtime.preview(Candidate { profiles: Some(profiles), ..Default::default() }).await?;
+        Ok(SeqContext { text, original, names: ConfigNames::of(&runtime.config) })
+    }
+
+    /// 绑定了这个增强项的订阅
+    fn owner(&self, profiles: &Profiles, item: &ProfileItem) -> Result<ProfileItem> {
+        profiles
+            .items
+            .iter()
+            .find(|p| p.kind.is_profile() && p.option.chain().any(|(_, u)| *u == item.uid))
+            .cloned()
+            .ok_or_else(|| {
+                CoreError::new(ErrorKind::ProfileNotFound, format!("{} is not used by any profile", item.name))
+            })
+    }
+
     async fn try_script(&self, uid: Uid, code: String) -> Result<ScriptTrial> {
         let item = self.item(&uid)?;
         if item.kind != ProfileKind::Script {
@@ -598,15 +646,8 @@ impl Inner {
         }
         let mut profiles = self.deps.profiles.get();
         if uid != GLOBAL_SCRIPT {
-            let owner = profiles
-                .items
-                .iter()
-                .find(|p| p.kind.is_profile() && p.option.script.as_ref() == Some(&uid))
-                .map(|p| p.uid.clone())
-                .ok_or_else(|| {
-                    CoreError::new(ErrorKind::ProfileNotFound, format!("{} is not used by any profile", item.name))
-                })?;
-            Arc::make_mut(&mut profiles).current = Some(owner);
+            let owner = self.owner(&profiles, &item)?;
+            Arc::make_mut(&mut profiles).current = Some(owner.uid);
         }
         let candidate = Candidate { profiles: Some(profiles), texts: HashMap::from([(uid.clone(), code)]) };
         self.deps
@@ -614,6 +655,16 @@ impl Inner {
             .try_script(candidate, uid)
             .await?
             .ok_or_else(|| CoreError::internal(format!("{} is not in the enhancement chain", item.name)))
+    }
+}
+
+/// 序列增强在订阅文件中对应的键
+fn seq_key(kind: &ProfileKind) -> Option<&'static str> {
+    match kind {
+        ProfileKind::Rules => Some("rules"),
+        ProfileKind::Proxies => Some("proxies"),
+        ProfileKind::Groups => Some("proxy-groups"),
+        _ => None,
     }
 }
 

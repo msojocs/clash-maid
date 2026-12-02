@@ -182,11 +182,24 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 
 对应 CVR 的 `rules-editor-viewer`、`proxies-editor-viewer`、`groups-editor-viewer`：
 
-- **规则**：分为“前置 / 原有 / 后置”三个区域。原有规则可以标记为删除（对应 `delete`）。
-  - 新增规则的表单包含类型下拉框，内容为 mihomo 的规则类型：`DOMAIN*`、`GEOSITE`、`GEOIP`、`IP-CIDR*`、`IP-ASN`、`SRC-*`、`DST-PORT`、`IN-*`、`PROCESS-*`、`UID`、`NETWORK`、`DSCP`、`RULE-SET`、`AND`/`OR`/`NOT`、`SUB-RULE`、`MATCH` 等。
-  - 根据所选类型校验 payload，例如 CIDR 的格式、端口范围。
-  - 目标下拉框中是当前配置里所有的代理组、节点和内置策略。
-  - 列表虚拟化，支持搜索；前置和后置区域可以拖动排序。
+- **规则**：订阅菜单中的规则增强项打开可视化编辑，分为“前置 / 原有 / 后置”三个区域。
+  - **原有规则**是所属订阅文件中的 `rules`，可以标记为删除或恢复，对应 `delete` 列表。
+    - 标记删除时写入这条规则；恢复时去掉 `delete` 中所有与它相同的条目（比较时忽略各段两端的空白）。
+    - `delete` 中匹配不到原有规则的条目原样保留。
+  - **前置和后置**可以新增、修改、移除，也可以拖动排序，包括在两个区域之间拖动。
+    - 新增到前置的规则放在最前，新增到后置的放在最后。
+    - 修改时把条目填回表单，认不出的规则只能编辑文本。
+  - **表单**：类型、payload、目标，以及 `no-resolve`（只在 IP 类、`GEOIP`、`RULE-SET` 中显示）。
+    - 类型下拉框可以搜索，内容为 mihomo 的规则类型：`DOMAIN*`、`GEOSITE`、`GEOIP`、`IP-CIDR*`、`IP-SUFFIX`、`IP-ASN`、`SRC-*`、`DST-PORT`、`IN-*`、`PROCESS-*`、`UID`、`NETWORK`、`DSCP`、`RULE-SET`、`AND`/`OR`/`NOT`、`SUB-RULE`、`MATCH`。类型表和校验在 `cg-config::rule`。
+    - payload 按类型校验：CIDR 的地址和前缀长度、AS 号、`/` 分隔的端口或范围、DSCP 的取值、`tcp`/`udp`、逻辑规则的括号配对，其余只检查非空和不含逗号。更细的检查交给内核。
+    - `RULE-SET` 的 payload 从 rule-provider 中选。
+    - 目标从代理组、节点和内置策略中选，`SUB-RULE` 则从子规则中选。名字取自所属订阅生成的配置（不校验、不下发），所以包含 Merge、Script 等增强项加入的组。修改的规则指向配置中不存在的名字时，放在“不在配置中”一组里，保留原值。
+    - 在 payload 中按回车等于“添加到前置”，修改时等于“更新”。
+  - 列表虚拟化，可以按类型、内容、目标搜索。
+- **保存与文本编辑**：
+  - 保存时按 `prepend`、`append`、`delete` 的顺序写回，文件中的其他键原样保留，注释不保留。保存流程与文本编辑相同（§7.1），失败时对话框保持打开。没有修改时保存直接关闭。
+  - “编辑文本”换成文本编辑器，并带上尚未保存的修改；没有修改时打开原文件，注释还在。
+  - 文件不是这种格式（例如 `prepend` 不是列表）时，提示原因并直接打开文本编辑。
 - **节点**：同样分三个区域。新增节点时可以粘贴分享链接，也可以直接写 YAML。
 - **代理组**：支持 `select`、`url-test`、`fallback`、`load-balance`、`relay` 等类型。表单包含成员多选（节点、组、provider 的 `use`）、`url`、`interval`、`tolerance`、`lazy`、`filter`、`exclude-filter`、`hidden`、`icon` 等字段。
 

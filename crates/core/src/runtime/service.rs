@@ -144,6 +144,11 @@ impl RuntimeService {
         Ok(config)
     }
 
+    /// 只生成，不校验也不下发：可视化编辑器需要配置中的名字
+    pub async fn preview(&self, candidate: Candidate) -> Result<RuntimeConfig> {
+        self.inner.generate(candidate).await
+    }
+
     /// 脚本试运行，不涉及内核，不用等锁
     pub async fn try_script(&self, candidate: Candidate, uid: Uid) -> Result<Option<ScriptTrial>> {
         self.inner.deps.generator.try_script(self.inner.input(candidate), uid).await

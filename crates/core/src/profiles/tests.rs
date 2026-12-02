@@ -204,6 +204,39 @@ async fn try_script_uses_the_owner_profile() {
 }
 
 #[tokio::test]
+async fn seq_context_reads_the_owner_profile() {
+    let f = setup();
+    let profiles = service(&f);
+    let a = profiles.create_local(ImportOptions { name: Some("A".into()), ..Default::default() }).await.unwrap();
+    let b = profiles.create_local(ImportOptions { name: Some("B".into()), ..Default::default() }).await.unwrap();
+    let body = "proxies: [{name: n1, type: socks5, server: 127.0.0.1, port: 1}]\n\
+                proxy-groups: [{name: G, type: select, proxies: [n1]}]\n\
+                rule-providers: {rp: {type: inline, behavior: domain, payload: [a.com]}}\n\
+                rules: ['DOMAIN,a.com,G', 'MATCH,DIRECT']\n";
+    profiles.save_content(b.uid.clone(), body.into()).await.unwrap();
+    let option = profiles.get().find(&b.uid).unwrap().option.clone();
+    // 其他增强项的修改也反映在名字里
+    let groups = option.groups.clone().unwrap();
+    profiles.save_content(groups, "append: [{name: H, type: select, proxies: [DIRECT]}]\n".into()).await.unwrap();
+
+    // 不是当前订阅也用它自己的订阅文件
+    let rules = option.rules.clone().unwrap();
+    let context = profiles.seq_context(rules).await.unwrap();
+    assert_eq!(context.text, ProfileKind::Rules.template());
+    assert_eq!(context.original, [Value::from("DOMAIN,a.com,G"), Value::from("MATCH,DIRECT")]);
+    assert_eq!(context.names.proxies, ["n1"]);
+    assert_eq!(context.names.groups, ["G", "H"]);
+    assert_eq!(context.names.rule_providers, ["rp"]);
+    assert_eq!(f.service.current().unwrap().profile_uid.as_ref(), Some(&a.uid));
+
+    let context = profiles.seq_context(option.proxies.clone().unwrap()).await.unwrap();
+    assert_eq!(yaml::name_of(&context.original[0]), Some("n1"));
+
+    let e = profiles.seq_context(option.merge.clone().unwrap()).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ProfileInvalid);
+}
+
+#[tokio::test]
 async fn import_file_copies_content() {
     let f = setup();
     let profiles = service(&f);
