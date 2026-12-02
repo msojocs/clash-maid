@@ -1,4 +1,4 @@
-//! 规则和节点增强项的可视化编辑（docs/05-profiles.md §7.2）。分“前置 / 原有 / 后置”三段：
+//! 规则、节点和代理组增强项的可视化编辑（docs/05-profiles.md §7.2）。分“前置 / 原有 / 后置”三段：
 //! 前置和后置可以增删改、拖动排序，原有条目可以标记删除。保存时按 CVR 的格式写回增强项文件
 //! （prepend / append / delete），两边可以互相打开；文件中的其他键原样保留。
 
@@ -28,6 +28,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use serde_yaml_ng::Value;
 
+use super::group_form::{self, GroupForm};
 use super::profile_editor;
 use super::proxy_form::{self, ProxyForm};
 use super::rule_form::{RuleForm, Submit};
@@ -91,6 +92,7 @@ fn show(uid: Uid, patch: SeqPatch, context: SeqContext, window: &mut Window, cx:
 enum Kind {
     Rules,
     Proxies,
+    Groups,
 }
 
 impl Kind {
@@ -98,6 +100,7 @@ impl Kind {
         match kind {
             ProfileKind::Rules => Some(Kind::Rules),
             ProfileKind::Proxies => Some(Kind::Proxies),
+            ProfileKind::Groups => Some(Kind::Groups),
             _ => None,
         }
     }
@@ -106,10 +109,11 @@ impl Kind {
         match self {
             Kind::Rules => "rules",
             Kind::Proxies => "proxies",
+            Kind::Groups => "groups",
         }
     }
 
-    /// 节点按名字比较：`delete` 中写名字，新增的同名条目替换原条目
+    /// 节点和代理组按名字比较：`delete` 中写名字，新增的同名条目替换原条目
     fn named(self) -> bool {
         self != Kind::Rules
     }
@@ -118,7 +122,7 @@ impl Kind {
     fn item_key(self, value: &Value) -> Option<String> {
         match self {
             Kind::Rules => rule_key(value),
-            Kind::Proxies => item_name(value).map(str::to_owned),
+            Kind::Proxies | Kind::Groups => item_name(value).map(str::to_owned),
         }
     }
 }
@@ -127,6 +131,7 @@ impl Kind {
 enum Form {
     Rule(Entity<RuleForm>),
     Proxy(Entity<ProxyForm>),
+    Group(Entity<GroupForm>),
 }
 
 impl Form {
@@ -135,6 +140,7 @@ impl Form {
         match self {
             Form::Rule(form) => form.read(cx).value(cx).map(|value| vec![value]),
             Form::Proxy(form) => form.read(cx).values(cx),
+            Form::Group(form) => form.read(cx).value(cx).map(|value| vec![value]),
         }
     }
 
@@ -142,6 +148,7 @@ impl Form {
         match self {
             Form::Rule(form) => form.update(cx, |form, cx| form.load(value, window, cx)),
             Form::Proxy(form) => form.update(cx, |form, cx| form.load(value, window, cx)),
+            Form::Group(form) => form.update(cx, |form, cx| form.load(value, window, cx)),
         }
     }
 
@@ -149,13 +156,15 @@ impl Form {
         match self {
             Form::Rule(form) => form.update(cx, |form, cx| form.reset(window, cx)),
             Form::Proxy(form) => form.update(cx, |form, cx| form.reset(window, cx)),
+            Form::Group(form) => form.update(cx, |form, cx| form.reset(window, cx)),
         }
     }
 
-    fn height(&self) -> f32 {
+    fn height(&self, cx: &App) -> f32 {
         match self {
             Form::Rule(_) => RULE_FORM_HEIGHT,
             Form::Proxy(_) => proxy_form::HEIGHT,
+            Form::Group(form) => form.read(cx).height(cx),
         }
     }
 
@@ -163,6 +172,7 @@ impl Form {
         match self {
             Form::Rule(form) => form.clone().into_any_element(),
             Form::Proxy(form) => form.clone().into_any_element(),
+            Form::Group(form) => form.clone().into_any_element(),
         }
     }
 }
@@ -202,7 +212,8 @@ struct Dragged {
     text: SharedString,
 }
 
-struct DragPreview(SharedString);
+/// 拖动时跟着鼠标的预览，代理组表单的成员也用它
+pub(super) struct DragPreview(pub(super) SharedString);
 
 impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -226,7 +237,7 @@ impl Render for DragPreview {
 struct Line {
     tag: SharedString,
     text: SharedString,
-    /// 规则的目标，节点的地址
+    /// 规则的目标，节点的地址，代理组的成员
     detail: Option<SharedString>,
 }
 
@@ -236,6 +247,7 @@ impl Line {
         let line = match kind {
             Kind::Rules => Self::rule(value),
             Kind::Proxies => Self::proxy(value),
+            Kind::Groups => Self::group(value),
         };
         line.unwrap_or_else(|| Self { tag: "?".into(), text: one_line(value).into(), detail: None })
     }
@@ -261,6 +273,24 @@ impl Line {
             }
         });
         Some(Self { tag: kind.to_owned().into(), text: name.to_owned().into(), detail: detail.map(Into::into) })
+    }
+
+    /// 成员、`use` 的 provider 和 include-all 系列开关
+    fn group(value: &Value) -> Option<Self> {
+        let name = value.get("name")?.as_str()?;
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or("?");
+        let list = |key| match value.get(key) {
+            Some(Value::Sequence(items)) if !items.is_empty() => {
+                Some(items.iter().map(one_line).collect::<Vec<_>>().join(", "))
+            }
+            _ => None,
+        };
+        let mut parts: Vec<String> = list("proxies").into_iter().collect();
+        parts.extend(list("use").map(|providers| format!("use: {providers}")));
+        let include_all = group_form::INCLUDE_ALL.iter().filter(|key| value.get(**key) == Some(&Value::Bool(true)));
+        parts.extend(include_all.map(|key| key.to_string()));
+        let detail = (!parts.is_empty()).then(|| parts.join(" · ").into());
+        Some(Self { tag: kind.to_owned().into(), text: name.to_owned().into(), detail })
     }
 
     fn matches(&self, query: &str) -> bool {
@@ -323,13 +353,15 @@ impl SeqEditor {
         let form = match kind {
             Kind::Rules => {
                 let form = cx.new(|cx| RuleForm::new(Rc::new(context.names), window, cx));
-                subscriptions.push(cx.subscribe_in(&form, window, |this, _, _: &Submit, window, cx| {
-                    let section = this.editing.map_or(Section::Prepend, |(s, _)| s);
-                    this.submit(section, window, cx);
-                }));
+                subscriptions.push(cx.subscribe_in(&form, window, Self::form_submitted));
                 Form::Rule(form)
             }
             Kind::Proxies => Form::Proxy(cx.new(|cx| ProxyForm::new(window, cx))),
+            Kind::Groups => {
+                let form = cx.new(|cx| GroupForm::new(Rc::new(context.names), window, cx));
+                subscriptions.push(cx.subscribe_in(&form, window, Self::form_submitted));
+                Form::Group(form)
+            }
         };
         let mut this = Self {
             uid,
@@ -354,8 +386,24 @@ impl SeqEditor {
             _subscriptions: subscriptions,
         };
         this.sync_deleted();
+        this.sync_form(window, cx);
         this.rebuild(cx);
         this
+    }
+
+    /// 表单中按回车：修改时等于“更新”，否则添加到前置
+    fn form_submitted<F>(&mut self, _: &Entity<F>, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        let section = self.editing.map_or(Section::Prepend, |(s, _)| s);
+        self.submit(section, window, cx);
+    }
+
+    /// 代理组的成员还可以是前置和后置中的组
+    fn sync_form(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Form::Group(form) = &self.form {
+            let added = self.patch.prepend.iter().chain(&self.patch.append);
+            let added = added.filter_map(item_name).map(str::to_owned).collect();
+            form.update(cx, |form, cx| form.set_added(added, window, cx));
+        }
     }
 
     fn list(&self, section: Section) -> &[Value] {
@@ -458,6 +506,7 @@ impl SeqEditor {
         self.list_mut(section).expect("adding to prepend or append").splice(range, values);
         self.form_error = None;
         self.form.reset(window, cx);
+        self.sync_form(window, cx);
         self.changed(cx);
         self.scroll_to(section, ix);
     }
@@ -506,15 +555,16 @@ impl SeqEditor {
         cx.notify();
     }
 
-    fn remove(&mut self, section: Section, ix: usize, cx: &mut Context<Self>) {
+    fn remove(&mut self, section: Section, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.list_mut(section) else { return };
         list.remove(ix);
         // 下标变了，不再修改原来的条目
         self.editing = None;
+        self.sync_form(window, cx);
         self.changed(cx);
     }
 
-    /// 标记删除或恢复原有条目。删除时写规则或节点的名字，恢复时去掉 `delete` 中所有相同的条目。
+    /// 标记删除或恢复原有条目。删除时写名字（规则写整条），恢复时去掉 `delete` 中所有相同的条目。
     fn toggle_delete(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(key) = self.original_keys[ix].clone() else { return };
         if self.deleted.contains(&key) {
@@ -687,7 +737,7 @@ impl SeqEditor {
                     .ghost()
                     .icon(Icon::from(Lucide::X))
                     .tooltip(SharedString::from(t!("seq.remove")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(section, ix, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| this.remove(section, ix, window, cx))),
             )
             .cursor_grab()
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| DragPreview(dragged.text.clone())));
@@ -750,7 +800,7 @@ impl SeqEditor {
 impl Render for SeqEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport: f32 = window.viewport_size().height.into();
-        let height = (viewport - CHROME - self.form.height()).clamp(LIST_HEIGHT.0, LIST_HEIGHT.1);
+        let height = (viewport - CHROME - self.form.height(cx)).clamp(LIST_HEIGHT.0, LIST_HEIGHT.1);
         let saving = self.saving.is_some();
         let footer = DialogFooter::new()
             .child(
@@ -848,7 +898,7 @@ mod tests {
 
     #[test]
     fn texts_for_each_kind() {
-        for kind in [Kind::Rules, Kind::Proxies] {
+        for kind in [Kind::Rules, Kind::Proxies, Kind::Groups] {
             for key in ["hint", "search", "empty_added", "empty_original", "no_match", "cannot_edit"] {
                 let key = format!("seq.{}.{key}", kind.key());
                 assert!(!t!(&key).ends_with(&key), "{key}");
@@ -858,6 +908,37 @@ mod tests {
             let key = format!("seq.target_group.{key}");
             assert!(!t!(&key).ends_with(&key), "{key}");
         }
+        for key in [
+            "name",
+            "optional",
+            "regex",
+            "hidden",
+            "members",
+            "providers",
+            "search",
+            "no_members",
+            "added_groups",
+            "name_required",
+            "name_builtin",
+            "self_member",
+            "members_required",
+            "url_invalid",
+            "interval_invalid",
+            "tolerance_invalid",
+        ] {
+            let key = format!("seq.group.{key}");
+            assert!(!t!(&key).ends_with(&key), "{key}");
+        }
         assert!(t!("seq.nothing").ends_with("seq.nothing"));
+    }
+
+    #[test]
+    fn group_lines() {
+        let line = |text: &str| Line::of(Kind::Groups, &serde_yaml_ng::from_str(text).unwrap());
+        let group = line("{name: Auto, type: url-test, proxies: [A, B], use: [p], include-all-proxies: true}");
+        assert_eq!((group.tag.as_ref(), group.text.as_ref()), ("url-test", "Auto"));
+        assert_eq!(group.detail.as_deref(), Some("A, B · use: p · include-all-proxies"));
+        assert_eq!(line("{name: Empty, type: select}").detail, None);
+        assert_eq!(line("just text").tag.as_ref(), "?");
     }
 }

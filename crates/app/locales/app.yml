@@ -512,6 +512,25 @@ seq:
     cannot_edit:
       en: This entry is not a proxy, use Edit Text instead
       zh-CN: 这一项不是节点，请使用“编辑文本”
+  groups:
+    hint:
+      en: "Applies to “%{name}”: prepended groups come before the original proxy groups of the profile, appended ones after them. An added group replaces the original one with the same name; deleted groups are removed from the members of other groups."
+      zh-CN: "对“%{name}”生效：前置组排在订阅原有代理组之前，后置组排在之后。添加的组与原有组同名时替换原组；删除的组会从其他组的成员中去掉。"
+    search:
+      en: Search groups
+      zh-CN: 搜索代理组
+    empty_added:
+      en: None yet, drop groups here
+      zh-CN: 暂无，可以把代理组拖到这里
+    empty_original:
+      en: The profile has no proxy groups
+      zh-CN: 订阅中没有代理组
+    no_match:
+      en: No matching groups
+      zh-CN: 没有匹配的代理组
+    cannot_edit:
+      en: This group cannot be edited in the form, use Edit Text instead
+      zh-CN: 这个代理组无法用表单修改，请使用“编辑文本”
   invalid_file:
     en: "The file cannot be edited visually, opened as text: %{error}"
     zh-CN: "文件无法可视化编辑，已按文本打开：%{error}"
@@ -648,6 +667,55 @@ seq:
       invalid:
         en: "invalid %{what}"
         zh-CN: "%{what} 无效"
+  group:
+    name:
+      en: Group name
+      zh-CN: 组名
+    optional:
+      en: Optional
+      zh-CN: 可选
+    regex:
+      en: Regular expression
+      zh-CN: 正则表达式
+    hidden:
+      en: Hidden
+      zh-CN: 隐藏
+    members:
+      en: Proxies and groups
+      zh-CN: 节点和组
+    providers:
+      en: Proxy providers
+      zh-CN: 代理集合
+    search:
+      en: Search
+      zh-CN: 搜索
+    no_members:
+      en: "No members yet: add proxies and groups or proxy providers above, drag to reorder"
+      zh-CN: 还没有成员：从上面添加节点和组或者 proxy-provider，可以拖动排序
+    added_groups:
+      en: Groups added here
+      zh-CN: 这里添加的组
+    name_required:
+      en: Enter a group name
+      zh-CN: 请填写组名
+    name_builtin:
+      en: The name is taken by a built-in policy
+      zh-CN: 这个名字是内置策略
+    self_member:
+      en: A group cannot contain itself
+      zh-CN: 组不能包含自己
+    members_required:
+      en: Add at least one member or proxy provider
+      zh-CN: 请至少添加一个成员或 proxy-provider
+    url_invalid:
+      en: The test URL must start with http:// or https://
+      zh-CN: 测速地址应以 http:// 或 https:// 开头
+    interval_invalid:
+      en: The interval must be a whole number of seconds
+      zh-CN: 间隔应为整数秒
+    tolerance_invalid:
+      en: The tolerance must be a whole number of milliseconds
+      zh-CN: 容差应为整数毫秒
 
 logs:
   debug:

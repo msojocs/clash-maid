@@ -451,7 +451,7 @@ fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
             }
             for (label, icon, kind, uid) in chain.iter().cloned() {
                 menu = menu.item(PopupMenuItem::new(label).icon(Icon::from(icon)).on_click(move |_, window, cx| {
-                    // 规则和节点有可视化编辑，里面可以切换到文本
+                    // 规则、节点和代理组有可视化编辑，里面可以切换到文本
                     if seq_editor::supports(&kind) {
                         seq_editor::open(uid.clone(), window, cx);
                     } else {

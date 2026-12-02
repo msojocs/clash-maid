@@ -182,16 +182,16 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 
 对应 CVR 的 `rules-editor-viewer`、`proxies-editor-viewer`、`groups-editor-viewer`：
 
-订阅菜单中的规则和节点增强项打开可视化编辑，分为“前置 / 原有 / 后置”三个区域：
+订阅菜单中的规则、节点和代理组增强项打开可视化编辑，分为“前置 / 原有 / 后置”三个区域：
 
-- **原有条目**来自所属订阅文件（`rules` 或 `proxies`），可以标记为删除或恢复，对应 `delete` 列表。
+- **原有条目**来自所属订阅文件（`rules`、`proxies` 或 `proxy-groups`），可以标记为删除或恢复，对应 `delete` 列表。
   - 规则：标记删除时写入这条规则；恢复时去掉 `delete` 中所有与它相同的条目（比较时忽略各段两端的空白）。
-  - 节点：`delete` 中写节点名，比较时也认整个节点的写法（取其中的 `name`）。
+  - 节点和代理组：`delete` 中写名字，比较时也认整个条目的写法（取其中的 `name`）。
   - `delete` 中匹配不到原有条目的内容原样保留。
 - **前置和后置**可以新增、修改、移除，也可以拖动排序，包括在两个区域之间拖动。
   - 新增到前置的放在最前，新增到后置的放在最后；一次添加多个时保持原来的顺序。
   - 修改时把条目填回表单，认不出的条目只能编辑文本。
-- 列表虚拟化，可以按类型、内容和目标（节点按地址）搜索。
+- 列表虚拟化，可以按类型、内容和目标（节点按地址，代理组按成员）搜索。
 
 - **规则**：
   - **表单**：类型、payload、目标，以及 `no-resolve`（只在 IP 类、`GEOIP`、`RULE-SET` 中显示）。
@@ -206,7 +206,19 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
   - 修改时填入节点的 YAML，只能写一个节点。
   - 新增的节点不能与其他新增的节点重名。与原有节点同名的，按增强的语义替换原节点：原有区域中这一行标为“已替换”，标题中计数。
   - 增强时新节点还会加入第一个 `select` 组，被删除的节点会从各组中去掉（[04-config.md](04-config.md#62-阶段)），提示中会说明。
-- **代理组**：支持 `select`、`url-test`、`fallback`、`load-balance`、`relay` 等类型。表单包含成员多选（节点、组、provider 的 `use`）、`url`、`interval`、`tolerance`、`lazy`、`filter`、`exclude-filter`、`hidden`、`icon` 等字段。
+- **代理组**：
+  - 列表每行显示类型、组名和成员（`use` 的集合、为 true 的 `include-all*` 也列出）。
+  - **表单**：
+    - 第一行：类型（`select`、`url-test`、`fallback`、`load-balance`、`relay`）、组名、`icon`、`hidden`。
+    - 第二行：成员和 proxy-provider 两个可搜索的多选框，以及 `filter`、`exclude-filter`。
+    - 成员可选代理组、节点、内置策略，以及在这里添加的组；名字的来源与规则的目标相同，不在配置中的成员保留在“不在配置中”一组。选中的成员和集合以标签显示在下方，可以逐个移除，成员可以拖动排序（即 `proxies` 的顺序）。
+    - 只有 `url-test`、`fallback`、`load-balance` 显示测速字段：`url`、`interval`（秒）、`lazy`，`url-test` 另有 `tolerance`（毫秒），`load-balance` 另有 `strategy`。
+  - **写回**：
+    - 修改时从原条目出发，只改表单中的字段，其余键（包括当前类型不显示的字段和 `include-all*`）保持原位置和原值。
+    - 空的字段去掉；`lazy` 只在取消勾选时写 `false`，`hidden` 只在勾选时写 `true`。
+    - 类型、`strategy` 认不出，或 `proxies`、`use` 不是名字列表的条目只能编辑文本。
+  - **校验**：组名必填，不能是内置策略，不能包含自己；至少有一个成员或 proxy-provider（原条目有 `include-all*` 时除外）；`url` 以 `http://` 或 `https://` 开头；`interval`、`tolerance` 为整数。在输入框中按回车等于“添加到前置”，修改时等于“更新”。
+  - 新增的组不能与其他新增的组重名。与原有组同名的替换原组，原有区域中标为“已替换”；被删除的组会从其他组的成员中去掉，提示中会说明。
 - **保存与文本编辑**：
   - 保存时按 `prepend`、`append`、`delete` 的顺序写回，文件中的其他键原样保留，注释不保留。保存流程与文本编辑相同（§7.1），失败时对话框保持打开。没有修改时保存直接关闭。
   - “编辑文本”换成文本编辑器，并带上尚未保存的修改；没有修改时打开原文件，注释还在。
