@@ -1,0 +1,12 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "dns",
+    "proxies",
+    "rules",
+    "tun"
+  ],
+  "discarded-keys": [],
+  "warnings": [],
+  "chain-logs": {}
+}

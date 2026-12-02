@@ -1,0 +1,19 @@
+version: 3
+mixed-port: 17890
+socks-port: 17891
+port: 17892
+redir-port: 17893
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+# 控制器字段由应用设置决定，这里的值会被忽略
+external-controller: 127.0.0.1:1234
+secret: from-base
+tun:
+  stack: mixed
+  auto-route: true
+  # 空值不覆盖订阅
+  device: ""
+  dns-hijack: []

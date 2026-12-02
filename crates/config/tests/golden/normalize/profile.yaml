@@ -1,0 +1,21 @@
+rules:
+  - MATCH,Select
+proxy-groups:
+  - { name: Select, type: select, proxies: [Auto, a, missing-1, DIRECT], use: [sub, gone-provider] }
+  - { name: Auto, type: url-test, proxies: [x1, x2, x3, x4, x5, x6] }
+  - { name: All, type: select, include-all: true }
+proxy-providers:
+  sub:
+    type: http
+    url: https://sub.example.com/list.yaml
+    path: ./providers/sub.yaml
+proxies:
+  - { name: a, type: ss, server: a.example.com, port: 1, cipher: aes-128-gcm, password: x }
+custom-key: kept-in-middle
+allow-lan: true
+bind-address: 127.0.0.1
+tun:
+  stack: mixed
+dns:
+  enable: true
+mixed-port: 7890

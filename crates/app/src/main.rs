@@ -1,0 +1,119 @@
+//! clash-gpui：基于 GPUI Kit 的 mihomo 桌面客户端（docs/01-overview.md）
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod assets;
+mod cli;
+mod command;
+mod fmt;
+mod i18n;
+mod models;
+mod tray;
+mod views;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use cg_config::AppPaths;
+use cg_config::settings::LoggingSettings;
+use cg_core::{AppCore, Bundled, logging};
+use cg_platform::install::Install;
+use cg_platform::single_instance::SingleInstance;
+use gpui_kit::QuitMode;
+
+use crate::app::Startup;
+use crate::assets::AppAssets;
+use crate::cli::{Args, Parsed};
+
+rust_i18n::i18n!("locales", fallback = "en");
+
+/// `--relaunch`：等旧进程退出、释放锁的时间
+const RELAUNCH_WAIT: Duration = Duration::from_secs(10);
+/// 退出时等待运行时里剩余任务的时间
+const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(2);
+
+fn main() -> ExitCode {
+    let args = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(Parsed::Run(args)) => args,
+        Ok(Parsed::Help) => {
+            print!("{}", cli::USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Parsed::Version) => {
+            println!("{} {}", cg_platform::APP_NAME, env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("{e}\n\n{}", cli::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("clash-gpui: {e:#}");
+            tracing::error!("{e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Args) -> anyhow::Result<()> {
+    let paths = AppPaths::resolve()?;
+    paths.ensure()?;
+
+    let instance = SingleInstance::new(paths.data_dir(), paths.runtime_dir())?;
+    let wait = if args.relaunch { RELAUNCH_WAIT } else { Duration::ZERO };
+    let Some(lock) = instance.lock(wait)? else {
+        // 已有主实例：把参数交给它
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        rt.block_on(instance.forward(&args.to_argv()))
+            .map_err(|e| anyhow::anyhow!("another instance is running but did not respond: {e}"))?;
+        return Ok(());
+    };
+    if args.quit {
+        // 没有在运行的实例，不需要退出
+        return Ok(());
+    }
+
+    logging::init(&paths.logs_dir(), &LoggingSettings::default());
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %paths.data_dir().display(), "starting");
+    cg_core::ensure_crypto_provider();
+
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("cg-rt").enable_all().build()?;
+    let install = Install::detect()?;
+    tracing::info!(kind = install.kind.as_str(), dir = %install.dir.display(), "install detected");
+    let bundled = bundled(&install);
+
+    let (core, report) = rt.block_on(AppCore::start(paths, bundled, rt.handle()))?;
+    if report.first_run {
+        tracing::info!("first run");
+    }
+    for (path, load) in &report.loads {
+        tracing::warn!(path = %path.display(), ?load, "configuration file needs attention");
+    }
+    let instances = rt.block_on(instance.listen(&lock))?;
+
+    gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::Explicit).run(move |cx| {
+        app::init(Startup { core, install, args, instances }, cx);
+    });
+
+    rt.shutdown_timeout(RUNTIME_SHUTDOWN);
+    drop(lock);
+    Ok(())
+}
+
+/// 安装目录里的内核和资源。开发构建另外查找 `<workspace>/target/cores` 和 `<workspace>/resources`
+fn bundled(install: &Install) -> Bundled {
+    let mut bundled = Bundled::in_install_dir(&install.dir);
+    if cfg!(debug_assertions) {
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        bundled.core_dirs.push(workspace.join("target").join("cores"));
+        if !bundled.resources.as_ref().is_some_and(|r| r.is_dir()) {
+            bundled.resources = Some(workspace.join("resources"));
+        }
+    }
+    bundled
+}

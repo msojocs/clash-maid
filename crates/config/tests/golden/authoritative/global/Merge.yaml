@@ -1,0 +1,7 @@
+mixed-port: 1080
+secret: changed
+external-controller: 0.0.0.0:9090
+tun:
+  enable: true
+  stack: gvisor
+  device: utun9

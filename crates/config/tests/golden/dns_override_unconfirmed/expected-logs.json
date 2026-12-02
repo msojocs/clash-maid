@@ -1,0 +1,17 @@
+{
+  "dns-override": {
+    "needs-confirmation": {
+      "fingerprint": "8ae8d548e9ab53f3c1763fa86110fa42562b1df4bec9d9027e82846eb6872a67",
+      "previously-confirmed": false
+    }
+  },
+  "exists-keys": [
+    "dns",
+    "hosts",
+    "proxies",
+    "rules"
+  ],
+  "discarded-keys": [],
+  "warnings": [],
+  "chain-logs": {}
+}

@@ -1,0 +1,22 @@
+mixed-port: 7890
+external-controller: ''
+external-controller-unix: /run/cg/mihomo.sock
+tun:
+  enable: true
+  stack: mixed
+  strict-route: true
+  auto-route: true
+  auto-detect-interface: true
+  dns-hijack:
+  - any:53
+  mtu: 1500
+dns:
+  enable: true
+  nameserver:
+  - 223.5.5.5
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: 2001:2::0/64
+proxies: []
+rules:
+- MATCH,DIRECT

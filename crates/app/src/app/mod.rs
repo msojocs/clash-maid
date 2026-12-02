@@ -1,0 +1,532 @@
+//! 应用层：全局状态、启动流程、命令的执行（docs/06-ui.md §1、§6）
+
+pub mod effects;
+pub mod notify;
+pub mod tray_ctl;
+pub mod window;
+
+use std::time::Duration;
+
+use cg_config::settings::{EnvType, Page};
+use cg_config::{AppSettings, ClashBase, Uid};
+use cg_core::AppCore;
+use cg_core::events::CoreEvent;
+use cg_core::profiles::{ImportOptions, UpdateOptions};
+use cg_core::settings::Timing;
+use cg_mihomo::TunnelMode;
+use cg_platform::install::Install;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::{App, ClipboardItem, Global, KeyBinding, SharedString, Task};
+use rust_i18n::t;
+use tokio::sync::{broadcast, mpsc};
+
+use self::notify::Level;
+use self::window::MainWindow;
+use crate::cli::{self, Args, Parsed};
+use crate::command::Command;
+use crate::models::{self, Models};
+use crate::tray::Tray;
+
+/// 静默启动后等这么久还没有托盘，就打开窗口，免得应用不可见
+const TRAY_GRACE: Duration = Duration::from_secs(10);
+
+pub struct AppGlobal {
+    pub core: AppCore,
+    pub models: Models,
+    pub install: Install,
+    pub window: Option<MainWindow>,
+    /// 关闭窗口时的页面，重新打开时回到这里
+    pub last_page: Option<Page>,
+    pub tray: Option<Tray>,
+    /// 托盘图标实际可见（Linux 上取决于是否有 StatusNotifier 宿主）
+    pub tray_available: bool,
+    tray_rebuild: Option<Task<()>>,
+    quitting: bool,
+}
+
+impl Global for AppGlobal {}
+
+pub fn core(cx: &App) -> AppCore {
+    cx.global::<AppGlobal>().core.clone()
+}
+
+pub fn models(cx: &App) -> &Models {
+    &cx.global::<AppGlobal>().models
+}
+
+pub struct Startup {
+    pub core: AppCore,
+    pub install: Install,
+    pub args: Args,
+    /// 后来启动的实例转发过来的命令行
+    pub instances: mpsc::UnboundedReceiver<Vec<String>>,
+}
+
+pub fn init(startup: Startup, cx: &mut App) {
+    let Startup { core, install, args, instances } = startup;
+    gpui_kit::init(cx);
+    cx.set_app_identity(cg_platform::APP_ID, cg_platform::APP_NAME);
+
+    let models = Models::new(&core, cx);
+    cx.set_global(AppGlobal {
+        core: core.clone(),
+        models,
+        install,
+        window: None,
+        last_page: None,
+        tray: None,
+        tray_available: false,
+        tray_rebuild: None,
+        quitting: false,
+    });
+
+    effects::init(cx);
+    bind_keys(cx);
+    tray_ctl::init(cx);
+    window::watch_closed(cx);
+    watch_events(core.events(), cx);
+    listen_instances(instances, cx);
+    register_scheme(cx);
+
+    // 正常的退出流程已经恢复过系统代理；这里兜底注销、关机等直接结束的情况
+    let sysproxy = core.sysproxy().clone();
+    cx.on_app_quit(move |cx| {
+        let quitting = cx.global::<AppGlobal>().quitting;
+        let sysproxy = sysproxy.clone();
+        async move {
+            if !quitting && let Err(e) = sysproxy.restore_blocking() {
+                tracing::warn!("cannot restore the system proxy: {e}");
+            }
+        }
+    })
+    .detach();
+
+    let silent = !args.show && (args.silent || models::settings(cx).general.silent_start);
+    if silent {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(TRAY_GRACE).await;
+            cx.update(|cx| {
+                let global = cx.global::<AppGlobal>();
+                if !global.tray_available && global.window.is_none() {
+                    tracing::info!("no tray icon is visible, opening the window");
+                    window::show(cx);
+                }
+            });
+        })
+        .detach();
+    } else {
+        window::show(cx);
+    }
+
+    cx.spawn(async move |cx| {
+        if let Err(e) = core.boot().await {
+            tracing::warn!("boot failed: {e}");
+            cx.update(|cx| notify::core_error(&e, cx));
+        }
+    })
+    .detach();
+
+    handle_args(&args, false, cx);
+}
+
+gpui_kit::actions!(
+    clash_gpui,
+    [GoHome, GoProxies, GoProfiles, GoConnections, GoRules, GoLogs, GoTests, GoSettings, Refresh, Quit, CloseWindow]
+);
+
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", GoHome, None),
+        KeyBinding::new("ctrl-2", GoProxies, None),
+        KeyBinding::new("ctrl-3", GoProfiles, None),
+        KeyBinding::new("ctrl-4", GoConnections, None),
+        KeyBinding::new("ctrl-5", GoRules, None),
+        KeyBinding::new("ctrl-6", GoLogs, None),
+        KeyBinding::new("ctrl-7", GoTests, None),
+        KeyBinding::new("ctrl-8", GoSettings, None),
+        KeyBinding::new("ctrl-,", GoSettings, None),
+        KeyBinding::new("f5", Refresh, None),
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("ctrl-w", CloseWindow, None),
+    ]);
+    cx.on_action(|_: &GoHome, cx| run(Command::Go(Page::Home), cx));
+    cx.on_action(|_: &GoProxies, cx| run(Command::Go(Page::Proxies), cx));
+    cx.on_action(|_: &GoProfiles, cx| run(Command::Go(Page::Profiles), cx));
+    cx.on_action(|_: &GoConnections, cx| run(Command::Go(Page::Connections), cx));
+    cx.on_action(|_: &GoRules, cx| run(Command::Go(Page::Rules), cx));
+    cx.on_action(|_: &GoLogs, cx| run(Command::Go(Page::Logs), cx));
+    cx.on_action(|_: &GoTests, cx| run(Command::Go(Page::Tests), cx));
+    cx.on_action(|_: &GoSettings, cx| run(Command::Go(Page::Settings), cx));
+    cx.on_action(|_: &Refresh, cx| core(cx).proxies().refresh().detach());
+    cx.on_action(|_: &Quit, cx| run(Command::Quit, cx));
+    cx.on_action(|_: &CloseWindow, cx| run(Command::CloseMainWindow, cx));
+}
+
+/// 执行一个应用级命令。快捷键等回调里窗口正被借用，所以推迟到当前更新结束
+pub fn run(command: Command, cx: &mut App) {
+    cx.defer(move |cx| run_now(command, cx));
+}
+
+fn run_now(command: Command, cx: &mut App) {
+    tracing::debug!(command = command.name(), "running a command");
+    let core = core(cx);
+    match command {
+        Command::Quit => quit(cx),
+        Command::ShowWindow => window::show(cx),
+        Command::ToggleWindow => window::toggle(cx),
+        Command::CloseMainWindow => window::close(cx),
+        Command::Go(page) => window::go(page, cx),
+        Command::ToggleSystemProxy => {
+            let enable = !models::settings(cx).system_proxy.enable;
+            set_system_proxy(enable, cx);
+        }
+        Command::ToggleTun => {
+            let enable = !models::settings(cx).tun.enable;
+            set_tun(enable, cx);
+        }
+        Command::ModeRule => set_mode(TunnelMode::Rule, cx),
+        Command::ModeGlobal => set_mode(TunnelMode::Global, cx),
+        Command::ModeDirect => set_mode(TunnelMode::Direct, cx),
+        Command::RestartCore => {
+            let task = core.restart_core();
+            spawn_result(cx, async move { task.await.map(|_| Some(t!("core.restarted").into_owned())) });
+        }
+        Command::ReloadConfig => {
+            let task = core.reload_settings();
+            spawn_result(cx, async move { task.await.map(|()| Some(t!("toast.settings_reloaded").into_owned())) });
+        }
+        Command::UpdateCurrentProfile => match core.profiles().get().current.clone() {
+            Some(uid) => update_profile(uid, cx),
+            None => notify::warning(t!("profiles.no_current"), cx),
+        },
+        Command::UpdateAllProfiles => update_all_profiles(cx),
+        Command::CloseAllConnections => {
+            let task = core.call(|client| async move { client.close_all_connections().await });
+            spawn_result(cx, async move { task.await.map(|()| Some(t!("toast.connections_closed").into_owned())) });
+        }
+        Command::CopyProxyEnv => copy_proxy_env(cx),
+    }
+}
+
+/// 在前台等待一个 CoreTask：成功时显示返回的消息，失败时显示错误
+fn spawn_result(cx: &mut App, task: impl Future<Output = cg_core::Result<Option<String>>> + 'static) {
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| match result {
+            Ok(Some(message)) => notify::success(message, cx),
+            Ok(None) => {}
+            Err(e) => notify::core_error(&e, cx),
+        });
+    })
+    .detach();
+}
+
+pub fn set_system_proxy(enable: bool, cx: &mut App) {
+    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| s.system_proxy.enable = enable);
+}
+
+pub fn set_tun(enable: bool, cx: &mut App) {
+    if enable && !models(cx).run.read(cx).get().tun_capable {
+        notify::warning(t!("core.tun_unavailable"), cx);
+        return;
+    }
+    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| s.tun.enable = enable);
+}
+
+pub fn set_mode(mode: TunnelMode, cx: &mut App) {
+    models::update_base(cx, Timing::Immediate, move |base: &mut ClashBase| {
+        base.0.insert("mode".into(), mode.as_str().into());
+    });
+}
+
+pub fn select_proxy(group: String, node: String, cx: &mut App) {
+    let task = core(cx).proxies().select(&group, &node);
+    spawn_result(cx, async move { task.await.map(|()| None) });
+}
+
+pub fn use_profile(uid: Uid, cx: &mut App) {
+    let core = core(cx);
+    let name = core.profiles().get().find(uid.as_str()).map(|p| p.name.clone()).unwrap_or_default();
+    let task = core.profiles().set_current(uid);
+    spawn_result(cx, async move { task.await.map(|_| Some(t!("profiles.activated", name = name).into_owned())) });
+}
+
+pub fn update_profile(uid: Uid, cx: &mut App) {
+    let core = core(cx);
+    let name = core.profiles().get().find(uid.as_str()).map(|p| p.name.clone()).unwrap_or_default();
+    let task = core.profiles().update(uid, UpdateOptions::default());
+    spawn_result(cx, async move { task.await.map(|_| Some(t!("profiles.updated", name = name).into_owned())) });
+}
+
+pub fn update_all_profiles(cx: &mut App) {
+    let task = core(cx).profiles().update_all();
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| match result {
+            Ok(results) => {
+                let failed: Vec<_> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
+                let ok = results.len() - failed.len();
+                let message = t!("profiles.updated_all", ok = ok, failed = failed.len());
+                if failed.is_empty() {
+                    notify::success(message, cx);
+                } else {
+                    let detail: Vec<_> = failed.iter().map(|e| e.to_string()).collect();
+                    notify::show(Level::Warning, Some(message.into_owned().into()), detail.join("\n"), cx);
+                }
+            }
+            Err(e) => notify::core_error(&e, cx),
+        });
+    })
+    .detach();
+}
+
+/// 导入订阅链接，返回的任务在导入结束（无论成败）时完成
+pub fn import_url(url: String, name: Option<String>, cx: &mut App) -> Task<()> {
+    let task = core(cx).profiles().import_url(url, ImportOptions { name, ..Default::default() });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| match result {
+            Ok(outcome) => {
+                let name = core(cx).profiles().get().find(outcome.uid.as_str()).map(|p| p.name.clone());
+                notify::success(t!("profiles.imported", name = name.unwrap_or_default()), cx);
+                if let Some(Err(e)) = outcome.activation {
+                    notify::show(Level::Warning, Some(t!("profiles.activation_failed").into()), e.detail, cx);
+                }
+            }
+            Err(e) => notify::core_error(&e, cx),
+        });
+    })
+}
+
+fn copy_proxy_env(cx: &mut App) {
+    let settings = models::settings(cx);
+    let base = models::base(cx);
+    let ports = &settings.core.ports;
+    let port = [(ports.mixed, "mixed-port"), (ports.http, "port")]
+        .into_iter()
+        .find_map(|(enabled, key)| if enabled { base.port(key) } else { None });
+    let Some(port) = port else {
+        notify::warning(t!("toast.no_proxy_port"), cx);
+        return;
+    };
+    let text = proxy_env(settings.general.env_type, port);
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    notify::success(t!("toast.copied_env"), cx);
+}
+
+fn proxy_env(env: EnvType, port: u16) -> String {
+    let http = format!("http://127.0.0.1:{port}");
+    let socks = format!("socks5://127.0.0.1:{port}");
+    match env {
+        EnvType::Bash => format!("export https_proxy={http} http_proxy={http} all_proxy={socks}"),
+        EnvType::Fish => format!("set -gx https_proxy {http}; set -gx http_proxy {http}; set -gx all_proxy {socks}"),
+        EnvType::Cmd => format!("set https_proxy={http}&&set http_proxy={http}&&set all_proxy={socks}"),
+        EnvType::Powershell => {
+            format!("$env:HTTPS_PROXY=\"{http}\"; $env:HTTP_PROXY=\"{http}\"; $env:ALL_PROXY=\"{socks}\"")
+        }
+        EnvType::Nushell => {
+            format!("load-env {{https_proxy: \"{http}\", http_proxy: \"{http}\", all_proxy: \"{socks}\"}}")
+        }
+    }
+}
+
+/// 停止内核、恢复系统代理，然后退出
+pub fn quit(cx: &mut App) {
+    let global = cx.global_mut::<AppGlobal>();
+    if global.quitting {
+        return;
+    }
+    global.quitting = true;
+    tracing::info!("quitting");
+    let core = core(cx);
+    let (settings, base) = (models(cx).settings.clone(), models(cx).base.clone());
+    settings.update(cx, |settings, cx| settings.flush(cx));
+    base.update(cx, |base, cx| base.flush(cx));
+    if let Some(view) = window::view(cx) {
+        view.update(cx, |view, cx| view.set_quitting(cx));
+    }
+    // 关闭按钮的回调里窗口正被借用，等它返回再读窗口状态
+    cx.spawn(async move |cx| {
+        let edit = cx.update(|cx| {
+            let handle = window::handle(cx)?;
+            handle.update(cx, |_, window, cx| window::state_edit(window, cx)).ok()
+        });
+        if let Some(edit) = edit
+            && let Err(e) = core.update_state(edit).await
+        {
+            tracing::warn!("cannot save the window state: {e}");
+        }
+        let _ = core.shutdown().await;
+        cx.update(|cx| {
+            tray_ctl::shutdown(cx);
+            cx.quit();
+        });
+    })
+    .detach();
+}
+
+fn watch_events(mut events: broadcast::Receiver<CoreEvent>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            match events.recv().await {
+                Ok(event) => cx.update(|cx| on_event(event, cx)),
+                Err(broadcast::error::RecvError::Lagged(n)) => tracing::debug!(n, "missed core events"),
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
+    .detach();
+}
+
+fn on_event(event: CoreEvent, cx: &mut App) {
+    match event {
+        CoreEvent::CoreCrashed { error, attempt } => {
+            notify::show(Level::Warning, Some(t!("core.crashed_toast", n = attempt).into()), error.detail, cx);
+        }
+        CoreEvent::CoreFailed { error, last_output } => {
+            let mut detail = error.detail;
+            if let Some(line) = last_output.last() {
+                detail.push('\n');
+                detail.push_str(line);
+            }
+            notify::show(Level::Error, Some(t!("core.failed_toast").into()), detail, cx);
+        }
+        CoreEvent::CoreRecovered => notify::success(t!("core.recovered"), cx),
+        CoreEvent::TunUnavailable => notify::warning(t!("core.tun_unavailable"), cx),
+        CoreEvent::DnsOverrideNeedsConfirmation { uid, fingerprint, previously_confirmed } => {
+            confirm_dns_override(uid, fingerprint, previously_confirmed, cx);
+        }
+        CoreEvent::Notice(notice) => {
+            let title: SharedString = t!(notice.key).into_owned().into();
+            if notice.detail.is_empty() {
+                notify::show(notice.level.into(), None, title, cx);
+            } else {
+                notify::show(notice.level.into(), Some(title), notice.detail, cx);
+            }
+        }
+        CoreEvent::ProfileTaskStarted { .. } | CoreEvent::ProfileTaskFinished { .. } | CoreEvent::ConfigApplied(_) => {}
+    }
+}
+
+/// 订阅自带 DNS 设置时，覆写前要用户确认（docs/04-config.md §7）
+fn confirm_dns_override(uid: Uid, fingerprint: String, previously_confirmed: bool, cx: &mut App) {
+    let Some(handle) = window::handle(cx) else {
+        notify::warning(t!("dns.confirm_title"), cx);
+        return;
+    };
+    let _ = handle.update(cx, move |_, window, cx| {
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let uid = uid.clone();
+            let fingerprint = fingerprint.clone();
+            let description =
+                if previously_confirmed { t!("dns.confirm_changed_desc") } else { t!("dns.confirm_desc") };
+            dialog
+                .title(t!("dns.confirm_title").into_owned())
+                .description(description.into_owned())
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    let (uid, fingerprint) = (uid.to_string(), fingerprint.clone());
+                    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {
+                        s.dns.confirmed.insert(uid.clone(), fingerprint.clone());
+                    });
+                    true
+                })
+        });
+    });
+}
+
+fn listen_instances(mut rx: mpsc::UnboundedReceiver<Vec<String>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Some(argv) = rx.recv().await {
+            tracing::info!(?argv, "received arguments from another instance");
+            cx.update(|cx| match cli::parse(argv.into_iter().map(Into::into)) {
+                Ok(Parsed::Run(args)) => handle_args(&args, true, cx),
+                Ok(_) => window::show(cx),
+                Err(e) => tracing::warn!("invalid arguments from another instance: {e}"),
+            });
+        }
+    })
+    .detach();
+}
+
+/// 处理命令行里的动作。`forwarded` 表示来自后启动的实例：什么都没有指定时显示窗口
+fn handle_args(args: &Args, forwarded: bool, cx: &mut App) {
+    if args.quit {
+        run(Command::Quit, cx);
+        return;
+    }
+    let mut acted = false;
+    if let Some(name) = &args.action {
+        match Command::from_name(name) {
+            Some(command) => run(command, cx),
+            None => tracing::warn!(name, "unknown action"),
+        }
+        acted = true;
+    }
+    if let Some(url) = &args.url {
+        handle_url(url, cx);
+        acted = true;
+    }
+    if forwarded && (args.show || (!acted && !args.silent)) {
+        window::show(cx);
+    }
+}
+
+/// `clash://install-config?url=…&name=…`
+fn handle_url(link: &str, cx: &mut App) {
+    let Ok(parsed) = url::Url::parse(link) else {
+        tracing::warn!(link, "invalid link");
+        return;
+    };
+    let scheme = parsed.scheme();
+    if !(scheme == cg_platform::scheme::SHARED_SCHEME || scheme == cg_platform::scheme::OWN_SCHEME)
+        || parsed.host_str() != Some("install-config")
+    {
+        tracing::warn!(link, "unsupported link");
+        return;
+    }
+    let mut url = None;
+    let mut name = None;
+    for (key, value) in parsed.query_pairs() {
+        match &*key {
+            "url" => url = Some(value.into_owned()),
+            "name" => name = Some(value.into_owned()).filter(|n| !n.trim().is_empty()),
+            _ => {}
+        }
+    }
+    let Some(url) = url.filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+        notify::warning(t!("profiles.invalid_url"), cx);
+        return;
+    };
+    window::go(Page::Profiles, cx);
+    import_url(url, name, cx).detach();
+}
+
+/// 安装包没有登记 URL scheme 时由应用自己登记；开发构建不登记
+fn register_scheme(cx: &mut App) {
+    let install = &cx.global::<AppGlobal>().install;
+    if install.kind == cg_platform::install::InstallKind::Unknown || install.kind.is_packaged() {
+        return;
+    }
+    let launcher = install.launcher.clone();
+    core(cx).rt().spawn_blocking(move || {
+        if let Err(e) = cg_platform::scheme::ensure_registered(&launcher) {
+            tracing::warn!("cannot register the URL schemes: {e}");
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_proxy_env() {
+        assert_eq!(
+            proxy_env(EnvType::Bash, 7890),
+            "export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 all_proxy=socks5://127.0.0.1:7890"
+        );
+        assert!(proxy_env(EnvType::Powershell, 1).starts_with("$env:HTTPS_PROXY=\"http://127.0.0.1:1\""));
+        assert!(proxy_env(EnvType::Nushell, 1).starts_with("load-env {https_proxy:"));
+    }
+}

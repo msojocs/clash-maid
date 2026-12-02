@@ -1,0 +1,40 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "mode",
+    "proxies",
+    "rules"
+  ],
+  "discarded-keys": [],
+  "warnings": [],
+  "chain-logs": {
+    "Script": [
+      {
+        "level": "error",
+        "message": "skipped: the script does not define a `main` function"
+      }
+    ],
+    "m1": [
+      {
+        "level": "error",
+        "message": "skipped: invalid yaml: did not find expected node content at line 2 column 1, while parsing a flow node"
+      }
+    ],
+    "r1": [
+      {
+        "level": "error",
+        "message": "skipped: `prepend` must be a sequence, found string"
+      }
+    ],
+    "s1": [
+      {
+        "level": "log",
+        "message": "before throwing"
+      },
+      {
+        "level": "error",
+        "message": "skipped: Error: boom (unknown at :4:9)"
+      }
+    ]
+  }
+}

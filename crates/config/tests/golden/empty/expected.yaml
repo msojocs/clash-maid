@@ -1,0 +1,5 @@
+external-controller: ''
+external-controller-unix: /run/cg/mihomo.sock
+tun:
+  enable: false
+  mtu: 1500

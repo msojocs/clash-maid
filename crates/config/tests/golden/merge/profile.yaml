@@ -1,0 +1,18 @@
+mode: rule
+sniffer:
+  enable: false
+  sniff:
+    HTTP:
+      ports: [80]
+dns:
+  enable: true
+  nameserver: [223.5.5.5]
+  fallback: [8.8.8.8]
+hosts:
+  a.lan: 10.0.0.1
+proxies:
+  - { name: a, type: ss, server: a.example.com, port: 1, cipher: aes-128-gcm, password: x }
+proxy-groups:
+  - { name: Select, type: select, proxies: [a] }
+rules:
+  - MATCH,Select

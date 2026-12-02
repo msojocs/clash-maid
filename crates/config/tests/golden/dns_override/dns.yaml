@@ -1,0 +1,12 @@
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - https://dns.example.com/dns-query
+  # 替换订阅自带的 nameserver-policy，这正是需要用户确认的原因
+  nameserver-policy:
+    "geosite:cn": https://doh.example.cn/dns-query
+hosts:
+  nas.lan: 192.168.1.10

@@ -1,0 +1,26 @@
+mixed-port: 17890
+socks-port: 17891
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+external-controller: 127.0.0.1:9097
+external-controller-unix: /run/cg/mihomo.sock
+external-controller-cors:
+  allow-origins:
+  - https://panel.example.com
+  allow-private-network: true
+secret: s3cret
+external-ui: ui
+external-ui-url: https://downloads.example.com/ui.zip
+tun:
+  enable: false
+  stack: mixed
+  auto-route: true
+  device: tun-profile
+  dns-hijack: []
+  mtu: 1500
+proxies: []
+rules:
+- MATCH,DIRECT

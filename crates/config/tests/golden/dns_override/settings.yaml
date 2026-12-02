@@ -1,0 +1,5 @@
+dns:
+  enable-override: true
+  # 与 dns_override_unconfirmed 中计算出的指纹相同，表示用户已确认
+  confirmed:
+    R1: 8ae8d548e9ab53f3c1763fa86110fa42562b1df4bec9d9027e82846eb6872a67

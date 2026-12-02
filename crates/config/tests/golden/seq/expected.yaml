@@ -1,0 +1,48 @@
+mixed-port: 7890
+mode: rule
+external-controller: ''
+external-controller-unix: /run/cg/mihomo.sock
+tun:
+  enable: false
+  mtu: 1500
+proxies:
+- name: home
+  type: socks5
+  server: 192.168.1.2
+  port: 1080
+- name: hk-01
+  type: ss
+  server: hk1.example.com
+  port: 8388
+  cipher: aes-128-gcm
+  password: pw
+- name: hk-02
+  type: ss
+  server: hk2-new.example.com
+  port: 8389
+  cipher: aes-256-gcm
+  password: pw2
+proxy-groups:
+- name: Home
+  type: select
+  proxies:
+  - home
+  - DIRECT
+- name: Select
+  type: select
+  proxies:
+  - home
+  - Auto
+  - hk-01
+  - hk-02
+- name: Auto
+  type: url-test
+  proxies:
+  - hk-01
+  - hk-02
+  url: https://cp.example.com/generate_204
+  interval: 300
+rules:
+- DOMAIN,router.lan,DIRECT
+- DOMAIN-SUFFIX,nas.example,Home
+- MATCH,Select

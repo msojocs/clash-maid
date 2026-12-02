@@ -1,0 +1,23 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "allow-lan",
+    "bind-address",
+    "custom-key",
+    "dns",
+    "mixed-port",
+    "proxies",
+    "proxy-groups",
+    "proxy-providers",
+    "rules",
+    "tun"
+  ],
+  "discarded-keys": [],
+  "warnings": [
+    "`bind-address` was a loopback address while `allow-lan` is on; changed to `*`",
+    "proxy group `Select`: removed unknown members `missing-1`, `gone-provider`",
+    "proxy group `Auto`: removed unknown members `x1`, `x2`, `x3`, `x4`, `x5` and 1 more",
+    "proxy group `Auto` has no members; added DIRECT"
+  ],
+  "chain-logs": {}
+}

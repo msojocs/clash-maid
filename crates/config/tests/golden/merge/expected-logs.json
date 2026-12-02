@@ -1,0 +1,17 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "dns",
+    "hosts",
+    "mode",
+    "profile",
+    "proxies",
+    "proxy-groups",
+    "rules",
+    "sniffer",
+    "tcp-concurrent"
+  ],
+  "discarded-keys": [],
+  "warnings": [],
+  "chain-logs": {}
+}

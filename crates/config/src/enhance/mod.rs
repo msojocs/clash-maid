@@ -1,0 +1,557 @@
+//! 运行时配置生成：增强管道（docs/04-config.md §6）。
+//!
+//! [`enhance`] 是纯函数，订阅和增强项文件由调用方预先读好，除执行脚本外没有 IO。
+//! 任何一个增强项失败都只跳过它本身，错误记在该增强项的日志里，管道总能产出配置。
+
+mod authority;
+mod merge;
+mod normalize;
+mod script;
+mod seq;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
+
+pub use merge::merge_into;
+pub use script::{ScriptError, ScriptLimits, ScriptRun, run_script};
+
+use crate::base::CONTROLLER_KEYS;
+use crate::dns::{self, DnsConfig};
+use crate::profile::Uid;
+use crate::settings::AppSettings;
+use crate::yaml;
+use authority::Authority;
+
+/// 一个增强项及其文件内容
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainItem {
+    pub uid: Uid,
+    pub text: String,
+}
+
+/// 当前订阅绑定的增强项
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfileChain {
+    pub merge: Option<ChainItem>,
+    pub script: Option<ChainItem>,
+    pub rules: Option<ChainItem>,
+    pub proxies: Option<ChainItem>,
+    pub groups: Option<ChainItem>,
+}
+
+/// 全局 Merge（uid `Merge`）和全局 Script（uid `Script`）
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GlobalChain {
+    pub merge: Option<ChainItem>,
+    pub script: Option<ChainItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedProfile {
+    pub uid: Uid,
+    pub name: String,
+    pub config: Mapping,
+}
+
+/// 应用自己连接内核所用的本地控制器
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalController {
+    /// Linux：`external-controller-unix`
+    Unix(PathBuf),
+    /// Windows：`external-controller-pipe`
+    Pipe(String),
+}
+
+pub struct EnhanceInput<'a> {
+    pub profile: Option<LoadedProfile>,
+    pub chain: ProfileChain,
+    pub global: GlobalChain,
+    /// clash-base.yaml
+    pub base: &'a Mapping,
+    pub settings: &'a AppSettings,
+    /// dns.yaml，只在覆写开启并且通过确认时使用
+    pub dns: &'a DnsConfig,
+    pub controller: &'a LocalController,
+    pub script_limits: ScriptLimits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChainLogLevel {
+    Log,
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainLog {
+    pub level: ChainLogLevel,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DnsOverrideState {
+    /// 设置中没有开启覆写
+    Disabled,
+    Applied,
+    /// 订阅自己定义了有风险的 DNS 字段，需要用户确认指纹后才覆写。
+    /// `previously_confirmed` 表示用户确认过旧的指纹，订阅更新后指纹变了。
+    NeedsConfirmation {
+        fingerprint: String,
+        previously_confirmed: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnhanceOutput {
+    pub config: Mapping,
+    /// 订阅和增强项中出现过、且仍在最终配置中的顶层键，供“运行时配置”页高亮
+    pub exists_keys: BTreeSet<String>,
+    /// 每个增强项的日志：console 输出、错误、被忽略的修改
+    pub chain_logs: BTreeMap<Uid, Vec<ChainLog>>,
+    /// 增强项修改了、但被设置强制改回的字段（`a.b` 形式）
+    pub discarded_keys: Vec<String>,
+    pub dns_override: DnsOverrideState,
+    /// 规范化阶段对配置做的修正
+    pub warnings: Vec<String>,
+}
+
+pub fn enhance(input: EnhanceInput<'_>) -> EnhanceOutput {
+    let EnhanceInput { profile, chain, global, base, settings, dns, controller, script_limits } = input;
+    let mut logs = ChainLogs::default();
+    let mut exists_keys = BTreeSet::new();
+    let mut warnings = Vec::new();
+
+    // 1. 载入
+    let (profile_uid, profile_name, mut config) = match profile {
+        Some(p) => (Some(p.uid), p.name, p.config),
+        None => (None, String::new(), Mapping::new()),
+    };
+    let dns_override = dns_override_state(settings, profile_uid.as_ref(), &config);
+
+    // 2. 序列增强
+    for (item, target) in [
+        (&chain.rules, seq::Target::Rules),
+        (&chain.proxies, seq::Target::Proxies),
+        (&chain.groups, seq::Target::Groups),
+    ] {
+        let Some(item) = item else { continue };
+        match seq::SeqPatch::parse(&item.text) {
+            Ok(patch) => {
+                for warning in seq::apply(&mut config, target, &patch) {
+                    logs.push(&item.uid, ChainLogLevel::Warn, warning);
+                }
+            }
+            Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
+        }
+    }
+
+    // 3. 记录键
+    exists_keys.extend(config.keys().filter_map(Value::as_str).map(str::to_owned));
+
+    // 4. 合入基础配置
+    merge_base(&mut config, base, settings, controller);
+
+    // 5. 内置脚本
+    if settings.behavior.builtin_enhance {
+        split_hysteria_alpn(&mut config);
+    }
+
+    // 6. TUN
+    use_tun(&mut config, settings.tun.enable);
+
+    // 7. DNS 覆写
+    let dns_paths =
+        if dns_override == DnsOverrideState::Applied { apply_dns_override(&mut config, dns) } else { Vec::new() };
+
+    // 8. 记录权威字段
+    let authority = Authority::capture(&config, authority::paths(base, dns_paths));
+
+    // 9、10. 全局增强，然后是订阅增强
+    let steps = [&global.merge, &global.script, &chain.merge, &chain.script];
+    for (i, item) in steps.into_iter().enumerate() {
+        let Some(item) = item else { continue };
+        let is_script = i % 2 == 1;
+        let before = authority.read(&config);
+        if is_script {
+            let run = script::run_script(&item.text, &config, &profile_name, &script_limits);
+            for log in run.logs {
+                logs.push(&item.uid, log.level, log.message);
+            }
+            match run.result {
+                Ok(result) => {
+                    exists_keys.extend(changed_keys(&config, &result));
+                    config = result;
+                }
+                Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
+            }
+        } else {
+            match yaml::parse_mapping(&item.text) {
+                Ok(patch) => {
+                    let keys = merge_into(&mut config, patch);
+                    exists_keys.extend(keys);
+                }
+                Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
+            }
+        }
+        for path in authority.changed(&before, &config) {
+            logs.push(
+                &item.uid,
+                ChainLogLevel::Warn,
+                format!("ignored change to `{path}`: controlled by app settings"),
+            );
+        }
+    }
+
+    // 11. 强制权威字段
+    let discarded_keys = authority.enforce(&mut config);
+
+    // 12. 规范化
+    normalize::normalize(&mut config, &mut warnings);
+
+    // 被脚本删掉或被设置移除的键在最终配置中没有对应的行，不必高亮
+    exists_keys.retain(|k| config.contains_key(k.as_str()));
+
+    EnhanceOutput { config, exists_keys, chain_logs: logs.0, discarded_keys, dns_override, warnings }
+}
+
+#[derive(Default)]
+struct ChainLogs(BTreeMap<Uid, Vec<ChainLog>>);
+
+impl ChainLogs {
+    fn push(&mut self, uid: &Uid, level: ChainLogLevel, message: String) {
+        self.0.entry(uid.clone()).or_default().push(ChainLog { level, message });
+    }
+}
+
+fn dns_override_state(settings: &AppSettings, uid: Option<&Uid>, profile: &Mapping) -> DnsOverrideState {
+    if !settings.dns.enable_override {
+        return DnsOverrideState::Disabled;
+    }
+    let Some(uid) = uid else { return DnsOverrideState::Applied };
+    let Some(fingerprint) = dns::fingerprint(uid, profile) else { return DnsOverrideState::Applied };
+    match settings.dns.confirmed.get(uid.as_str()) {
+        Some(confirmed) if *confirmed == fingerprint => DnsOverrideState::Applied,
+        confirmed => DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed: confirmed.is_some() },
+    }
+}
+
+/// 第 4 步：clash-base.yaml 覆盖订阅，然后按设置处理端口和控制器
+fn merge_base(config: &mut Mapping, base: &Mapping, settings: &AppSettings, controller: &LocalController) {
+    for (key, value) in base {
+        let Some(name) = key.as_str() else { continue };
+        if name == "version" || CONTROLLER_KEYS.contains(&name) {
+            continue;
+        }
+        if name == "tun" {
+            // 只覆盖用户填写了的子键，其余沿用订阅的
+            let tun = yaml::mapping_mut(config, "tun");
+            for (k, v) in value.as_mapping().into_iter().flatten() {
+                if !yaml::is_blank(v) {
+                    tun.insert(k.clone(), v.clone());
+                }
+            }
+            continue;
+        }
+        config.insert(key.clone(), value.clone());
+    }
+
+    let ports = &settings.core.ports;
+    let linux = !cfg!(windows);
+    for (enabled, key) in [
+        (ports.mixed, "mixed-port"),
+        (ports.socks, "socks-port"),
+        (ports.http, "port"),
+        (ports.redir && linux, "redir-port"),
+        (ports.tproxy && linux, "tproxy-port"),
+    ] {
+        if !enabled {
+            config.shift_remove(key);
+        }
+    }
+
+    for key in CONTROLLER_KEYS {
+        config.shift_remove(*key);
+    }
+    match controller {
+        LocalController::Unix(path) => {
+            config.insert("external-controller-unix".into(), path.to_string_lossy().into_owned().into());
+        }
+        LocalController::Pipe(name) => {
+            config.insert("external-controller-pipe".into(), name.clone().into());
+        }
+    }
+
+    let ec = &settings.core.external_controller;
+    if !ec.enable {
+        config.insert("external-controller".into(), "".into());
+        return;
+    }
+    config.insert("external-controller".into(), ec.listen.clone().into());
+    if !ec.secret.is_empty() {
+        config.insert("secret".into(), ec.secret.clone().into());
+    }
+    let mut cors = Mapping::new();
+    cors.insert(
+        "allow-origins".into(),
+        Value::Sequence(ec.cors_origins.iter().map(|o| Value::from(o.as_str())).collect()),
+    );
+    cors.insert("allow-private-network".into(), true.into());
+    config.insert("external-controller-cors".into(), cors.into());
+    if ec.external_ui {
+        config.insert("external-ui".into(), "ui".into());
+        if !ec.external_ui_url.is_empty() {
+            config.insert("external-ui-url".into(), ec.external_ui_url.clone().into());
+        }
+    }
+}
+
+/// 第 5 步：hysteria 节点的 `alpn` 写成了逗号分隔的字符串时转成数组
+fn split_hysteria_alpn(config: &mut Mapping) {
+    let Some(Value::Sequence(proxies)) = config.get_mut("proxies") else { return };
+    for proxy in proxies.iter_mut().filter_map(Value::as_mapping_mut) {
+        if !matches!(yaml::str_of(proxy, "type"), Some("hysteria" | "hysteria2")) {
+            continue;
+        }
+        if let Some(Value::String(alpn)) = proxy.get("alpn") {
+            let list = alpn.split(',').map(str::trim).filter(|s| !s.is_empty()).map(Value::from).collect();
+            proxy.insert("alpn".into(), Value::Sequence(list));
+        }
+    }
+}
+
+/// 第 6 步
+fn use_tun(config: &mut Mapping, enable: bool) {
+    yaml::mapping_mut(config, "tun").insert("enable".into(), enable.into());
+    if !enable {
+        return;
+    }
+    let ipv6 = dns_ipv6(config);
+    let dns = yaml::mapping_mut(config, "dns");
+    let mode = dns.get("enhanced-mode").filter(|v| !v.is_null());
+    if mode.is_some_and(|m| m.as_str() != Some("fake-ip")) {
+        return;
+    }
+    dns.insert("enable".into(), true.into());
+    fill(dns, "enhanced-mode", "fake-ip");
+    fill(dns, "fake-ip-range", "198.18.0.1/16");
+    if ipv6 {
+        fill(dns, "fake-ip-range6", FAKE_IP_RANGE6);
+    }
+}
+
+const FAKE_IP_RANGE6: &str = "2001:2::0/64";
+
+/// `dns.ipv6`，没有时看顶层的 `ipv6`，默认开启
+fn dns_ipv6(config: &Mapping) -> bool {
+    let dns = config.get("dns").and_then(Value::as_mapping);
+    dns.and_then(|d| d.get("ipv6")).or_else(|| config.get("ipv6")).and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// 键不存在或为 null 时写入，返回是否写入
+fn fill(map: &mut Mapping, key: &str, value: &str) -> bool {
+    if map.get(key).is_none_or(Value::is_null) {
+        map.insert(key.into(), value.into());
+        true
+    } else {
+        false
+    }
+}
+
+/// 第 7 步：`dns` 浅合并，`hosts` 整体替换。返回写入的路径。
+fn apply_dns_override(config: &mut Mapping, dns: &DnsConfig) -> Vec<Vec<String>> {
+    let mut paths = Vec::new();
+    let target = yaml::mapping_mut(config, "dns");
+    for (key, value) in &dns.dns {
+        target.insert(key.clone(), value.clone());
+        if let Some(key) = key.as_str() {
+            paths.push(vec!["dns".to_owned(), key.to_owned()]);
+        }
+    }
+    let ipv6 = dns_ipv6(config);
+    let target = yaml::mapping_mut(config, "dns");
+    if ipv6
+        && yaml::str_of(target, "enhanced-mode") == Some("fake-ip")
+        && fill(target, "fake-ip-range6", FAKE_IP_RANGE6)
+    {
+        paths.push(vec!["dns".to_owned(), "fake-ip-range6".to_owned()]);
+    }
+    config.insert("hosts".into(), dns.hosts.clone().into());
+    paths.push(vec!["hosts".to_owned()]);
+    paths
+}
+
+/// 脚本新增或修改了的顶层键
+fn changed_keys(before: &Mapping, after: &Mapping) -> Vec<String> {
+    after
+        .iter()
+        .filter(|(k, v)| before.get(*k) != Some(*v))
+        .filter_map(|(k, _)| k.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::yaml::parse_mapping;
+
+    fn settings() -> AppSettings {
+        AppSettings::default()
+    }
+
+    fn input<'a>(
+        profile: &str,
+        base: &'a Mapping,
+        settings: &'a AppSettings,
+        dns: &'a DnsConfig,
+        controller: &'a LocalController,
+    ) -> EnhanceInput<'a> {
+        EnhanceInput {
+            profile: Some(LoadedProfile {
+                uid: "R1".into(),
+                name: "Demo".into(),
+                config: parse_mapping(profile).unwrap(),
+            }),
+            chain: ProfileChain::default(),
+            global: GlobalChain::default(),
+            base,
+            settings,
+            dns,
+            controller,
+            script_limits: ScriptLimits::default(),
+        }
+    }
+
+    fn item(uid: &str, text: &str) -> Option<ChainItem> {
+        Some(ChainItem { uid: uid.into(), text: text.into() })
+    }
+
+    #[test]
+    fn controller_fields() {
+        let base = parse_mapping("mixed-port: 7897\nsecret: leaked\nexternal-controller: 0.0.0.0:9090").unwrap();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Pipe(r"\\.\pipe\cg".into());
+        let mut s = settings();
+        let out = enhance(input("secret: x\nexternal-ui: /tmp", &base, &s, &dns, &controller));
+        assert_eq!(out.config.get("external-controller"), Some(&Value::from("")));
+        assert_eq!(out.config.get("external-controller-pipe"), Some(&Value::from(r"\\.\pipe\cg")));
+        assert!(!out.config.contains_key("secret"));
+        assert!(!out.config.contains_key("external-ui"));
+
+        s.core.external_controller.enable = true;
+        s.core.external_controller.secret = "s3".into();
+        let out = enhance(input("", &base, &s, &dns, &controller));
+        assert_eq!(out.config.get("external-controller"), Some(&Value::from("127.0.0.1:9097")));
+        assert_eq!(out.config.get("secret"), Some(&Value::from("s3")));
+        assert!(out.config.contains_key("external-controller-cors"));
+    }
+
+    #[test]
+    fn dns_override_states() {
+        let base = Mapping::new();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let risky = "dns: { nameserver-policy: { 'geosite:cn': 223.5.5.5 } }";
+
+        let s = settings();
+        assert_eq!(enhance(input(risky, &base, &s, &dns, &controller)).dns_override, DnsOverrideState::Disabled);
+
+        let mut s = settings();
+        s.dns.enable_override = true;
+        let out = enhance(input("dns: { enable: true }", &base, &s, &dns, &controller));
+        assert_eq!(out.dns_override, DnsOverrideState::Applied);
+
+        let out = enhance(input(risky, &base, &s, &dns, &controller));
+        let DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed: false } = out.dns_override else {
+            panic!("{:?}", out.dns_override)
+        };
+        assert!(out.config["dns"].get("nameserver-policy").is_some(), "not overridden");
+
+        s.dns.confirmed.insert("R1".into(), "stale".into());
+        let out = enhance(input(risky, &base, &s, &dns, &controller));
+        assert!(matches!(out.dns_override, DnsOverrideState::NeedsConfirmation { previously_confirmed: true, .. }));
+
+        s.dns.confirmed.insert("R1".into(), fingerprint);
+        let out = enhance(input(risky, &base, &s, &dns, &controller));
+        assert_eq!(out.dns_override, DnsOverrideState::Applied);
+        assert_eq!(out.config["dns"]["enhanced-mode"], Value::from("fake-ip"));
+    }
+
+    #[test]
+    fn authoritative_fields_survive_merge_and_script() {
+        let base = parse_mapping("mixed-port: 7897\nmode: rule\ntun: { stack: gvisor, device: '' }").unwrap();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let s = settings();
+        let mut inp = input("proxies: []", &base, &s, &dns, &controller);
+        inp.global.merge = item("Merge", "MODE: global\ntun: { stack: system, device: utun9 }\nmixed-port: 1");
+        inp.chain.script = item(
+            "s1",
+            "function main(c) { c.secret = 'x'; c['log-level'] = 'debug'; c.tun.enable = true; c.extra = 1; return c; }",
+        );
+        let out = enhance(inp);
+        assert_eq!(out.config["mode"], Value::from("rule"));
+        assert_eq!(out.config["mixed-port"], Value::from(7897));
+        assert_eq!(out.config["tun"]["stack"], Value::from("gvisor"));
+        // 基础配置里留空的子键可以由增强项修改
+        assert_eq!(out.config["tun"]["device"], Value::from("utun9"));
+        assert_eq!(out.config["tun"]["enable"], Value::from(false));
+        assert!(!out.config.contains_key("secret"));
+        assert_eq!(out.config["extra"], Value::from(1));
+        assert_eq!(out.discarded_keys, ["secret", "mixed-port", "mode", "log-level", "tun.enable", "tun.stack"]);
+
+        let merge_logs: Vec<_> = out.chain_logs[&Uid::from("Merge")].iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(
+            merge_logs,
+            [
+                "ignored change to `mixed-port`: controlled by app settings",
+                "ignored change to `mode`: controlled by app settings",
+                "ignored change to `tun.stack`: controlled by app settings",
+            ]
+        );
+        assert_eq!(out.chain_logs[&Uid::from("s1")].len(), 3);
+        let keys: Vec<_> = out.exists_keys.iter().map(String::as_str).collect();
+        // secret 和 log-level 被恢复为不存在
+        assert_eq!(keys, ["extra", "mixed-port", "mode", "proxies", "tun"]);
+    }
+
+    #[test]
+    fn failing_items_are_skipped() {
+        let base = Mapping::new();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let s = settings();
+        let mut inp = input("a: 1", &base, &s, &dns, &controller);
+        inp.chain.merge = item("m1", "a: [");
+        inp.chain.script = item("s1", "function main(c) { console.log('hi'); c.a = 2; throw new Error('x'); }");
+        inp.chain.rules = item("r1", "prepend: oops");
+        let out = enhance(inp);
+        assert_eq!(out.config["a"], Value::from(1));
+        for uid in ["m1", "s1", "r1"] {
+            let logs = &out.chain_logs[&Uid::from(uid)];
+            assert_eq!(logs.last().unwrap().level, ChainLogLevel::Error, "{uid}: {logs:?}");
+        }
+        assert_eq!(out.chain_logs[&Uid::from("s1")][0].message, "hi");
+    }
+
+    #[test]
+    fn tun_fills_fake_ip() {
+        let base = parse_mapping("ipv6: false").unwrap();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let mut s = settings();
+        s.tun.enable = true;
+        let out = enhance(input("dns: { nameserver: [1.1.1.1] }", &base, &s, &dns, &controller));
+        let d = out.config["dns"].as_mapping().unwrap();
+        assert_eq!(d["enable"], Value::from(true));
+        assert_eq!(d["fake-ip-range"], Value::from("198.18.0.1/16"));
+        assert!(!d.contains_key("fake-ip-range6"));
+
+        let out = enhance(input("dns: { enhanced-mode: redir-host }", &base, &s, &dns, &controller));
+        assert!(!out.config["dns"].as_mapping().unwrap().contains_key("enable"));
+    }
+}

@@ -1,0 +1,8 @@
+# 顶层键不区分大小写
+Sniffer:
+  enable: true
+  sniff:
+    TLS:
+      ports: [443]
+profile:
+  store-selected: true

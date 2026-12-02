@@ -1,0 +1,11 @@
+dns:
+  enable: false
+  nameserver:
+    - 223.5.5.5
+tun:
+  enable: false
+  stack: system
+  strict-route: true
+proxies: []
+rules:
+  - MATCH,DIRECT

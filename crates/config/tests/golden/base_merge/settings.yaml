@@ -1,0 +1,13 @@
+core:
+  ports:
+    mixed: true
+    socks: true
+    http: false
+  external-controller:
+    enable: true
+    listen: 127.0.0.1:9097
+    secret: s3cret
+    cors-origins:
+      - https://panel.example.com
+    external-ui: true
+    external-ui-url: https://downloads.example.com/ui.zip

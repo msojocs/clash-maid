@@ -1,0 +1,94 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/app",
+    "crates/core",
+    "crates/mihomo",
+    "crates/config",
+    "crates/platform",
+    "crates/service",
+    "crates/service-ipc",
+    "xtask",
+]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/msojocs/clash-gpui"
+rust-version = "1.100"
+
+[workspace.dependencies]
+cg-core = { path = "crates/core" }
+cg-mihomo = { path = "crates/mihomo" }
+cg-config = { path = "crates/config" }
+cg-platform = { path = "crates/platform" }
+cg-service-ipc = { path = "crates/service-ipc" }
+
+gpui-kit = { version = "0.12", features = ["tree-sitter-yaml", "tree-sitter-javascript"] }
+
+anyhow = "1"
+arc-swap = "1.9"
+async-channel = "2.5"
+base64 = "0.22"
+bitflags = { version = "2", features = ["serde"] }
+# 不需要 Temporal、Math.sumPrecise 等，关掉默认特性能省下 ICU 相关依赖
+boa_engine = { version = "0.22", default-features = false }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+ciborium = "0.2"
+dirs = "6"
+futures = "0.3"
+hex = "0.4"
+http = "1"
+libc = "0.2"
+parking_lot = "0.12"
+rand = "0.9"
+regex = "1"
+# 只放公共特性；TLS、socks、gzip 等由需要的 crate 自己追加（cg-mihomo 只走本地 socket，不需要 TLS）
+reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
+rust-i18n = "4"
+# ring 后端在 Windows 上不需要 NASM，交叉编译也更省事
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+sys-locale = "0.3"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1.54", features = ["full"] }
+tokio-tungstenite = "0.30"
+tokio-util = { version = "0.7", features = ["codec", "rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
+url = { version = "2.5", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+windows-sys = "0.61"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+type_complexity = "allow"
+too_many_arguments = "allow"
+
+[profile.dev]
+debug = "limited"
+split-debuginfo = "unpacked"
+
+[profile.dev.package]
+resvg = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+gpui-pre = { opt-level = 3 }
+# 未优化的 boa 执行脚本慢一个数量级
+boa_engine = { opt-level = 3 }
+boa_gc = { opt-level = 3 }
+boa_parser = { opt-level = 3 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

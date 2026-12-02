@@ -1,0 +1,37 @@
+mode: rule
+external-controller: ''
+external-controller-unix: /run/cg/mihomo.sock
+tun:
+  enable: false
+  mtu: 1500
+custom-flag: true
+proxies:
+- name: a
+  type: ss
+  server: a.example.com
+  port: 1
+  cipher: aes-128-gcm
+  password: x
+- name: b
+  type: ss
+  server: b.example.com
+  port: 2
+  cipher: aes-128-gcm
+  password: x
+proxy-groups:
+- name: Select
+  type: select
+  proxies:
+  - Auto
+  - a
+  - b
+- name: Auto
+  type: url-test
+  proxies:
+  - a
+  - b
+  url: https://cp.example.com/generate_204
+  interval: 600
+rules:
+- DOMAIN-SUFFIX,ads.example,REJECT
+- MATCH,Select

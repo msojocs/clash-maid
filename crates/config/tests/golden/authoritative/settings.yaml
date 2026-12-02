@@ -1,0 +1,4 @@
+core:
+  external-controller:
+    enable: true
+    secret: panel-secret

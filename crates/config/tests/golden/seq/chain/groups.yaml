@@ -1,0 +1,4 @@
+prepend:
+  - { name: Home, type: select, proxies: [home, DIRECT] }
+delete:
+  - { name: Streaming }

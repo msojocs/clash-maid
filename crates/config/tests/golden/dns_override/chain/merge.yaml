@@ -1,0 +1,6 @@
+# nameserver 由 dns.yaml 决定，修改会被撤销；fallback 不受覆写控制
+dns:
+  nameserver:
+    - 8.8.8.8
+  fallback:
+    - 9.9.9.9

@@ -1,0 +1,8 @@
+# dns 只合并一层，hosts 整体替换
+dns:
+  nameserver: [119.29.29.29]
+hosts:
+  b.lan: 10.0.0.2
+profile:
+  store-fake-ip: true
+tcp-concurrent: true

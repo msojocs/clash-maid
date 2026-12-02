@@ -1,0 +1,30 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "custom-flag",
+    "mode",
+    "proxies",
+    "proxy-groups",
+    "rules"
+  ],
+  "discarded-keys": [],
+  "warnings": [],
+  "chain-logs": {
+    "Script": [
+      {
+        "level": "log",
+        "message": "global script for Demo"
+      }
+    ],
+    "s1": [
+      {
+        "level": "info",
+        "message": "{\"added\":\"Auto\",\"members\":2}"
+      },
+      {
+        "level": "warn",
+        "message": "profile: Demo"
+      }
+    ]
+  }
+}

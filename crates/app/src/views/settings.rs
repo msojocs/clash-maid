@@ -1,0 +1,379 @@
+//! 设置页（docs/06-ui.md §4.8）。
+//!
+//! 设置组件按位置保存输入框的状态，所以每组的条目固定不变，不可用的条目用 `disabled` 表示。
+
+use std::path::PathBuf;
+
+use cg_config::settings::{CloseBehavior, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
+use cg_config::{AppSettings, ClashBase};
+use cg_core::core::manager::CoreState;
+use cg_core::settings::Timing;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::setting::{
+    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::{
+    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+};
+use rust_i18n::t;
+
+use crate::app::{self, notify};
+use crate::{i18n, models};
+
+const THEMES: &[(Theme, &str)] = &[
+    (Theme::System, "settings.general.theme_system"),
+    (Theme::Light, "settings.general.theme_light"),
+    (Theme::Dark, "settings.general.theme_dark"),
+];
+
+const CLOSE_BEHAVIORS: &[(CloseBehavior, &str)] =
+    &[(CloseBehavior::ToTray, "settings.general.close_to_tray"), (CloseBehavior::Quit, "settings.general.close_quit")];
+
+const CLICK_ACTIONS: &[(TrayClickAction, &str)] = &[
+    (TrayClickAction::ToggleWindow, "settings.tray.click_toggle_window"),
+    (TrayClickAction::ToggleSystemProxy, "settings.tray.click_toggle_sysproxy"),
+    (TrayClickAction::ToggleTun, "settings.tray.click_toggle_tun"),
+    (TrayClickAction::ShowMenu, "settings.tray.click_show_menu"),
+];
+
+const TRAY_GROUPS: &[(TrayProxyGroups, &str)] = &[
+    (TrayProxyGroups::Submenu, "settings.tray.groups_submenu"),
+    (TrayProxyGroups::Inline, "settings.tray.groups_inline"),
+    (TrayProxyGroups::Hidden, "settings.tray.groups_hidden"),
+];
+
+const APP_LOG_LEVELS: [LogLevel; 5] =
+    [LogLevel::Error, LogLevel::Warn, LogLevel::Info, LogLevel::Debug, LogLevel::Trace];
+
+/// mihomo 的 `log-level`
+const CORE_LOG_LEVELS: [&str; 5] = ["silent", "error", "warning", "info", "debug"];
+
+pub struct SettingsPage {
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsPage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let models = app::models(cx).clone();
+        let subscriptions = vec![
+            cx.observe(&models.settings, |_, _, cx| cx.notify()),
+            cx.observe(&models.base, |_, _, cx| cx.notify()),
+            cx.observe(&models.run, |_, _, cx| cx.notify()),
+            cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
+        ];
+        Self { _subscriptions: subscriptions }
+    }
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Settings::new("settings").pages([
+            general_page(),
+            sysproxy_page(cx),
+            core_page(cx),
+            tray_page(),
+            latency_page(),
+            about_page(cx),
+        ])
+    }
+}
+
+fn general_page() -> SettingPage {
+    let mut languages = vec![(SharedString::default(), SharedString::from(t!("settings.general.language_system")))];
+    languages.extend(i18n::LANGUAGES.iter().map(|(code, name)| (SharedString::from(*code), SharedString::from(*name))));
+    let language = SettingField::dropdown(
+        languages,
+        |cx| models::settings(cx).general.language.clone().unwrap_or_default().into(),
+        |value, cx| {
+            let language = Some(value.to_string()).filter(|v| !v.is_empty());
+            models::update_settings(cx, Timing::Immediate, move |s| s.general.language = language.clone());
+        },
+    );
+    SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)).group(
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.general.language").into_owned(), language),
+            SettingItem::new(
+                t!("settings.general.theme").into_owned(),
+                choice(THEMES, |s| s.general.theme, |s, v| s.general.theme = v),
+            ),
+            SettingItem::new(
+                t!("settings.general.close_behavior").into_owned(),
+                choice(CLOSE_BEHAVIORS, |s| s.general.close_behavior, |s, v| s.general.close_behavior = v),
+            ),
+            SettingItem::new(
+                t!("settings.general.silent_start").into_owned(),
+                switch(|s| s.general.silent_start, |s, v| s.general.silent_start = v),
+            )
+            .description(t!("settings.general.silent_start_desc").into_owned()),
+            SettingItem::new(
+                t!("settings.general.autostart").into_owned(),
+                switch(|s| s.general.autostart, |s, v| s.general.autostart = v),
+            ),
+        ]),
+    )
+}
+
+fn sysproxy_page(cx: &App) -> SettingPage {
+    let status = app::models(cx).sysproxy.read(cx).get().clone();
+    let enabled = models::settings(cx).system_proxy.enable;
+    let enable_desc = if let Some(error) = &status.error {
+        error.clone()
+    } else if status.no_port {
+        t!("settings.sysproxy.no_port").into_owned()
+    } else if !status.honored && status.backend.is_some() {
+        t!("settings.sysproxy.not_honored").into_owned()
+    } else {
+        t!("settings.sysproxy.enable_desc").into_owned()
+    };
+    let guard_desc =
+        if status.guard_paused { t!("settings.sysproxy.guard_paused") } else { t!("settings.sysproxy.guard_desc") };
+    let enable = SettingField::switch(|cx| models::settings(cx).system_proxy.enable, app::set_system_proxy);
+    let host = SettingField::input(
+        |cx| models::settings(cx).system_proxy.host.clone().into(),
+        |value, cx| {
+            let host = value.trim().to_owned();
+            models::update_settings_text(cx, move |s| s.system_proxy.host = host.clone());
+        },
+    );
+    SettingPage::new(t!("settings.sysproxy.title").into_owned()).icon(Icon::from(Lucide::Globe)).group(
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.sysproxy.enable").into_owned(), enable)
+                .description(enable_desc)
+                .disabled(status.no_port && !enabled),
+            SettingItem::new(
+                t!("settings.sysproxy.guard").into_owned(),
+                switch(|s| s.system_proxy.guard, |s, v| s.system_proxy.guard = v),
+            )
+            .description(guard_desc.into_owned()),
+            SettingItem::new(t!("settings.sysproxy.host").into_owned(), host),
+            SettingItem::new(
+                t!("settings.sysproxy.default_bypass").into_owned(),
+                switch(|s| s.system_proxy.use_default_bypass, |s, v| s.system_proxy.use_default_bypass = v),
+            ),
+        ]),
+    )
+}
+
+fn core_page(cx: &App) -> SettingPage {
+    let run = app::models(cx).run.read(cx).get().clone();
+    let (state_key, error) = match &run.core {
+        CoreState::Stopped => ("core.stopped", None),
+        CoreState::Starting { .. } => ("core.starting", None),
+        CoreState::Running { .. } => ("core.running", None),
+        CoreState::Reloading { .. } => ("core.reloading", None),
+        CoreState::Stopping => ("core.stopping", None),
+        CoreState::Crashed { error, .. } => ("core.crashed", Some(error)),
+        CoreState::Failed { error, .. } => ("core.failed", Some(error)),
+    };
+    let mut running_desc = t!(state_key).into_owned();
+    if let Some(error) = error {
+        running_desc = format!("{running_desc} — {}: {}", notify::error_title(error), error.detail);
+    }
+    let busy = matches!(run.core, CoreState::Starting { .. } | CoreState::Stopping);
+    let running = SettingField::switch(
+        |cx| {
+            let run = app::models(cx).run.read(cx).get();
+            run.core.is_running() || matches!(run.core, CoreState::Starting { .. })
+        },
+        set_core_running,
+    );
+    let mixed_port = SettingField::number_input(
+        NumberFieldOptions { min: 1.0, max: 65535.0, step: 1.0 },
+        |cx| f64::from(models::base(cx).port("mixed-port").unwrap_or(0)),
+        |value, cx| {
+            let port = value as u16;
+            models::update_base_text(cx, move |b| {
+                b.0.insert("mixed-port".into(), port.into());
+            });
+        },
+    );
+    let log_level = SettingField::dropdown(
+        CORE_LOG_LEVELS.iter().map(|l| (SharedString::from(*l), SharedString::from(*l))).collect(),
+        |cx| base_str(&models::base(cx), "log-level").unwrap_or("info").to_owned().into(),
+        |value, cx| {
+            let level = value.to_string();
+            models::update_base(cx, Timing::Immediate, move |b| {
+                b.0.insert("log-level".into(), level.as_str().into());
+            });
+        },
+    );
+    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
+    let tun_desc = if run.tun_capable { t!("settings.core.tun_desc") } else { t!("core.tun_unavailable") };
+    let version = run.core_version.clone().unwrap_or_else(|| "—".to_owned());
+
+    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).group(
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.core.running").into_owned(), running)
+                .description(running_desc)
+                .disabled(busy),
+            SettingItem::new(t!("settings.core.mixed_port").into_owned(), mixed_port),
+            SettingItem::new(t!("settings.core.allow_lan").into_owned(), base_switch("allow-lan")),
+            SettingItem::new(t!("settings.core.ipv6").into_owned(), base_switch("ipv6")),
+            SettingItem::new(t!("settings.core.log_level").into_owned(), log_level),
+            SettingItem::new(t!("settings.core.tun").into_owned(), tun)
+                .description(tun_desc.into_owned())
+                .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
+            SettingItem::new(t!("settings.core.version").into_owned(), text_field(version)),
+        ]),
+    )
+}
+
+fn tray_page() -> SettingPage {
+    SettingPage::new(t!("settings.tray.title").into_owned()).icon(Icon::from(Lucide::Menu)).group(
+        SettingGroup::new().items([
+            SettingItem::new(
+                t!("settings.tray.click_action").into_owned(),
+                choice(CLICK_ACTIONS, |s| s.tray.click_action, |s, v| s.tray.click_action = v),
+            ),
+            SettingItem::new(
+                t!("settings.tray.proxy_groups").into_owned(),
+                choice(TRAY_GROUPS, |s| s.tray.proxy_groups, |s, v| s.tray.proxy_groups = v),
+            ),
+        ]),
+    )
+}
+
+fn latency_page() -> SettingPage {
+    let test_url = SettingField::input(
+        |cx| models::settings(cx).latency.test_url.clone().into(),
+        |value, cx| {
+            let url = value.trim().to_owned();
+            models::update_settings_text(cx, move |s| s.latency.test_url = url.clone());
+        },
+    );
+    let timeout = SettingField::number_input(
+        NumberFieldOptions { min: 100.0, max: 60_000.0, step: 500.0 },
+        |cx| f64::from(models::settings(cx).latency.timeout_ms),
+        |value, cx| {
+            let ms = value as u32;
+            models::update_settings_text(cx, move |s| s.latency.timeout_ms = ms);
+        },
+    );
+    SettingPage::new(t!("settings.latency.title").into_owned()).icon(Icon::from(Lucide::Zap)).group(
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.latency.test_url").into_owned(), test_url),
+            SettingItem::new(t!("settings.latency.timeout").into_owned(), timeout),
+        ]),
+    )
+}
+
+fn about_page(cx: &App) -> SettingPage {
+    let core = app::core(cx);
+    let paths = core.paths();
+    let log_level = SettingField::dropdown(
+        APP_LOG_LEVELS.iter().map(|l| (SharedString::from(l.as_str()), SharedString::from(l.as_str()))).collect(),
+        |cx| models::settings(cx).logging.level.as_str().into(),
+        |value, cx| {
+            if let Some(level) = APP_LOG_LEVELS.into_iter().find(|l| l.as_str() == value.as_ref()) {
+                models::update_settings(cx, Timing::Immediate, move |s| s.logging.level = level);
+            }
+        },
+    );
+    SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)).group(
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.about.version").into_owned(), text_field(env!("CARGO_PKG_VERSION").into())),
+            SettingItem::new(
+                t!("settings.about.data_dir").into_owned(),
+                dir_field("data-dir", paths.data_dir().into()),
+            ),
+            SettingItem::new(t!("settings.about.logs_dir").into_owned(), dir_field("logs-dir", paths.logs_dir())),
+            SettingItem::new(t!("settings.about.log_level").into_owned(), log_level),
+            SettingItem::new(t!("settings.about.license").into_owned(), text_field("GPL-3.0-only".into())),
+        ]),
+    )
+}
+
+/// 应用设置里的开关
+fn switch(get: fn(&AppSettings) -> bool, set: fn(&mut AppSettings, bool)) -> SettingField<bool> {
+    SettingField::switch(
+        move |cx| get(&models::settings(cx)),
+        move |value, cx| models::update_settings(cx, Timing::Immediate, move |s| set(s, value)),
+    )
+}
+
+/// 应用设置里的枚举，下拉框的值是选项的翻译键
+fn choice<T>(
+    options: &'static [(T, &'static str)],
+    get: fn(&AppSettings) -> T,
+    set: fn(&mut AppSettings, T),
+) -> SettingField<SharedString>
+where
+    T: Copy + PartialEq + Send + Sync + 'static,
+{
+    let items = options.iter().map(|(_, key)| (SharedString::from(*key), SharedString::from(t!(*key)))).collect();
+    SettingField::dropdown(
+        items,
+        move |cx| {
+            let value = get(&models::settings(cx));
+            options.iter().find(|(o, _)| *o == value).map(|(_, key)| SharedString::from(*key)).unwrap_or_default()
+        },
+        move |key, cx| {
+            if let Some(&(value, _)) = options.iter().find(|(_, k)| *k == key.as_ref()) {
+                models::update_settings(cx, Timing::Immediate, move |s| set(s, value));
+            }
+        },
+    )
+}
+
+/// clash-base 里的布尔项
+fn base_switch(key: &'static str) -> SettingField<bool> {
+    SettingField::switch(
+        move |cx| models::base(cx).get(key).and_then(|v| v.as_bool()).unwrap_or(false),
+        move |value, cx| {
+            models::update_base(cx, Timing::Immediate, move |b: &mut ClashBase| {
+                b.0.insert(key.into(), value.into());
+            });
+        },
+    )
+}
+
+fn base_str<'a>(base: &'a ClashBase, key: &str) -> Option<&'a str> {
+    base.get(key).and_then(|v| v.as_str())
+}
+
+/// 只读的文字
+fn text_field(text: String) -> SettingField<SharedString> {
+    let text = SharedString::from(text);
+    SettingField::render(move |_, _, cx| div().text_sm().text_color(cx.theme().muted_foreground).child(text.clone()))
+}
+
+/// 目录路径和打开按钮
+fn dir_field(id: &'static str, dir: PathBuf) -> SettingField<SharedString> {
+    let label = SharedString::from(dir.display().to_string());
+    SettingField::render(move |_, _, cx| {
+        let dir = dir.clone();
+        h_flex()
+            .gap_2()
+            .max_w_96()
+            .child(div().min_w_0().truncate().text_sm().text_color(cx.theme().muted_foreground).child(label.clone()))
+            .child(
+                Button::new(id)
+                    .xsmall()
+                    .ghost()
+                    .icon(Icon::from(Lucide::FolderOpen))
+                    .tooltip(SharedString::from(t!("common.open")))
+                    .on_click(move |_, _, cx| open_dir(&dir, cx)),
+            )
+    })
+}
+
+fn open_dir(dir: &std::path::Path, cx: &mut App) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        notify::warning(format!("{}: {e}", dir.display()), cx);
+        return;
+    }
+    cx.open_with_system(dir);
+}
+
+fn set_core_running(running: bool, cx: &mut App) {
+    let core = app::core(cx);
+    let task = if running { core.start_core() } else { core.stop_core() };
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            cx.update(|cx| notify::core_error(&e, cx));
+        }
+    })
+    .detach();
+}

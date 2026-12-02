@@ -1,0 +1,4 @@
+mode: global
+proxies: []
+rules:
+  - MATCH,DIRECT

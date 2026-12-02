@@ -1,0 +1,14 @@
+mixed-port: 7890
+mode: rule
+proxies:
+  - { name: hk-01, type: ss, server: hk1.example.com, port: 8388, cipher: aes-128-gcm, password: pw }
+  - { name: hk-02, type: ss, server: hk2.example.com, port: 8388, cipher: aes-128-gcm, password: pw }
+  - { name: jp-01, type: vmess, server: jp1.example.com, port: 443, uuid: 6f1c2a52-3b0e-4c47-9d0a-2f1e8b7c5d40, alterId: 0, cipher: auto }
+proxy-groups:
+  - { name: Select, type: select, proxies: [Auto, hk-01, hk-02, jp-01] }
+  - { name: Auto, type: url-test, proxies: [hk-01, hk-02, jp-01], url: 'https://cp.example.com/generate_204', interval: 300 }
+  - { name: Streaming, type: select, proxies: [jp-01, Select] }
+rules:
+  - DOMAIN-SUFFIX,video.example,Streaming
+  - GEOIP,LAN,DIRECT
+  - MATCH,Select

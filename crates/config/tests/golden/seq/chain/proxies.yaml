@@ -1,0 +1,9 @@
+prepend:
+  - { name: home, type: socks5, server: 192.168.1.2, port: 1080 }
+append:
+  # 与订阅中的节点同名：替换原节点
+  - { name: hk-02, type: ss, server: hk2-new.example.com, port: 8389, cipher: aes-256-gcm, password: pw2 }
+  # 没有名字，会被忽略并记录警告
+  - { type: http, server: 10.0.0.1, port: 8080 }
+delete:
+  - jp-01

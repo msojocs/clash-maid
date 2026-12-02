@@ -1,0 +1,21 @@
+mixed-port: 7897
+mode: rule
+log-level: warning
+external-controller: 127.0.0.1:9097
+external-controller-unix: /run/cg/mihomo.sock
+external-controller-cors:
+  allow-origins:
+  - https://metacubex.github.io
+  - https://board.zash.run.place
+  - https://yacd.metacubex.one
+  allow-private-network: true
+secret: panel-secret
+tun:
+  stack: system
+  enable: false
+  device: utun9
+  mtu: 1500
+routing-mark: 6666
+proxies: []
+rules:
+- MATCH,DIRECT

@@ -1,0 +1,42 @@
+mixed-port: 7890
+allow-lan: true
+bind-address: '*'
+external-controller: ''
+external-controller-unix: /run/cg/mihomo.sock
+tun:
+  stack: mixed
+  enable: false
+  mtu: 1500
+dns:
+  enable: true
+custom-key: kept-in-middle
+proxies:
+- name: a
+  type: ss
+  server: a.example.com
+  port: 1
+  cipher: aes-128-gcm
+  password: x
+proxy-providers:
+  sub:
+    type: http
+    url: https://sub.example.com/list.yaml
+    path: ./providers/sub.yaml
+proxy-groups:
+- name: Select
+  type: select
+  proxies:
+  - Auto
+  - a
+  - DIRECT
+  use:
+  - sub
+- name: Auto
+  type: url-test
+  proxies:
+  - DIRECT
+- name: All
+  type: select
+  include-all: true
+rules:
+- MATCH,Select

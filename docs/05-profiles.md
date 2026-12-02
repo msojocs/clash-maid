@@ -1,0 +1,192 @@
+# 05 · 订阅与增强项
+
+本章介绍 `cg-core::profiles`（ProfileService、UpdateScheduler）和 `cg-config::profile`（数据模型、下载、解析）。文件格式与 CVR 的 `profiles.yaml` 保持兼容，这样从 CVR 迁移时可以直接复制，也方便用户回退到 CVR。
+
+## 1. 概念
+
+| itype | uid 前缀 | 文件 | 作用 |
+| --- | --- | --- | --- |
+| `remote` | `R` | `<uid>.yaml` | 远程订阅，可定时更新 |
+| `local` | `L` | `<uid>.yaml` | 本地配置（导入的文件或新建的空白配置） |
+| `merge` | `m` | `<uid>.yaml` | Merge 增强：YAML 深度合并 |
+| `script` | `s` | `<uid>.js` | Script 增强：`main(config, profileName)` |
+| `rules` | `r` | `<uid>.yaml` | 规则序列增强：`prepend` / `append` / `delete` |
+| `proxies` | `p` | `<uid>.yaml` | 节点序列增强 |
+| `groups` | `g` | `<uid>.yaml` | 代理组序列增强 |
+
+- uid 由“前缀 + 11 位 nanoid”组成，与 CVR 的 `help::get_uid` 相同。
+- **全局增强**：uid 固定为 `Merge` 和 `Script` 的两个项，对所有订阅生效，首次启动时自动创建。
+- **订阅增强**：创建 remote 或 local 项时，同时创建 5 个配套的增强项（merge / script / rules / proxies / groups），并写入该订阅 `option` 的同名字段。这与 CVR 的 `ensure_companion_items` 一致。
+- 增强管道的执行顺序见 [04-config.md](04-config.md#62-阶段)。
+
+## 2. 数据模型
+
+`profiles.yaml` 示例（字段与 CVR 相同）：
+
+```yaml
+current: RxXk3v9Qm2aZ
+items:
+  - uid: RxXk3v9Qm2aZ
+    type: remote
+    name: 我的机场
+    file: RxXk3v9Qm2aZ.yaml
+    url: https://example.com/sub?token=***
+    home: https://example.com/user
+    updated: 1764662400            # 秒级时间戳
+    extra: { upload: 1073741824, download: 5368709120, total: 107374182400, expire: 1767196800 }
+    selected:                      # 每个 Selector 组上次选择的节点
+      - { name: 节点选择, now: 香港 01 }
+    option:
+      user_agent: null             # null 表示使用全局默认值
+      with_proxy: false            # 通过系统代理下载
+      self_proxy: false            # 通过本应用的内核下载
+      update_interval: 1440        # 分钟；0 表示不自动更新
+      timeout_seconds: 20
+      danger_accept_invalid_certs: false
+      allow_auto_update: true
+      merge: mAbc..., script: sAbc..., rules: rAbc..., proxies: pAbc..., groups: gAbc...
+  - { uid: Merge,  type: merge,  name: 全局扩展配置, file: Merge.yaml }
+  - { uid: Script, type: script, name: 全局扩展脚本, file: Script.js }
+```
+
+```rust
+pub struct Profiles { pub current: Option<Uid>, pub items: Vec<ProfileItem> }
+
+pub struct ProfileItem {
+    pub uid: Uid,
+    #[serde(rename = "type")] pub kind: ProfileKind,
+    pub name: String, pub desc: Option<String>, pub file: String,
+    pub url: Option<Url>, pub home: Option<Url>,
+    pub updated: Option<u64>,
+    pub extra: Option<SubscriptionInfo>,
+    pub selected: Vec<Selected>,
+    pub option: ProfileOption,
+    #[serde(flatten)] pub unknown: Mapping,   // 未识别的 CVR 字段原样保留
+}
+```
+
+`profiles.yaml` 通过 `ConfigStore<Profiles>` 持久化（见 [04-config.md](04-config.md#4-configstore持久化与快照)），以 `watch<Arc<Profiles>>` 发布给 UI。订阅正文和增强项文件**不放进快照**，需要时由 ProfileService 按需读取。
+
+### 2.1 节点选择的持久化
+
+- 用户在 Selector 组中选择节点后，更新当前订阅的 `selected` 列表，写盘有 1 秒防抖。
+- 内核启动后或重载之后，按这份记录恢复选择（见 [02-core.md](02-core.md#4-启动流程sidecar) 第 8 步）。如果记录的节点已不存在，就跳过，并且**不会删除这条记录**，因为订阅下次更新后这个节点可能会回来。
+- 为什么不只依赖 mihomo 自身的 `profile.store-selected`：它存储在内核工作目录的 `cache.db` 里，而 Sidecar 和服务模式的工作目录不同，切换模式后选择就丢失了。两种机制同时开启，以应用自己的记录为准。
+
+## 3. ProfileService
+
+ProfileService 负责订阅的增删改查，接口一律返回 `CoreTask`：
+
+| 操作 | 说明 |
+| --- | --- |
+| `import_url(url, opts)` | 下载 → 校验 → 新建 remote 项及其配套增强项。如果当前还没有订阅，就把它设为当前订阅 |
+| `import_file(path)` / `create_local(name)` | 复制文件内容（不保留对原文件的引用），或者新建空白模板 |
+| `update(uid, opts)` / `update_all()` | 重新下载。更新的是当前订阅时，还要重新生成运行时配置并应用 |
+| `set_current(uid)` | 生成运行时配置并校验。失败则**不切换**，并报告错误（[04-config.md](04-config.md#65-产物校验与发布)） |
+| `delete(uid)` | 同时删除配套增强项和文件。不能删除当前订阅，必须先切换到其他订阅 |
+| `reorder(uids)` / `patch_meta(uid, patch)` | 调整排序；修改名称、描述、URL、选项等元数据 |
+| `read_content(uid)` / `save_content(uid, text)` | 供编辑器使用。保存时先做 YAML 语法检查；如果是当前订阅的组成部分，还会执行一次完整的“生成 + 校验 + 应用”，失败则回滚文件 |
+
+**并发控制**：每个 uid 有一把 `tokio::sync::Mutex`，保证同一订阅不会同时执行“更新”和“保存”。不同订阅之间可以并行。对 `profiles.yaml` 的写入由 `ConfigStore` 串行化。
+
+## 4. 订阅下载
+
+### 4.1 请求
+
+- **客户端**：每种代理策略各一个 `reqwest::Client`（rustls），按需创建。开启 gzip/brotli 解压，最多跟随 10 次重定向，超时取 `option.timeout_seconds`（默认 20 秒）。
+- **User-Agent**：
+  - 默认值为 `clash-gpui/v{版本} (mihomo; clash.meta)`。常见的机场面板通过 UA 中的 `clash`、`meta`、`mihomo` 等关键字决定返回什么格式，这个默认值能命中“Clash Meta”格式。
+  - 也可以在设置中修改全局默认 UA，或者在单个订阅上覆盖。UI 提供几个常用预设，包括 `clash-verge/v2.x`，供只认 CVR UA 的服务使用。
+- **下载策略与回退**：
+  - 先使用用户设置的策略（直连、`self_proxy`，或者 `with_proxy`）。失败后按 `直连 → 内核代理 → 系统代理` 的顺序依次尝试，跳过已经试过的策略和当前不可用的策略（例如内核没有运行时跳过内核代理）。
+  - 下次更新时优先使用上次成功的策略，这个信息记在运行期状态里，不会改写用户的选项。
+  - 成功的通知中会说明用的是哪种策略。
+  - 以上与 CVR 的 `try_strategies` 基本一致。
+- **证书**：`danger_accept_invalid_certs` 开启时跳过证书校验。UI 上会用醒目的方式标出，并在下载日志中警告。
+- **体积**：流式读取，正文超过 32 MiB 时中止，防止误填的 URL 指向大文件、把内存撑满。
+
+### 4.2 响应解析
+
+| 响应头 | 处理 |
+| --- | --- |
+| `subscription-userinfo`（以及任何以它结尾的头，例如 `x-subscription-userinfo`） | 解析 `upload=…; download=…; total=…; expire=…`，写入 `extra`；缺少的字段记为 0 |
+| `content-disposition` | 先取 `filename*=UTF-8''…`（需要百分号解码），没有再取 `filename=`。只有在用户没有填写名称时，才用它作为订阅名 |
+| `profile-update-interval` | 单位是小时，换算成分钟。只有在用户没有设置更新间隔时才采用 |
+| `profile-web-page-url` | 只接受 http 和 https 链接，写入 `home`，供“打开订阅官网”使用 |
+
+正文处理：
+
+1. 去掉 UTF-8 BOM，然后解析成 YAML Mapping。
+2. 必须包含 `proxies` 或 `proxy-providers`，否则报错“订阅内容不是有效的 Clash 配置”。
+3. 如果正文看起来是 base64 编码的分享链接列表（通用订阅格式），就给出明确提示：在订阅地址后追加 `flag=clash`，或者更换 UA。自动转换这种格式列在 P2，会复用 §7.3 的分享链接解析器。
+4. 写入 `profiles/<uid>.yaml`（原子写入），同时把上一个版本保留为 `<uid>.yaml.prev`。如果更新的是当前订阅，而新版本应用失败，就用 `.prev` 回滚，内核继续运行旧配置，订阅卡片显示“更新后的配置无效”以及详细错误。
+
+**日志脱敏**：订阅 URL 写进日志前，查询参数和路径中类似 token 的片段都替换成 `***`（对应 CVR 的 `mask_url`）。
+
+## 5. 定时更新（UpdateScheduler）
+
+- 使用 `tokio_util::time::DelayQueue`。每个订阅的下次更新时间为 `updated + update_interval`；如果已经过期，就立即触发。这与 CVR 的 `Timer` 语义相同。
+- 只有满足以下全部条件的订阅才会被调度：`kind == remote`、`allow_auto_update == true`、`update_interval > 0`。
+- **启动时**：等内核进入 Running 后再延迟 10 秒才开始调度，这样“内核代理”这一回退策略在启动时也可用。到期的任务最多同时执行 2 个，避免启动时把网络挤满。
+- **失败重试**：失败后按 1、5、15 分钟退避重试，最多 3 次。之后等到下一个正常周期，同时更新订阅卡片的“上次失败”状态。
+- **重新调度**：订阅的增删改、间隔变化，以及 `Effects::SCHEDULER`，都会触发重新调度。调度器是一个独立的 actor，通过命令通道接收这些变更。
+- **通知**：更新失败时，有窗口就在应用内提示，没有窗口就发系统通知。成功的情况只在更新的是当前订阅时提示一次。
+- 同一个调度器还负责另外两类定时任务：
+  - 自动测速：`latency.auto_detect`，间隔以分钟为单位；
+  - 定时备份：`backup.schedule`，间隔以小时为单位。
+
+  这样只有一套时间轮。
+
+Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更新，客户端只负责展示，并提供“立即更新”和“健康检查”入口（[02-core.md](02-core.md#82-接口)）。
+
+## 6. 导入入口
+
+| 入口 | 行为 |
+| --- | --- |
+| 订阅页的 URL 输入框 | 粘贴后回车导入。提供“从剪贴板粘贴”按钮，但**不会在后台自动读取剪贴板** |
+| 文件 | 通过 `rfd` 打开文件对话框，也可以把 `.yaml` / `.yml` 文件拖到窗口上（GPUI 的 `on_drop::<ExternalPaths>`）。都作为 local 项导入 |
+| deep link | `clash://install-config?url=<编码后的 URL>&name=<名称>`，以及等价的 `clash-gpui://install-config?...` |
+| 托盘 / 主页 | “更新当前订阅”“更新全部订阅” |
+
+**deep link 的处理流程：**
+
+1. 链接通过 URL scheme 注册（见 [07-platform.md](07-platform.md)）启动本程序，再经单实例通道转发给主实例。
+2. 解析参数。`url` 必须是 http 或 https 链接；兼容 CVR 对重复编码的 URL 的处理（`decode_subscription_url`）。
+3. **一定先弹窗确认**：对话框中显示订阅来源的域名（用醒目字体）和名称，提供“导入”“导入并使用”“取消”三个按钮。如果窗口当前不存在，就先创建窗口。这样做是为了防止网页通过 deep link 悄悄塞入恶意订阅，CVR 是直接导入的。
+4. 导入失败时，在应用内提示错误原因。
+
+## 7. 编辑器
+
+### 7.1 文本编辑
+
+- **YAML**：使用 GPUI Kit 的 `Editor`，加载 `tree-sitter-yaml`，支持语法高亮、折叠、搜索替换和行号。
+  - 诊断分两级：输入时用 `serde_yaml_ng` 做语法检查（实时，标出行列）；保存时执行完整的“生成 + 校验”，把 mihomo `-t` 输出中的错误显示在问题面板中。
+  - 大文件（超过 1 MiB）默认只读打开，需要点击“仍要编辑”才能修改。原因是订阅中可能有数万条规则，编辑器性能需要实测，见 [08-roadmap.md](08-roadmap.md)。
+- **JS**：使用 `tree-sitter-javascript` 高亮。
+  - “试运行”按钮：用当前订阅生成的、执行到该脚本之前的中间配置作为输入，运行脚本。结果展示 console 输出、报错，以及前后配置的差异（以顶层键为单位）。
+- **补全**：利用 GPUI Kit 编辑器的 LSP trait（`CompletionProvider` 等），实现 mihomo 配置键的补全和悬停文档。补全数据来自一份手工维护的 schema JSON，列为 P2（M5）。
+
+### 7.2 可视化编辑
+
+对应 CVR 的 `rules-editor-viewer`、`proxies-editor-viewer`、`groups-editor-viewer`：
+
+- **规则**：分为“前置 / 原有 / 后置”三个区域。原有规则可以标记为删除（对应 `delete`）。
+  - 新增规则的表单包含类型下拉框，内容为 mihomo 的规则类型：`DOMAIN*`、`GEOSITE`、`GEOIP`、`IP-CIDR*`、`IP-ASN`、`SRC-*`、`DST-PORT`、`IN-*`、`PROCESS-*`、`UID`、`NETWORK`、`DSCP`、`RULE-SET`、`AND`/`OR`/`NOT`、`SUB-RULE`、`MATCH` 等。
+  - 根据所选类型校验 payload，例如 CIDR 的格式、端口范围。
+  - 目标下拉框中是当前配置里所有的代理组、节点和内置策略。
+  - 列表虚拟化，支持搜索；前置和后置区域可以拖动排序。
+- **节点**：同样分三个区域。新增节点时可以粘贴分享链接，也可以直接写 YAML。
+- **代理组**：支持 `select`、`url-test`、`fallback`、`load-balance`、`relay` 等类型。表单包含成员多选（节点、组、provider 的 `use`）、`url`、`interval`、`tolerance`、`lazy`、`filter`、`exclude-filter`、`hidden`、`icon` 等字段。
+
+可视化编辑器的结果始终写回对应的 rules / proxies / groups 增强项文件，格式与 CVR 相同，两边可以互相打开。
+
+### 7.3 分享链接解析
+
+在 `cg-config::share_uri` 中实现，依据各协议的分享链接格式和 mihomo 的节点字段文档自行编写。支持 `ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`（`hy2`）、`tuic`、`wireguard`、`anytls`、`socks5`、`http(s)`，输出 mihomo 的 proxy Mapping。测试用例同样自行编写（[08-roadmap.md](08-roadmap.md#21-单元测试)）。
+
+## 8. 订阅卡片展示
+
+- **流量**：`已用 = upload + download`，与 `total` 一起显示为进度条。用量超过 80% 时变为警告色，超过 95% 时变为错误色。
+- **到期时间**：`expire` 为 0 表示不限期。距离到期不足 7 天时显示警告色。
+- **更新时间**：`updated` 显示为相对时间，例如“3 小时前”，鼠标悬停时显示绝对时间。更新中显示进度指示器，可以取消。
+- **右键菜单**：使用、编辑信息、编辑文件、打开订阅官网（`home`）、更新（以及“通过内核代理更新”）、复制链接、在文件管理器中显示、删除。

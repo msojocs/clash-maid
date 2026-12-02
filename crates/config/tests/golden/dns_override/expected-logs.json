@@ -1,0 +1,21 @@
+{
+  "dns-override": "applied",
+  "exists-keys": [
+    "dns",
+    "hosts",
+    "proxies",
+    "rules"
+  ],
+  "discarded-keys": [
+    "dns.nameserver"
+  ],
+  "warnings": [],
+  "chain-logs": {
+    "m1": [
+      {
+        "level": "warn",
+        "message": "ignored change to `dns.nameserver`: controlled by app settings"
+      }
+    ]
+  }
+}

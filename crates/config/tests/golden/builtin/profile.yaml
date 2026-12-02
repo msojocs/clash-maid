@@ -1,0 +1,9 @@
+proxies:
+  - { name: hy1, type: hysteria, server: a.example.com, port: 443, alpn: h3, auth-str: x, up: 10, down: 50 }
+  - { name: hy2, type: hysteria2, server: b.example.com, port: 443, alpn: "h3, h2,", password: x }
+  - { name: hy2-list, type: hysteria2, server: c.example.com, port: 443, alpn: [h3], password: x }
+  - { name: trojan, type: trojan, server: d.example.com, port: 443, alpn: h2, password: x }
+proxy-groups:
+  - { name: Select, type: select, proxies: [hy1, hy2, hy2-list, trojan] }
+rules:
+  - MATCH,Select

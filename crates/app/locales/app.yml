@@ -1,0 +1,553 @@
+_version: 2
+
+nav:
+  home:
+    en: Home
+    zh-CN: 首页
+  proxies:
+    en: Proxies
+    zh-CN: 代理
+  profiles:
+    en: Profiles
+    zh-CN: 订阅
+  connections:
+    en: Connections
+    zh-CN: 连接
+  rules:
+    en: Rules
+    zh-CN: 规则
+  logs:
+    en: Logs
+    zh-CN: 日志
+  tests:
+    en: Tests
+    zh-CN: 测试
+  settings:
+    en: Settings
+    zh-CN: 设置
+
+mode:
+  rule:
+    en: Rule
+    zh-CN: 规则
+  global:
+    en: Global
+    zh-CN: 全局
+  direct:
+    en: Direct
+    zh-CN: 直连
+
+delay:
+  timeout:
+    en: Timeout
+    zh-CN: 超时
+  failed:
+    en: Error
+    zh-CN: 失败
+
+time:
+  just_now:
+    en: just now
+    zh-CN: 刚刚
+  minutes_ago:
+    en: "%{n} min ago"
+    zh-CN: "%{n} 分钟前"
+  hours_ago:
+    en: "%{n} h ago"
+    zh-CN: "%{n} 小时前"
+  days_ago:
+    en: "%{n} d ago"
+    zh-CN: "%{n} 天前"
+
+common:
+  ok:
+    en: OK
+    zh-CN: 确定
+  cancel:
+    en: Cancel
+    zh-CN: 取消
+  open:
+    en: Open
+    zh-CN: 打开
+  refresh:
+    en: Refresh
+    zh-CN: 刷新
+  delete:
+    en: Delete
+    zh-CN: 删除
+
+command:
+  close_all_connections:
+    en: Close All Connections
+    zh-CN: 关闭全部连接
+  copy_proxy_env:
+    en: Copy Proxy Environment
+    zh-CN: 复制代理环境变量
+  restart_core:
+    en: Restart Core
+    zh-CN: 重启内核
+  update_current_profile:
+    en: Update Current Profile
+    zh-CN: 更新当前订阅
+  update_all_profiles:
+    en: Update All Profiles
+    zh-CN: 更新全部订阅
+
+tray:
+  show_window:
+    en: Show Window
+    zh-CN: 显示窗口
+  proxies:
+    en: Proxies
+    zh-CN: 代理
+  profiles:
+    en: Profiles
+    zh-CN: 订阅
+  system_proxy:
+    en: System Proxy
+    zh-CN: 系统代理
+  tun:
+    en: TUN Mode
+    zh-CN: TUN 模式
+  tun_needs_service:
+    en: TUN Mode (needs service)
+    zh-CN: TUN 模式（需要服务）
+  more:
+    en: More
+    zh-CN: 更多
+  more_items:
+    en: More…
+    zh-CN: 更多…
+  open_data_dir:
+    en: Open Data Directory
+    zh-CN: 打开数据目录
+  open_logs_dir:
+    en: Open Logs Directory
+    zh-CN: 打开日志目录
+  open_cores_dir:
+    en: Open Cores Directory
+    zh-CN: 打开内核目录
+  quit:
+    en: Quit
+    zh-CN: 退出
+
+core:
+  stopped:
+    en: Stopped
+    zh-CN: 已停止
+  starting:
+    en: Starting
+    zh-CN: 启动中
+  running:
+    en: Running
+    zh-CN: 运行中
+  reloading:
+    en: Reloading
+    zh-CN: 重载中
+  stopping:
+    en: Stopping
+    zh-CN: 停止中
+  crashed:
+    en: Crashed
+    zh-CN: 已崩溃
+  failed:
+    en: Failed
+    zh-CN: 启动失败
+  start:
+    en: Start Core
+    zh-CN: 启动内核
+  not_running:
+    en: The core is not running
+    zh-CN: 内核没有运行
+  not_running_desc:
+    en: Start the core to see proxy groups and nodes.
+    zh-CN: 启动内核后可以查看代理组和节点。
+  crashed_toast:
+    en: "The core exited unexpectedly and is restarting (attempt %{n})"
+    zh-CN: "内核意外退出，正在重启（第 %{n} 次）"
+  failed_toast:
+    en: The core failed to start
+    zh-CN: 内核启动失败
+  recovered:
+    en: The core is running again
+    zh-CN: 内核已恢复运行
+  tun_unavailable:
+    en: TUN mode needs the service or administrator rights
+    zh-CN: TUN 模式需要安装服务或以管理员身份运行
+  restarted:
+    en: Core restarted
+    zh-CN: 内核已重启
+
+dns:
+  confirm_title:
+    en: Override the profile's DNS?
+    zh-CN: 覆写订阅的 DNS 设置？
+  confirm_desc:
+    en: The current profile has its own DNS settings. Allow the DNS override in settings to replace them?
+    zh-CN: 当前订阅带有自己的 DNS 设置。是否允许用设置中的 DNS 覆写它？
+  confirm_changed_desc:
+    en: The DNS settings of the current profile changed since you last allowed the override. Allow it again?
+    zh-CN: 当前订阅的 DNS 设置在上次确认之后发生了变化。是否仍然覆写？
+
+proxies:
+  test_all:
+    en: Test All
+    zh-CN: 全部测速
+  test_group:
+    en: Test latency
+    zh-CN: 测速
+  empty:
+    en: No proxy groups
+    zh-CN: 没有代理组
+  direct:
+    en: All connections go out directly without a proxy.
+    zh-CN: 所有连接都直接发出，不经过代理。
+  nodes:
+    en: "%{n} nodes"
+    zh-CN: "%{n} 个节点"
+  fixed:
+    en: Pinned
+    zh-CN: 已固定
+  unfix:
+    en: Unpin
+    zh-CN: 取消固定
+
+profiles:
+  url_placeholder:
+    en: Subscription URL
+    zh-CN: 订阅链接
+  import:
+    en: Import
+    zh-CN: 导入
+  new_local:
+    en: New Local
+    zh-CN: 新建本地
+  local_name:
+    en: Local profile
+    zh-CN: 本地配置
+  update_all:
+    en: Update All
+    zh-CN: 全部更新
+  update:
+    en: Update
+    zh-CN: 更新
+  open_file:
+    en: Open File
+    zh-CN: 打开文件
+  delete:
+    en: Delete
+    zh-CN: 删除
+  delete_title:
+    en: Delete profile?
+    zh-CN: 删除订阅？
+  delete_desc:
+    en: "“%{name}” and its enhancement files will be deleted."
+    zh-CN: "将删除“%{name}”及其增强文件。"
+  current:
+    en: Current
+    zh-CN: 当前
+  remote:
+    en: Remote
+    zh-CN: 远程
+  local:
+    en: Local
+    zh-CN: 本地
+  empty:
+    en: No profiles yet
+    zh-CN: 还没有订阅
+  empty_desc:
+    en: Paste a subscription URL above to import one.
+    zh-CN: 在上方粘贴订阅链接导入。
+  updated_ago:
+    en: "Updated %{ago}"
+    zh-CN: "%{ago}更新"
+  usage:
+    en: "%{used} / %{total}"
+    zh-CN: "%{used} / %{total}"
+  expires:
+    en: "Expires %{date}"
+    zh-CN: "%{date} 到期"
+  imported:
+    en: "Imported “%{name}”"
+    zh-CN: "已导入“%{name}”"
+  updated:
+    en: "Updated “%{name}”"
+    zh-CN: "已更新“%{name}”"
+  updated_all:
+    en: "%{ok} updated, %{failed} failed"
+    zh-CN: "%{ok} 个已更新，%{failed} 个失败"
+  activated:
+    en: "Switched to “%{name}”"
+    zh-CN: "已切换到“%{name}”"
+  activation_failed:
+    en: The profile was imported but cannot be used
+    zh-CN: 订阅已导入，但无法使用
+  invalid_url:
+    en: Not a valid http(s) URL
+    zh-CN: 不是有效的 http(s) 链接
+  no_current:
+    en: No profile is in use
+    zh-CN: 没有正在使用的订阅
+  error:
+    en: Error
+    zh-CN: 出错
+
+settings:
+  general:
+    title:
+      en: General
+      zh-CN: 常规
+    language:
+      en: Language
+      zh-CN: 语言
+    language_system:
+      en: Follow system
+      zh-CN: 跟随系统
+    theme:
+      en: Theme
+      zh-CN: 主题
+    theme_system:
+      en: Follow system
+      zh-CN: 跟随系统
+    theme_light:
+      en: Light
+      zh-CN: 浅色
+    theme_dark:
+      en: Dark
+      zh-CN: 深色
+    close_behavior:
+      en: When closing the window
+      zh-CN: 关闭窗口时
+    close_to_tray:
+      en: Keep running in the tray
+      zh-CN: 最小化到托盘
+    close_quit:
+      en: Quit
+      zh-CN: 退出应用
+    silent_start:
+      en: Silent start
+      zh-CN: 静默启动
+    silent_start_desc:
+      en: Start in the tray without opening the window
+      zh-CN: 启动时不打开主窗口，只显示托盘图标
+    autostart:
+      en: Launch at login
+      zh-CN: 开机自启
+  sysproxy:
+    title:
+      en: System Proxy
+      zh-CN: 系统代理
+    enable:
+      en: System proxy
+      zh-CN: 系统代理
+    enable_desc:
+      en: Point the system proxy settings at the mixed or HTTP port
+      zh-CN: 把系统代理设置指向 mixed 或 HTTP 端口
+    no_port:
+      en: Enable the mixed or HTTP port first
+      zh-CN: 请先打开 mixed 或 HTTP 端口
+    not_honored:
+      en: This desktop environment may ignore the system proxy settings
+      zh-CN: 当前桌面环境可能不读取系统代理设置
+    guard:
+      en: Guard
+      zh-CN: 守护
+    guard_desc:
+      en: Restore the settings when other programs change them
+      zh-CN: 被其他程序修改时自动恢复
+    guard_paused:
+      en: Paused because the settings kept being changed
+      zh-CN: 设置被反复修改，本次运行已暂停守护
+    host:
+      en: Proxy host
+      zh-CN: 代理主机
+    default_bypass:
+      en: Use the default bypass list
+      zh-CN: 使用默认的绕过列表
+  core:
+    title:
+      en: Core
+      zh-CN: 内核
+    status:
+      en: Status
+      zh-CN: 状态
+    running:
+      en: Core running
+      zh-CN: 运行内核
+    mixed_port:
+      en: Mixed port
+      zh-CN: 混合端口
+    allow_lan:
+      en: Allow LAN
+      zh-CN: 允许局域网连接
+    ipv6:
+      en: IPv6
+      zh-CN: IPv6
+    log_level:
+      en: Core log level
+      zh-CN: 内核日志级别
+    tun:
+      en: TUN mode
+      zh-CN: TUN 模式
+    tun_desc:
+      en: Take over all traffic with a virtual network adapter
+      zh-CN: 通过虚拟网卡接管全部流量
+    version:
+      en: Core version
+      zh-CN: 内核版本
+  tray:
+    title:
+      en: Tray
+      zh-CN: 托盘
+    click_action:
+      en: Left click
+      zh-CN: 左键单击
+    click_toggle_window:
+      en: Show or hide the window
+      zh-CN: 显示或隐藏窗口
+    click_toggle_sysproxy:
+      en: Toggle the system proxy
+      zh-CN: 切换系统代理
+    click_toggle_tun:
+      en: Toggle TUN mode
+      zh-CN: 切换 TUN 模式
+    click_show_menu:
+      en: Show the menu
+      zh-CN: 弹出菜单
+    proxy_groups:
+      en: Proxy groups in the menu
+      zh-CN: 菜单中的代理组
+    groups_submenu:
+      en: In a submenu
+      zh-CN: 放在子菜单
+    groups_inline:
+      en: Inline
+      zh-CN: 直接列出
+    groups_hidden:
+      en: Hidden
+      zh-CN: 不显示
+  latency:
+    title:
+      en: Latency Test
+      zh-CN: 延迟测试
+    test_url:
+      en: Test URL
+      zh-CN: 测试地址
+    timeout:
+      en: Timeout (ms)
+      zh-CN: 超时（毫秒）
+  about:
+    title:
+      en: About
+      zh-CN: 关于
+    version:
+      en: Version
+      zh-CN: 版本
+    data_dir:
+      en: Data directory
+      zh-CN: 数据目录
+    logs_dir:
+      en: Logs directory
+      zh-CN: 日志目录
+    log_level:
+      en: App log level
+      zh-CN: 应用日志级别
+    license:
+      en: License
+      zh-CN: 许可证
+
+toast:
+  copied_env:
+    en: Proxy environment copied
+    zh-CN: 已复制代理环境变量
+  no_proxy_port:
+    en: The mixed and HTTP ports are both disabled
+    zh-CN: mixed 和 HTTP 端口都已关闭
+  connections_closed:
+    en: All connections closed
+    zh-CN: 已关闭全部连接
+  settings_reloaded:
+    en: Settings reloaded
+    zh-CN: 已重新读取设置
+
+placeholder:
+  title:
+    en: Coming soon
+    zh-CN: 即将推出
+  desc:
+    en: This page will be available in a later version.
+    zh-CN: 这个页面会在后续版本中提供。
+
+quitting:
+  en: Quitting…
+  zh-CN: 正在退出…
+
+notice:
+  effect_failed:
+    en: A setting could not be fully applied
+    zh-CN: 部分设置没有生效
+  profile_fallback:
+    en: The current profile cannot be used; running without it for now
+    zh-CN: 当前订阅无法使用，暂时不使用订阅运行
+  sysproxy_contended:
+    en: Another program keeps changing the system proxy; the guard is paused
+    zh-CN: 其他程序反复修改系统代理，已暂停守护
+  sysproxy_failed:
+    en: Cannot change the system proxy settings
+    zh-CN: 无法修改系统代理设置
+
+error:
+  core:
+    not_found:
+      en: The mihomo core was not found
+      zh-CN: 找不到 mihomo 内核
+    start_failed:
+      en: The core failed to start
+      zh-CN: 内核启动失败
+    crashed:
+      en: The core exited unexpectedly
+      zh-CN: 内核意外退出
+    not_running:
+      en: The core is not running
+      zh-CN: 内核没有运行
+  config:
+    invalid:
+      en: The configuration is invalid
+      zh-CN: 配置无效
+  profile:
+    invalid:
+      en: The profile is invalid
+      zh-CN: 订阅内容无效
+    not_found:
+      en: The profile does not exist
+      zh-CN: 订阅不存在
+    in_use:
+      en: The profile is in use
+      zh-CN: 订阅正在使用
+    download:
+      en: Download failed
+      zh-CN: 下载失败
+  settings:
+    en: Cannot save the settings
+    zh-CN: 无法保存设置
+  port_in_use:
+    en: The port is already in use
+    zh-CN: 端口已被占用
+  io:
+    en: File operation failed
+    zh-CN: 文件操作失败
+  controller:
+    en: Cannot reach the core
+    zh-CN: 无法连接内核
+  system_proxy:
+    en: Cannot change the system proxy
+    zh-CN: 无法修改系统代理
+  cancelled:
+    en: Cancelled
+    zh-CN: 已取消
+  internal:
+    en: Internal error
+    zh-CN: 内部错误
+  unsupported:
+    en: Not supported on this system
+    zh-CN: 当前系统不支持

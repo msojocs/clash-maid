@@ -1,0 +1,68 @@
+{
+  "dns-override": "disabled",
+  "exists-keys": [
+    "external-controller",
+    "external-controller-unix",
+    "log-level",
+    "mixed-port",
+    "mode",
+    "proxies",
+    "routing-mark",
+    "rules",
+    "secret",
+    "tun"
+  ],
+  "discarded-keys": [
+    "external-controller",
+    "external-controller-unix",
+    "secret",
+    "mixed-port",
+    "mode",
+    "log-level",
+    "tun.enable",
+    "tun.stack"
+  ],
+  "warnings": [],
+  "chain-logs": {
+    "Merge": [
+      {
+        "level": "warn",
+        "message": "ignored change to `external-controller`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `secret`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `mixed-port`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `tun.enable`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `tun.stack`: controlled by app settings"
+      }
+    ],
+    "s1": [
+      {
+        "level": "warn",
+        "message": "ignored change to `external-controller-unix`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `mixed-port`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `mode`: controlled by app settings"
+      },
+      {
+        "level": "warn",
+        "message": "ignored change to `log-level`: controlled by app settings"
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+[package]
+name = "cg-core"
+description = "Application services: core lifecycle, runtime config, profiles, proxies and streams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+cg-config.workspace = true
+cg-mihomo.workspace = true
+cg-platform.workspace = true
+
+arc-swap.workspace = true
+bitflags.workspace = true
+chrono.workspace = true
+futures.workspace = true
+hex.workspace = true
+parking_lot.workspace = true
+# 订阅下载：TLS 证书用系统信任库校验（rustls-platform-verifier），可走内核或系统代理
+reqwest = { workspace = true, features = ["rustls-no-provider", "gzip", "brotli", "socks", "system-proxy", "http2"] }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# 暂停时钟测试退避和宽限期
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,9 @@
+mode: rule
+unused: 1
+proxies:
+  - { name: a, type: ss, server: a.example.com, port: 1, cipher: aes-128-gcm, password: x }
+  - { name: b, type: ss, server: b.example.com, port: 2, cipher: aes-128-gcm, password: x }
+proxy-groups:
+  - { name: Select, type: select, proxies: [a, b] }
+rules:
+  - MATCH,Select

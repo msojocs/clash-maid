@@ -1,0 +1,581 @@
+//! AppCore：组装所有服务，是 UI 使用 cg-core 的入口（docs/01-overview.md §5、§7）。
+//!
+//! 启动分两步：[`AppCore::start`] 读取配置、创建服务，之后就可以显示窗口；
+//! [`AppCore::boot`] 生成运行时配置，并按上次退出时的状态启动内核。
+
+mod geo;
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
+
+use cg_config::fs::write_atomic;
+use cg_config::store::Persist;
+use cg_config::{
+    AppPaths, AppSettings, AppState, ClashBase, ConfigStore, DnsConfig, Effects, LoadReport, LoadSource, Profiles,
+};
+use cg_mihomo::{MihomoClient, TunnelMode};
+use futures::future::BoxFuture;
+use serde_yaml_ng::Mapping;
+use tokio::runtime::Handle;
+use tokio::sync::{broadcast, watch};
+
+pub use self::geo::{GEO_FILES, seed_geo_data};
+use crate::controller::Controller;
+use crate::core::locator::CoreLocator;
+use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState};
+use crate::core::output::CoreOutput;
+use crate::core::validator::Validator;
+use crate::error::{CoreError, ErrorKind, Result};
+use crate::events::{CoreEvent, Notice, NoticeLevel};
+use crate::logging::{self, CORE_LOG, FileSink, Limits};
+use crate::profiles::scheduler::{SchedulerDeps, UpdateScheduler};
+use crate::profiles::{ProfileDeps, ProfileService};
+use crate::proxies::{AutoLatencyTest, ProxyDeps, ProxyService};
+use crate::runtime::service::{Candidate, RuntimeDeps, RuntimeService};
+use crate::runtime::{Generator, RuntimeConfig};
+use crate::settings::{EffectHandler, SettingsDeps, SettingsService, Timing};
+use crate::streams::StreamHub;
+use crate::sysproxy::{SysProxyDeps, SysProxyService};
+use crate::task::CoreTask;
+
+/// 退出时写入选择、停止内核最多等待的时间
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+const EVENT_CAPACITY: usize = 64;
+/// 定时测速在 UpdateScheduler 中的名字
+pub const AUTO_LATENCY_JOB: &str = "auto-latency-test";
+
+/// 随应用安装的文件
+#[derive(Clone, Debug, Default)]
+pub struct Bundled {
+    /// 内置内核所在的目录
+    pub core_dirs: Vec<PathBuf>,
+    /// 内置 geo 数据所在的目录
+    pub resources: Option<PathBuf>,
+}
+
+impl Bundled {
+    /// 标准安装布局：`<install>/cores/` 和 `<install>/resources/`（docs/08-build.md）
+    pub fn in_install_dir(install: &Path) -> Self {
+        Self { core_dirs: vec![install.join("cores")], resources: Some(install.join("resources")) }
+    }
+}
+
+/// 启动时读取配置的情况，供 UI 提示
+#[derive(Clone, Debug, Default)]
+pub struct StartupReport {
+    /// 数据目录里还没有设置和订阅列表：显示首次使用的引导
+    pub first_run: bool,
+    /// 需要提示的文件：用了备份、文件损坏、升级了版本、由更新的版本写入（只读）
+    pub loads: Vec<(PathBuf, LoadReport)>,
+}
+
+/// 所有服务的句柄，可以随意克隆
+#[derive(Clone)]
+pub struct AppCore {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    rt: Handle,
+    paths: AppPaths,
+    bundled: Bundled,
+    events: broadcast::Sender<CoreEvent>,
+    stores: Stores,
+    output: Arc<CoreOutput>,
+    core: CoreManager,
+    runtime: RuntimeService,
+    settings: SettingsService,
+    profiles: ProfileService,
+    scheduler: UpdateScheduler,
+    streams: StreamHub,
+    proxies: ProxyService,
+    sysproxy: SysProxyService,
+    booted: AtomicBool,
+}
+
+struct Stores {
+    settings: Arc<ConfigStore<AppSettings>>,
+    base: Arc<ConfigStore<ClashBase>>,
+    dns: Arc<ConfigStore<DnsConfig>>,
+    profiles: Arc<ConfigStore<Profiles>>,
+    state: Arc<ConfigStore<AppState>>,
+}
+
+impl AppCore {
+    /// 创建数据目录、读取配置、创建所有服务。不启动内核，也不生成运行时配置。
+    pub fn start(paths: AppPaths, bundled: Bundled, rt: &Handle) -> CoreTask<(Self, StartupReport)> {
+        let handle = rt.clone();
+        CoreTask::spawn(rt, async move {
+            let (stores, report) = {
+                let paths = paths.clone();
+                tokio::task::spawn_blocking(move || load_stores(&paths)).await??
+            };
+            // 补上全局增强项，修正手工编辑留下的问题；失败时照常启动
+            let prepared = stores.profiles.update(|p| {
+                p.normalize();
+                p.ensure_globals();
+            });
+            if let Err(e) = prepared.await {
+                tracing::warn!("cannot prepare the profile list: {e}");
+            }
+            let core = Self::assemble(handle, paths, bundled, stores)?;
+            Ok((core, report))
+        })
+    }
+
+    fn assemble(rt: Handle, paths: AppPaths, bundled: Bundled, stores: Stores) -> Result<Self> {
+        let (events, _) = broadcast::channel(EVENT_CAPACITY);
+        let controller = Controller::for_paths(&paths)?;
+        let locator = Arc::new(CoreLocator::new(paths.cores_dir(), bundled.core_dirs.clone()));
+        let validator = Arc::new(Validator::new(paths.mihomo_home(), paths.check_config_file()));
+        let log_settings = stores.settings.get().logging.clone();
+        logging::apply(&log_settings);
+        let core_log = paths.logs_dir().join(CORE_LOG);
+        let output = CoreOutput::new(match FileSink::open(core_log, Limits::from_settings(&log_settings)) {
+            Ok(sink) => Some(sink),
+            Err(e) => {
+                tracing::warn!("cannot open the core log: {e}");
+                None
+            }
+        });
+        let (logs, keep_days) = (paths.logs_dir(), log_settings.keep_days);
+        rt.spawn_blocking(move || match logging::prune(&logs, keep_days, SystemTime::now()) {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "old log files removed"),
+            Err(e) => tracing::warn!("cannot remove old log files: {e}"),
+        });
+
+        let core = CoreManager::spawn(
+            &rt,
+            CoreManagerDeps {
+                paths: paths.clone(),
+                settings: stores.settings.clone(),
+                profiles: stores.profiles.clone(),
+                locator: locator.clone(),
+                validator: validator.clone(),
+                controller: controller.clone(),
+                output: output.clone(),
+                events: events.clone(),
+                is_elevated: cg_platform::elevation::is_elevated(),
+            },
+        )?;
+        let runtime = RuntimeService::spawn(
+            &rt,
+            RuntimeDeps {
+                generator: Generator::new(paths.clone()),
+                settings: stores.settings.clone(),
+                base: stores.base.clone(),
+                dns: stores.dns.clone(),
+                profiles: stores.profiles.clone(),
+                controller: controller.local().clone(),
+                core: core.clone(),
+                locator,
+                validator,
+                events: events.clone(),
+            },
+        );
+        let settings = SettingsService::spawn(
+            &rt,
+            SettingsDeps {
+                settings: stores.settings.clone(),
+                base: stores.base.clone(),
+                dns: stores.dns.clone(),
+                events: events.clone(),
+            },
+        );
+        settings.register(Effects::RUNTIME_CONFIG | Effects::RESTART_CORE, Arc::new(runtime.clone()));
+
+        let profiles = ProfileService::new(
+            &rt,
+            ProfileDeps {
+                paths: paths.clone(),
+                profiles: stores.profiles.clone(),
+                runtime: runtime.clone(),
+                core: core.clone(),
+                events: events.clone(),
+            },
+        );
+        let scheduler = UpdateScheduler::spawn(
+            &rt,
+            SchedulerDeps { profiles: profiles.clone(), settings: stores.settings.clone(), core: core.subscribe() },
+        );
+        settings.register(Effects::SCHEDULER, Arc::new(scheduler.clone()));
+        settings.register(
+            Effects::LOGGING,
+            Arc::new(LoggingEffect { settings: stores.settings.clone(), output: output.clone() }),
+        );
+
+        let streams = StreamHub::new(&rt, Arc::new(core.client().clone()), core.subscribe());
+        let recorder = profiles.clone();
+        let proxies = ProxyService::spawn(
+            &rt,
+            ProxyDeps {
+                api: Arc::new(core.client().clone()),
+                core: core.subscribe(),
+                config: runtime.subscribe(),
+                settings: stores.settings.clone(),
+                record_selection: Box::new(move |group, name| recorder.record_selection(group, name)),
+            },
+        );
+        scheduler.add_job(AUTO_LATENCY_JOB, Arc::new(AutoLatencyTest(proxies.clone())));
+
+        let sysproxy = SysProxyService::spawn(
+            &rt,
+            SysProxyDeps {
+                detect: Box::new(cg_platform::sysproxy::detect),
+                settings: stores.settings.clone(),
+                state: stores.state.clone(),
+                core: core.subscribe(),
+                config: runtime.subscribe(),
+                events: events.clone(),
+            },
+        );
+        settings
+            .register(Effects::SYSPROXY | Effects::SYSPROXY_GUARD | Effects::PAC_SERVER, Arc::new(sysproxy.clone()));
+        core.set_stop_hook(Arc::new(sysproxy.clone()));
+
+        Ok(Self {
+            inner: Arc::new(Inner {
+                rt,
+                paths,
+                bundled,
+                events,
+                stores,
+                output,
+                core,
+                runtime,
+                settings,
+                profiles,
+                scheduler,
+                streams,
+                proxies,
+                sysproxy,
+                booted: AtomicBool::new(false),
+            }),
+        })
+    }
+
+    /// 准备 geo 数据、生成运行时配置；上次退出时内核在运行（或者第一次启动）就启动内核。
+    /// 只执行一次，之后的调用直接返回。
+    ///
+    /// 当前订阅无法读取、解析或者被内核拒绝时，本次改用不含订阅的配置并发出提示，订阅列表不变。
+    pub fn boot(&self) -> CoreTask<()> {
+        let this = self.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            let result = this.run_boot().await;
+            // 内核没有启动时，上次异常退出留下的系统代理在这里恢复（docs/07-platform.md §2.6）
+            if let Err(e) = this.inner.sysproxy.sync().await {
+                tracing::warn!("cannot update the system proxy: {e}");
+            }
+            result
+        })
+    }
+
+    async fn run_boot(&self) -> Result<()> {
+        let inner = &self.inner;
+        if inner.booted.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Some(resources) = inner.bundled.resources.clone() {
+            let home = inner.paths.mihomo_home();
+            match tokio::task::spawn_blocking(move || seed_geo_data(&resources, &home)).await {
+                Ok(Ok(0)) => {}
+                Ok(Ok(copied)) => tracing::info!(copied, "bundled geo data copied"),
+                Ok(Err(e)) => tracing::warn!("cannot copy the bundled geo data: {e}"),
+                Err(e) => tracing::warn!("cannot copy the bundled geo data: {e}"),
+            }
+        }
+
+        let mut fell_back = false;
+        if let Err(e) = inner.runtime.refresh().await {
+            if e.kind != ErrorKind::ProfileInvalid {
+                return Err(e);
+            }
+            self.fall_back(e).await?;
+            fell_back = true;
+        }
+        if !inner.stores.state.get().running {
+            return Ok(());
+        }
+        match inner.core.start().await {
+            Err(e) if e.kind == ErrorKind::ConfigInvalid && !fell_back && self.uses_profile() => {
+                // Failed 状态下下发新配置会重新启动
+                self.fall_back(e).await?;
+                match &inner.core.state().core {
+                    CoreState::Failed { error, .. } => Err(error.clone()),
+                    _ => Ok(()),
+                }
+            }
+            result => result,
+        }
+    }
+
+    fn uses_profile(&self) -> bool {
+        self.inner.runtime.current().is_some_and(|c| c.profile_uid.is_some())
+    }
+
+    /// 本次运行不用当前订阅。用户修好订阅或者切换订阅之后恢复。失败时返回原来的错误。
+    async fn fall_back(&self, error: CoreError) -> Result<()> {
+        let inner = &self.inner;
+        tracing::warn!("the current profile cannot be used, continuing without it: {error}");
+        let mut profiles = Profiles::clone(&inner.stores.profiles.get());
+        profiles.current = None;
+        let candidate = Candidate { profiles: Some(Arc::new(profiles)), ..Default::default() };
+        if let Err(e) = inner.runtime.apply_candidate(candidate, || async { Ok(()) }).await {
+            tracing::warn!("cannot fall back to a configuration without the profile: {e}");
+            return Err(error);
+        }
+        let notice = Notice::new(NoticeLevel::Warning, "notice.profile_fallback", error.to_string());
+        let _ = inner.events.send(CoreEvent::Notice(notice));
+        Ok(())
+    }
+
+    /// 用户启动内核。记住这个选择，下次打开应用时恢复。
+    pub fn start_core(&self) -> CoreTask<()> {
+        let this = self.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            let inner = &this.inner;
+            this.remember_running(true).await;
+            if inner.runtime.current().is_none() {
+                inner.runtime.refresh().await?;
+            }
+            inner.core.start().await
+        })
+    }
+
+    /// 用户停止内核。下次打开应用时也不启动。
+    pub fn stop_core(&self) -> CoreTask<()> {
+        let this = self.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            this.remember_running(false).await;
+            this.inner.core.stop().await
+        })
+    }
+
+    /// 重新生成配置并重启内核
+    pub fn restart_core(&self) -> CoreTask<ApplyReport> {
+        let runtime = self.inner.runtime.clone();
+        CoreTask::spawn(&self.inner.rt, async move { runtime.restart_core().await })
+    }
+
+    async fn remember_running(&self, running: bool) {
+        if let Err(e) = self.inner.stores.state.update(|s| s.running = running).await {
+            tracing::warn!("cannot save the core state: {e}");
+        }
+    }
+
+    /// 修改 settings.yaml，等副作用执行完才完成
+    pub fn update_settings(&self, timing: Timing, f: impl FnOnce(&mut AppSettings) + Send + 'static) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        CoreTask::spawn(&self.inner.rt, async move { settings.update_settings(timing, f).await })
+    }
+
+    /// 修改 clash-base.yaml
+    pub fn update_base(&self, timing: Timing, f: impl FnOnce(&mut Mapping) + Send + 'static) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        CoreTask::spawn(&self.inner.rt, async move { settings.update_base(timing, f).await })
+    }
+
+    /// 修改 dns.yaml
+    pub fn update_dns(&self, timing: Timing, f: impl FnOnce(&mut DnsConfig) + Send + 'static) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        CoreTask::spawn(&self.inner.rt, async move { settings.update_dns(timing, f).await })
+    }
+
+    /// 用户手工编辑之后重新读取设置文件
+    pub fn reload_settings(&self) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        CoreTask::spawn(&self.inner.rt, async move { settings.reload().await })
+    }
+
+    /// 切换出站模式（托盘、首页）
+    pub fn set_mode(&self, mode: TunnelMode) -> CoreTask<()> {
+        self.update_base(Timing::Immediate, move |base| {
+            base.insert("mode".into(), mode.as_str().into());
+        })
+    }
+
+    /// 修改 state.yaml（窗口位置、上次的页面等），没有副作用
+    pub fn update_state(&self, f: impl FnOnce(&mut AppState) + Send + 'static) -> CoreTask<()> {
+        let store = self.inner.stores.state.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            store.update(f).await?;
+            Ok(())
+        })
+    }
+
+    /// 编辑器的“保存前校验”：用未保存的内容生成配置并让内核检查，不下发
+    pub fn check(&self, candidate: Candidate) -> CoreTask<RuntimeConfig> {
+        let runtime = self.inner.runtime.clone();
+        CoreTask::spawn(&self.inner.rt, async move { runtime.check(candidate).await })
+    }
+
+    /// 直接调用控制器 API（规则、provider、DNS 缓存等没有单独服务的功能）。内核不在运行时返回 `CoreNotRunning`。
+    pub fn call<T, F, Fut>(&self, f: F) -> CoreTask<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(MihomoClient) -> Fut,
+        Fut: Future<Output = cg_mihomo::Result<T>> + Send + 'static,
+    {
+        let request = f(self.inner.core.client().clone());
+        let state = self.inner.core.subscribe();
+        CoreTask::spawn(&self.inner.rt, async move {
+            if !state.borrow().core.is_running() {
+                return Err(CoreError::new(ErrorKind::CoreNotRunning, "the core is not running"));
+            }
+            Ok(request.await?)
+        })
+    }
+
+    /// 系统从睡眠中唤醒：之前的连接可能已经半开，延迟和 DNS 缓存也不再可信
+    pub fn on_wake(&self) {
+        let inner = &self.inner;
+        inner.streams.reconnect();
+        inner.proxies.delays().expire_all();
+        inner.scheduler.reschedule();
+        if !inner.core.state().core.is_running() {
+            return;
+        }
+        inner.proxies.refresh().detach();
+        let client = inner.core.client().clone();
+        inner.rt.spawn(async move {
+            if let Err(e) = client.flush_dns().await {
+                tracing::debug!("cannot flush the DNS cache: {e}");
+            }
+        });
+    }
+
+    /// 退出应用前调用：写入尚未保存的节点选择，停止内核（StopHook 先恢复系统代理）。最多等 5 秒。
+    pub fn shutdown(&self) -> CoreTask<()> {
+        let inner = self.inner.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            let work = async {
+                inner.profiles.flush_selections().await;
+                inner.core.shutdown().await;
+            };
+            if tokio::time::timeout(SHUTDOWN_TIMEOUT, work).await.is_err() {
+                tracing::warn!("shutdown did not finish within {SHUTDOWN_TIMEOUT:?}");
+            }
+            Ok(())
+        })
+    }
+
+    /// 界面相关的副作用（开机启动、热键、托盘等）由应用注册
+    pub fn register_effects(&self, effects: Effects, handler: Arc<dyn EffectHandler>) {
+        self.inner.settings.register(effects, handler);
+    }
+
+    pub fn settings(&self) -> watch::Receiver<Arc<AppSettings>> {
+        self.inner.stores.settings.subscribe()
+    }
+
+    pub fn base(&self) -> watch::Receiver<Arc<ClashBase>> {
+        self.inner.stores.base.subscribe()
+    }
+
+    pub fn dns(&self) -> watch::Receiver<Arc<DnsConfig>> {
+        self.inner.stores.dns.subscribe()
+    }
+
+    pub fn app_state(&self) -> watch::Receiver<Arc<AppState>> {
+        self.inner.stores.state.subscribe()
+    }
+
+    pub fn run_state(&self) -> watch::Receiver<Arc<RunState>> {
+        self.inner.core.subscribe()
+    }
+
+    /// 内核正在用（或者下次启动时用）的配置
+    pub fn runtime_config(&self) -> watch::Receiver<Option<Arc<RuntimeConfig>>> {
+        self.inner.runtime.subscribe()
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<CoreEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// 内核最近的输出，启动失败时显示
+    pub fn core_output(&self) -> Vec<String> {
+        self.inner.output.tail()
+    }
+
+    pub fn profiles(&self) -> &ProfileService {
+        &self.inner.profiles
+    }
+
+    pub fn proxies(&self) -> &ProxyService {
+        &self.inner.proxies
+    }
+
+    pub fn streams(&self) -> &StreamHub {
+        &self.inner.streams
+    }
+
+    pub fn sysproxy(&self) -> &SysProxyService {
+        &self.inner.sysproxy
+    }
+
+    pub fn paths(&self) -> &AppPaths {
+        &self.inner.paths
+    }
+
+    pub fn rt(&self) -> &Handle {
+        &self.inner.rt
+    }
+}
+
+/// 日志设置变化时调整级别和滚动限制
+struct LoggingEffect {
+    settings: Arc<ConfigStore<AppSettings>>,
+    output: Arc<CoreOutput>,
+}
+
+impl EffectHandler for LoggingEffect {
+    fn run(&self, _effect: Effects) -> BoxFuture<'_, Result<()>> {
+        let settings = self.settings.get();
+        logging::apply(&settings.logging);
+        self.output.set_limits(Limits::from_settings(&settings.logging));
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// 同步读取所有配置文件。全局增强项的文件先于列表项创建。
+fn load_stores(paths: &AppPaths) -> Result<(Stores, StartupReport)> {
+    paths.ensure().map_err(|e| CoreError::from(e).context("creating the data directory"))?;
+    let first_run = !paths.settings_file().exists() && !paths.profiles_file().exists();
+    let mut loads = Vec::new();
+    let stores = Stores {
+        settings: load(paths.settings_file(), &mut loads),
+        base: load(paths.clash_base_file(), &mut loads),
+        dns: load(paths.dns_file(), &mut loads),
+        profiles: load(paths.profiles_file(), &mut loads),
+        state: load(paths.state_file(), &mut loads),
+    };
+    for item in Profiles::clone(&stores.profiles.get()).ensure_globals() {
+        let path = paths.profile_file(&item.file);
+        if !path.exists() {
+            write_atomic(&path, item.kind.template().as_bytes(), false)
+                .map_err(|e| CoreError::from(e).context(format!("creating {}", item.file)))?;
+        }
+    }
+    Ok((stores, StartupReport { first_run, loads }))
+}
+
+fn load<T: Persist>(path: PathBuf, loads: &mut Vec<(PathBuf, LoadReport)>) -> Arc<ConfigStore<T>> {
+    let (store, report) = ConfigStore::load(&path);
+    let notable = report.source == LoadSource::Backup
+        || !report.broken.is_empty()
+        || !report.errors.is_empty()
+        || report.migrated_from.is_some()
+        || report.newer_version.is_some();
+    if notable {
+        loads.push((path, report));
+    }
+    Arc::new(store)
+}
+
+#[cfg(test)]
+mod tests;

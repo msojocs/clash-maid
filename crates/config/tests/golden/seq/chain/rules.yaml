@@ -1,0 +1,8 @@
+prepend:
+  - DOMAIN,router.lan,DIRECT
+  - DOMAIN-SUFFIX,nas.example,Home
+append: []
+delete:
+  # 各段两侧的空白不影响匹配
+  - "GEOIP, LAN, DIRECT"
+  - DOMAIN-SUFFIX,video.example,Streaming

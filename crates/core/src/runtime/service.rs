@@ -1,0 +1,527 @@
+//! RuntimeService：生成运行时配置并交给 CoreManager（docs/04-config.md §6.5）。
+//!
+//! 生成、校验、下发、发布在一把锁里串行执行，发布的快照始终是内核正在用（或下次启动时用）的配置。
+
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+
+use cg_config::enhance::{DnsOverrideState, LocalController};
+use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
+use futures::future::BoxFuture;
+use parking_lot::Mutex;
+use serde_yaml_ng::{Mapping, Value};
+use tokio::runtime::Handle;
+use tokio::sync::{broadcast, watch};
+
+use super::{GenerateInput, Generator, RuntimeConfig};
+use crate::core::apply::PORT_KEYS;
+use crate::core::locator::CoreLocator;
+use crate::core::manager::{ApplyReport, ApplyStrategy, CoreManager, RunState};
+use crate::core::validator::Validator;
+use crate::error::{CoreError, ErrorKind, Result};
+use crate::events::CoreEvent;
+use crate::settings::EffectHandler;
+
+pub struct RuntimeDeps {
+    pub generator: Generator,
+    pub settings: Arc<ConfigStore<AppSettings>>,
+    pub base: Arc<ConfigStore<ClashBase>>,
+    pub dns: Arc<ConfigStore<DnsConfig>>,
+    pub profiles: Arc<ConfigStore<Profiles>>,
+    pub controller: LocalController,
+    pub core: CoreManager,
+    pub locator: Arc<CoreLocator>,
+    pub validator: Arc<Validator>,
+    pub events: broadcast::Sender<CoreEvent>,
+}
+
+/// 尚未保存的修改：切换订阅时的新订阅列表、编辑器里的文件内容
+#[derive(Clone, Debug, Default)]
+pub struct Candidate {
+    pub profiles: Option<Arc<Profiles>>,
+    pub texts: HashMap<Uid, String>,
+}
+
+#[derive(Clone)]
+pub struct RuntimeService {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    deps: RuntimeDeps,
+    gate: tokio::sync::Mutex<()>,
+    /// 已发出的刷新请求数
+    requested: AtomicU64,
+    /// 最近一次刷新开始时的请求数和结果
+    last: Mutex<Option<(u64, Result<ApplyReport>)>>,
+    current: watch::Sender<Option<Arc<RuntimeConfig>>>,
+    /// 已经提示过的 DNS 覆写确认（uid, 指纹）
+    dns_prompted: Mutex<Option<(Uid, String)>>,
+}
+
+impl RuntimeService {
+    pub fn spawn(rt: &Handle, deps: RuntimeDeps) -> Self {
+        let state = deps.core.subscribe();
+        let inner = Arc::new(Inner {
+            deps,
+            gate: tokio::sync::Mutex::new(()),
+            requested: AtomicU64::new(0),
+            last: Mutex::new(None),
+            current: watch::Sender::new(None),
+            dns_prompted: Mutex::new(None),
+        });
+        rt.spawn(follow_tun_capability(Arc::downgrade(&inner), state));
+        Self { inner }
+    }
+
+    /// 最近一次下发的配置；还没有生成过时为 None
+    pub fn current(&self) -> Option<Arc<RuntimeConfig>> {
+        self.inner.current.borrow().clone()
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Option<Arc<RuntimeConfig>>> {
+        self.inner.current.subscribe()
+    }
+
+    /// 按 store 中的内容重新生成并下发。并发的请求合并：排队期间已经有一次刷新开始，就直接用它的结果。
+    pub async fn refresh(&self) -> Result<ApplyReport> {
+        let inner = &self.inner;
+        let ticket = inner.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        let _gate = inner.gate.lock().await;
+        if let Some((served, result)) = &*inner.last.lock()
+            && *served >= ticket
+        {
+            return result.clone();
+        }
+        let served = inner.requested.load(Ordering::SeqCst);
+        let result = inner.regenerate().await;
+        *inner.last.lock() = Some((served, result.clone()));
+        result
+    }
+
+    /// 用尚未保存的修改生成配置，校验并下发成功后调用 `commit` 保存。
+    /// 生成、校验、下发失败时不保存，内核继续用原来的配置；保存失败时恢复原来的配置。
+    pub async fn apply_candidate<T, F, Fut>(&self, candidate: Candidate, commit: F) -> Result<(T, ApplyReport)>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let _gate = self.inner.gate.lock().await;
+        self.inner.apply_candidate(candidate, commit).await
+    }
+
+    /// 保存一处可能影响运行时配置的修改（订阅、增强项文件）。在锁内用最新的订阅列表调用 `affects`：
+    /// 不影响当前配置时直接 `commit`，否则与 [`apply_candidate`](Self::apply_candidate) 相同。
+    /// 切换订阅也在这把锁里提交，所以判断结果不会过时。
+    pub async fn save<T, F, Fut>(
+        &self,
+        candidate: Candidate,
+        affects: impl FnOnce(&Profiles) -> bool,
+        commit: F,
+    ) -> Result<(T, Option<ApplyReport>)>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let inner = &self.inner;
+        let _gate = inner.gate.lock().await;
+        let profiles = candidate.profiles.clone().unwrap_or_else(|| inner.deps.profiles.get());
+        if !affects(&profiles) {
+            return commit().await.map(|value| (value, None));
+        }
+        let (value, report) = inner.apply_candidate(candidate, commit).await?;
+        Ok((value, Some(report)))
+    }
+
+    /// 只生成和校验，不下发：编辑器的“保存前校验”。找不到内核等无法校验的情况也算失败。
+    pub async fn check(&self, candidate: Candidate) -> Result<RuntimeConfig> {
+        let config = self.inner.generate(candidate).await?;
+        self.inner.validate(&config, true).await?;
+        Ok(config)
+    }
+
+    /// 重新生成配置并重启内核：内核通道、控制器地址等只能通过重启生效
+    pub async fn restart_core(&self) -> Result<ApplyReport> {
+        let inner = &self.inner;
+        let _gate = inner.gate.lock().await;
+        let config = Arc::new(inner.generate(Candidate::default()).await?);
+        let strategy = inner.deps.core.restart_with(config.clone()).await?;
+        let report = make_report(strategy, &config);
+        inner.publish(config, &report);
+        Ok(report)
+    }
+}
+
+impl EffectHandler for RuntimeService {
+    fn run(&self, effect: Effects) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let result = if effect == Effects::RESTART_CORE { self.restart_core().await } else { self.refresh().await };
+            result.map(drop)
+        })
+    }
+}
+
+impl Inner {
+    /// 持有锁时调用
+    async fn apply_candidate<T, F, Fut>(&self, candidate: Candidate, commit: F) -> Result<(T, ApplyReport)>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T>>,
+    {
+        let config = Arc::new(self.generate(candidate).await?);
+        self.validate(&config, false).await?;
+        let report = match self.apply(config.clone()).await {
+            Ok(report) => report,
+            Err(e) => {
+                // 通常内核已经回滚；回滚也失败时内核记下了这份配置，换回 store 中的
+                self.restore().await;
+                return Err(e);
+            }
+        };
+        match commit().await {
+            Ok(value) => {
+                self.publish(config, &report);
+                Ok((value, report))
+            }
+            Err(e) => {
+                tracing::warn!("cannot save the change, restoring the previous configuration: {e}");
+                self.restore().await;
+                Err(e)
+            }
+        }
+    }
+
+    async fn generate(&self, candidate: Candidate) -> Result<RuntimeConfig> {
+        let deps = &self.deps;
+        let input = GenerateInput {
+            settings: deps.settings.get(),
+            base: deps.base.get(),
+            dns: deps.dns.get(),
+            profiles: candidate.profiles.unwrap_or_else(|| deps.profiles.get()),
+            controller: deps.controller.clone(),
+            tun_capable: deps.core.state().tun_capable,
+            texts: candidate.texts,
+        };
+        deps.generator.generate(input).await
+    }
+
+    /// `strict` 为 false 时只有配置确实无效才算失败，找不到内核等情况跳过校验（启动内核时还会再校验）
+    async fn validate(&self, config: &RuntimeConfig, strict: bool) -> Result<()> {
+        let channel = self.deps.settings.get().core.channel;
+        let result = match self.deps.locator.resolve(channel).await {
+            Ok(binary) => self.deps.validator.check(&binary, &config.yaml).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Err(e) if !strict && e.kind != ErrorKind::ConfigInvalid => {
+                tracing::warn!("cannot validate the runtime config, skipped: {e}");
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    async fn apply(&self, config: Arc<RuntimeConfig>) -> Result<ApplyReport> {
+        if self.deps.core.state().core.is_running() {
+            let current = self.current.borrow().clone();
+            if let Some(current) = current {
+                check_ports(&current.config, &config.config)?;
+            }
+        }
+        self.deps.core.apply(config).await
+    }
+
+    async fn regenerate(&self) -> Result<ApplyReport> {
+        let config = Arc::new(self.generate(Candidate::default()).await?);
+        let report = self.apply(config.clone()).await?;
+        self.publish(config, &report);
+        Ok(report)
+    }
+
+    /// 持有锁时调用：让内核回到 store 中的配置
+    async fn restore(&self) {
+        if let Err(e) = self.regenerate().await {
+            tracing::warn!("cannot restore the runtime config: {e}");
+        }
+    }
+
+    fn publish(&self, config: Arc<RuntimeConfig>, report: &ApplyReport) {
+        let previous = self.current.send_replace(Some(config.clone()));
+        let emit = |event| {
+            let _ = self.deps.events.send(event);
+        };
+        if config.tun_forced_off && !previous.is_some_and(|p| p.tun_forced_off) {
+            emit(CoreEvent::TunUnavailable);
+        }
+        {
+            let mut prompted = self.dns_prompted.lock();
+            match (&config.profile_uid, &config.dns_override) {
+                (Some(uid), DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed }) => {
+                    let key = (uid.clone(), fingerprint.clone());
+                    if prompted.as_ref() != Some(&key) {
+                        *prompted = Some(key);
+                        emit(CoreEvent::DnsOverrideNeedsConfirmation {
+                            uid: uid.clone(),
+                            fingerprint: fingerprint.clone(),
+                            previously_confirmed: *previously_confirmed,
+                        });
+                    }
+                }
+                // 用户确认或关闭覆写之后，再次需要确认时重新提示
+                _ => *prompted = None,
+            }
+        }
+        if report.strategy != ApplyStrategy::Noop {
+            emit(CoreEvent::ConfigApplied(report.clone()));
+        }
+    }
+}
+
+fn make_report(strategy: ApplyStrategy, config: &RuntimeConfig) -> ApplyReport {
+    ApplyReport { strategy, warnings: config.warnings.clone(), discarded_keys: config.discarded_keys.clone() }
+}
+
+/// 服务就绪、提权状态变化后，TUN 能否开启也跟着变；设置开启了 TUN 时重新生成
+async fn follow_tun_capability(inner: Weak<Inner>, mut state: watch::Receiver<Arc<RunState>>) {
+    let mut capable = state.borrow_and_update().tun_capable;
+    while state.changed().await.is_ok() {
+        let now = state.borrow_and_update().tun_capable;
+        if now == capable {
+            continue;
+        }
+        capable = now;
+        let Some(inner) = inner.upgrade() else { return };
+        if !inner.deps.settings.get().tun.enable {
+            continue;
+        }
+        tracing::info!(capable, "TUN capability changed, regenerating the runtime config");
+        if let Err(e) = (RuntimeService { inner }).refresh().await {
+            tracing::warn!("cannot apply the TUN change: {e}");
+        }
+    }
+}
+
+/// 内核监听的地址：不允许局域网连接时只监听回环地址
+pub(crate) fn listen_host(config: &Mapping) -> IpAddr {
+    if !config.get("allow-lan").and_then(Value::as_bool).unwrap_or(false) {
+        return Ipv4Addr::LOCALHOST.into();
+    }
+    // `*` 和空值都表示所有地址
+    yaml::str_of(config, "bind-address").and_then(|s| s.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED.into())
+}
+
+fn ports(config: &Mapping) -> BTreeSet<u16> {
+    PORT_KEYS
+        .iter()
+        .filter_map(|key| config.get(*key).and_then(Value::as_u64))
+        .filter_map(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0)
+        .collect()
+}
+
+/// mihomo 绑定端口失败时只记一条日志，所以下发之前先试着绑定新增的端口。
+/// 旧配置的端口由内核占着，不检查。
+fn check_ports(active: &Mapping, new: &Mapping) -> Result<()> {
+    let held = ports(active);
+    let host = listen_host(new);
+    for port in ports(new).difference(&held) {
+        match TcpListener::bind((host, *port)) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is already in use")));
+            }
+            // Windows 上保留给 Hyper-V 等的端口范围
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is reserved by the system")));
+            }
+            // 其他情况（例如 bind-address 不是本机地址）交给内核处理
+            Err(e) => tracing::debug!(%host, port, "port check skipped: {e}"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use cg_config::{AppPaths, ProfileItem, ProfileKind};
+
+    use super::*;
+    use crate::controller::Controller;
+    use crate::core::manager::CoreManagerDeps;
+    use crate::core::output::CoreOutput;
+
+    #[test]
+    fn port_checks() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let config = |text: String| yaml::parse_mapping(&text).unwrap();
+
+        let old = config("mixed-port: 0\n".into());
+        let new = config(format!("mixed-port: {port}\n"));
+        let e = check_ports(&old, &new).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::PortInUse);
+        assert!(e.detail.contains(&port.to_string()), "{e}");
+
+        // 内核自己占着的端口，换成别的入站类型也不检查
+        assert!(check_ports(&config(format!("socks-port: {port}\n")), &new).is_ok());
+
+        assert_eq!(listen_host(&new), IpAddr::from(Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            listen_host(&config("allow-lan: true\nbind-address: '*'\n".into())),
+            IpAddr::from(Ipv4Addr::UNSPECIFIED)
+        );
+        assert_eq!(listen_host(&config("allow-lan: true\nbind-address: '::1'\n".into())).to_string(), "::1");
+        assert_eq!(ports(&config("port: 1\nsocks-port: 2\nmixed-port: 70000\nredir-port: 1\n".into())), [1, 2].into());
+    }
+
+    pub(crate) struct Fixture {
+        pub(crate) _tmp: tempfile::TempDir,
+        pub(crate) paths: AppPaths,
+        pub(crate) settings: Arc<ConfigStore<AppSettings>>,
+        pub(crate) profiles: Arc<ConfigStore<Profiles>>,
+        pub(crate) core: CoreManager,
+        pub(crate) service: RuntimeService,
+        pub(crate) events_tx: broadcast::Sender<CoreEvent>,
+        pub(crate) events: broadcast::Receiver<CoreEvent>,
+    }
+
+    /// 没有可用的内核：内核一直处于停止状态，配置只记录下来
+    pub(crate) fn setup() -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(tmp.path().join("data"));
+        paths.ensure().unwrap();
+        let settings = Arc::new(ConfigStore::load(paths.settings_file()).0);
+        let profiles = Arc::new(ConfigStore::load(paths.profiles_file()).0);
+        let (events, rx) = broadcast::channel(16);
+        let locator = Arc::new(CoreLocator::new(paths.cores_dir(), Vec::new()));
+        let validator = Arc::new(Validator::new(paths.mihomo_home(), paths.check_config_file()));
+        let controller = Controller::for_paths(&paths).unwrap();
+        let rt = Handle::current();
+        let core = CoreManager::spawn(
+            &rt,
+            CoreManagerDeps {
+                paths: paths.clone(),
+                settings: settings.clone(),
+                profiles: profiles.clone(),
+                locator: locator.clone(),
+                validator: validator.clone(),
+                controller: controller.clone(),
+                output: CoreOutput::new(None),
+                events: events.clone(),
+                is_elevated: false,
+            },
+        )
+        .unwrap();
+        let service = RuntimeService::spawn(
+            &rt,
+            RuntimeDeps {
+                generator: Generator::new(paths.clone()),
+                settings: settings.clone(),
+                base: Arc::new(ConfigStore::load(paths.clash_base_file()).0),
+                dns: Arc::new(ConfigStore::load(paths.dns_file()).0),
+                profiles: profiles.clone(),
+                controller: controller.local().clone(),
+                core: core.clone(),
+                locator,
+                validator,
+                events: events.clone(),
+            },
+        );
+        Fixture { _tmp: tmp, paths, settings, profiles, core, service, events_tx: events, events: rx }
+    }
+
+    pub(crate) fn drain(rx: &mut broadcast::Receiver<CoreEvent>) -> Vec<CoreEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// 新建一个本地订阅（含增强项）并写入内容，返回订阅列表的候选值和订阅的 uid
+    fn local_profile(f: &Fixture, text: &str) -> (Profiles, Uid) {
+        let mut profiles = Profiles::clone(&f.profiles.get());
+        let added = profiles.add_with_companions(ProfileItem::new(ProfileKind::Local, "Demo"));
+        for item in &added {
+            std::fs::write(f.paths.profile_file(&item.file), item.kind.template()).unwrap();
+        }
+        std::fs::write(f.paths.profile_file(&added[0].file), text).unwrap();
+        let uid = added[0].uid.clone();
+        profiles.current = Some(uid.clone());
+        (profiles, uid)
+    }
+
+    #[tokio::test]
+    async fn refresh_publishes_and_notifies_once() {
+        let mut f = setup();
+        f.settings.update(|s| s.tun.enable = true).await.unwrap();
+        let report = f.service.refresh().await.unwrap();
+        assert_eq!(report.strategy, ApplyStrategy::Deferred);
+        let current = f.service.current().unwrap();
+        assert!(current.tun_forced_off);
+        assert!(matches!(drain(&mut f.events).as_slice(), [CoreEvent::TunUnavailable, CoreEvent::ConfigApplied(_)]));
+
+        // 并发的刷新合并成一到两次，TUN 不可用只提示一次
+        let (a, b, c) = tokio::join!(f.service.refresh(), f.service.refresh(), f.service.refresh());
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        let events = drain(&mut f.events);
+        assert!(!events.is_empty() && events.len() <= 2, "{events:?}");
+        assert!(events.iter().all(|e| matches!(e, CoreEvent::ConfigApplied(_))), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn candidates_commit_only_on_success() {
+        let mut f = setup();
+        f.settings.update(|s| s.dns.enable_override = true).await.unwrap();
+
+        // 无法解析的订阅：不保存
+        let (broken, _) = local_profile(&f, "proxies: [");
+        let candidate = Candidate { profiles: Some(Arc::new(broken)), ..Default::default() };
+        let e = f.service.apply_candidate(candidate, || async { Ok(()) }).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::ProfileInvalid);
+        assert!(f.service.current().is_none());
+
+        // 找不到内核时跳过校验；订阅定义了自己的 DNS，提示确认
+        let (profiles, uid) = local_profile(&f, "dns: { nameserver-policy: { 'geosite:cn': 223.5.5.5 } }\n");
+        let candidate = Candidate { profiles: Some(Arc::new(profiles.clone())), ..Default::default() };
+        let store = f.profiles.clone();
+        let (changed, report) = f
+            .service
+            .apply_candidate(candidate.clone(), || async move { Ok(store.update(|p| *p = profiles).await?) })
+            .await
+            .unwrap();
+        assert!(!changed.is_noop());
+        assert_eq!(report.strategy, ApplyStrategy::Deferred);
+        assert_eq!(f.service.current().unwrap().profile_uid.as_ref(), Some(&uid));
+        let events = drain(&mut f.events);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    CoreEvent::DnsOverrideNeedsConfirmation { previously_confirmed: false, .. },
+                    CoreEvent::ConfigApplied(_)
+                ]
+            ),
+            "{events:?}"
+        );
+        f.service.refresh().await.unwrap();
+        assert!(matches!(drain(&mut f.events).as_slice(), [CoreEvent::ConfigApplied(_)]));
+        let before = f.service.current().unwrap().fingerprint.clone();
+
+        // 保存失败：恢复 store 中的配置
+        let texts = HashMap::from([(uid.clone(), "mode: global\n".to_owned())]);
+        let e = f
+            .service
+            .apply_candidate(Candidate { texts: texts.clone(), ..Default::default() }, || async {
+                Err::<(), _>(CoreError::internal("disk full"))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.detail, "disk full");
+        assert_eq!(f.service.current().unwrap().fingerprint, before);
+
+        // 严格校验：找不到内核也算失败
+        let e = f.service.check(Candidate { texts, ..Default::default() }).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::CoreNotFound);
+    }
+}
