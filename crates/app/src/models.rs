@@ -18,6 +18,7 @@ use cg_mihomo::Traffic;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use tokio::sync::watch;
 
+use crate::app::upgrade::CoreUpgrade;
 use crate::app::{self, notify};
 
 /// 文本框停止输入这么久之后才提交
@@ -209,6 +210,7 @@ pub struct Models {
     pub delays: Entity<Live<DelayMap>>,
     pub traffic: Entity<Live<Traffic>>,
     pub sysproxy: Entity<Live<SysProxyStatus>>,
+    pub upgrade: Entity<CoreUpgrade>,
 }
 
 impl Models {
@@ -223,6 +225,7 @@ impl Models {
             delays: Live::new(core.proxies().delays().subscribe(), cx),
             traffic: Live::new(core.streams().traffic(), cx),
             sysproxy: Live::new(core.sysproxy().status(), cx),
+            upgrade: CoreUpgrade::new(core, cx),
         }
     }
 }

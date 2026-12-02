@@ -1,0 +1,111 @@
+//! 内核升级的界面状态（docs/02-core.md §10）。放在全局而不是设置页里，关闭窗口不会打断下载
+
+use cg_core::AppCore;
+use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+use rust_i18n::t;
+
+use crate::app::notify;
+
+pub struct CoreUpgrade {
+    core: AppCore,
+    progress: UpgradeProgress,
+    /// 最近一次检查的结果
+    update: Option<CoreUpdate>,
+    /// 正在检查或升级。drop 会取消下载
+    task: Option<Task<()>>,
+}
+
+impl CoreUpgrade {
+    pub fn new(core: &AppCore, cx: &mut App) -> Entity<Self> {
+        let mut rx = core.upgrade_progress();
+        let progress = rx.borrow_and_update().clone();
+        let entity = cx.new(|_| Self { core: core.clone(), progress, update: None, task: None });
+        let weak = entity.downgrade();
+        cx.spawn(async move |cx| {
+            while rx.changed().await.is_ok() {
+                let progress = rx.borrow_and_update().clone();
+                let updated = weak.update(cx, |this, cx| {
+                    this.progress = progress;
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        entity
+    }
+
+    pub fn progress(&self) -> &UpgradeProgress {
+        &self.progress
+    }
+
+    /// 最近一次检查的结果，只在渠道与检查时相同时有效
+    pub fn update(&self) -> Option<&CoreUpdate> {
+        self.update.as_ref()
+    }
+
+    /// 取消之后后台还要一会儿才停下，以进度为准
+    pub fn busy(&self) -> bool {
+        self.task.is_some() || self.progress != UpgradeProgress::Idle
+    }
+
+    pub fn check(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let task = self.core.check_core_update();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                match result {
+                    Ok(update) => {
+                        if !update.available() {
+                            notify::success(t!("settings.core.up_to_date", version = update.latest), cx);
+                        }
+                        this.update = Some(update);
+                    }
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn install(&mut self, cx: &mut Context<Self>) {
+        let Some(update) = self.update.clone().filter(CoreUpdate::available) else { return };
+        if self.busy() {
+            return;
+        }
+        let task = self.core.upgrade_core(update.clone());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                match result {
+                    Ok(()) => {
+                        this.update = None;
+                        notify::success(t!("settings.core.upgraded", version = update.latest), cx);
+                    }
+                    Err(e) if e.is_cancelled() => {}
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 只在下载期间有效；替换文件之后升级不再响应取消
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.progress, UpgradeProgress::Downloading { .. }) {
+            tracing::info!("cancelling the core upgrade");
+            self.task = None;
+            cx.notify();
+        }
+    }
+}

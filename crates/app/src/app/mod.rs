@@ -3,6 +3,7 @@
 pub mod effects;
 pub mod notify;
 pub mod tray_ctl;
+pub mod upgrade;
 pub mod window;
 
 use std::path::PathBuf;

@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use cg_config::settings::{CloseBehavior, CoreChannel, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
 use cg_config::{AppSettings, ClashBase};
 use cg_core::core::manager::CoreState;
+use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
 use cg_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
@@ -21,7 +23,7 @@ use rust_i18n::t;
 
 use crate::app::{self, notify};
 use crate::command::Command;
-use crate::{i18n, models};
+use crate::{fmt, i18n, models};
 
 const THEMES: &[(Theme, &str)] = &[
     (Theme::System, "settings.general.theme_system"),
@@ -68,6 +70,7 @@ impl SettingsPage {
             cx.observe(&models.base, |_, _, cx| cx.notify()),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
+            cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
         ];
         Self { geo: None, _subscriptions: subscriptions }
     }
@@ -271,6 +274,7 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             )
             .description(t!("settings.core.channel_desc").into_owned()),
             version,
+            upgrade_item(cx),
             SettingItem::new(t!("settings.core.restart").into_owned(), restart),
             SettingItem::new(t!("settings.core.geo").into_owned(), geo)
                 .description(t!("settings.core.geo_desc").into_owned()),
@@ -285,6 +289,74 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
                 .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
         ]),
     ])
+}
+
+/// 检查更新；有新版本时换成升级按钮，下载期间显示进度和取消按钮
+fn upgrade_item(cx: &App) -> SettingItem {
+    let upgrade = app::models(cx).upgrade.read(cx);
+    let update = current_update(cx);
+    let description = match upgrade.progress() {
+        UpgradeProgress::Checking => t!("settings.core.upgrade_checking"),
+        UpgradeProgress::Downloading { version, received, total } => {
+            let progress = match total {
+                Some(total) => format!("{} / {}", fmt::bytes(*received), fmt::bytes(*total)),
+                None => fmt::bytes(*received),
+            };
+            t!("settings.core.upgrade_downloading", version = version, progress = progress)
+        }
+        UpgradeProgress::Installing { version } => t!("settings.core.upgrade_installing", version = version),
+        UpgradeProgress::Idle => match update {
+            Some(u) if u.available() => t!("settings.core.upgrade_available", version = u.latest),
+            Some(u) => t!("settings.core.up_to_date", version = u.latest),
+            None => t!("settings.core.upgrade_desc"),
+        },
+    };
+    let field = SettingField::render(|_, _, cx| {
+        let model = app::models(cx).upgrade.clone();
+        let upgrade = model.read(cx);
+        if let UpgradeProgress::Downloading { received, total, .. } = upgrade.progress() {
+            let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
+            return h_flex()
+                .gap_2()
+                .child(div().w_32().child(Progress::new("core-upgrade-progress").xsmall().value(percent)))
+                .child(
+                    Button::new("cancel-core-upgrade")
+                        .xsmall()
+                        .ghost()
+                        .icon(Icon::from(Lucide::Close))
+                        .tooltip(SharedString::from(t!("common.cancel")))
+                        .on_click(move |_, _, cx| model.update(cx, |upgrade, cx| upgrade.cancel(cx))),
+                )
+                .into_any_element();
+        }
+        let busy = upgrade.busy();
+        let available = current_update(cx).is_some_and(CoreUpdate::available);
+        let button = if available {
+            Button::new("upgrade-core")
+                .primary()
+                .icon(Icon::from(Lucide::Download))
+                .label(SharedString::from(t!("settings.core.upgrade_button")))
+        } else {
+            Button::new("check-core-update")
+                .icon(Icon::from(Lucide::RefreshCw))
+                .label(SharedString::from(t!("settings.core.upgrade_check")))
+        };
+        button
+            .small()
+            .loading(busy)
+            .disabled(busy)
+            .on_click(move |_, _, cx| {
+                model.update(cx, |upgrade, cx| if available { upgrade.install(cx) } else { upgrade.check(cx) })
+            })
+            .into_any_element()
+    });
+    SettingItem::new(t!("settings.core.upgrade").into_owned(), field).description(description.into_owned())
+}
+
+/// 最近一次检查的结果；之后切换了渠道就作废
+fn current_update(cx: &App) -> Option<&CoreUpdate> {
+    let channel = models::settings(cx).core.channel;
+    app::models(cx).upgrade.read(cx).update().filter(|u| u.channel == channel)
 }
 
 fn tray_page() -> SettingPage {

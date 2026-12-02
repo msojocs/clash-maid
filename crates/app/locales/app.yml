@@ -484,6 +484,36 @@ settings:
     geo_updated:
       en: GeoData updated
       zh-CN: GeoData 已更新
+    upgrade:
+      en: Core update
+      zh-CN: 内核更新
+    upgrade_desc:
+      en: Download the latest mihomo release for the selected channel
+      zh-CN: 下载所选渠道的最新 mihomo
+    upgrade_check:
+      en: Check
+      zh-CN: 检查更新
+    upgrade_button:
+      en: Upgrade
+      zh-CN: 升级
+    upgrade_checking:
+      en: Checking for updates…
+      zh-CN: 正在检查更新…
+    upgrade_available:
+      en: "%{version} is available"
+      zh-CN: "有新版本 %{version}"
+    up_to_date:
+      en: "Already the latest version (%{version})"
+      zh-CN: "已是最新版本（%{version}）"
+    upgrade_downloading:
+      en: "Downloading %{version}: %{progress}"
+      zh-CN: "正在下载 %{version}：%{progress}"
+    upgrade_installing:
+      en: "Installing %{version}…"
+      zh-CN: "正在安装 %{version}…"
+    upgraded:
+      en: "The core was upgraded to %{version}"
+      zh-CN: "内核已升级到 %{version}"
   tray:
     title:
       en: Tray
