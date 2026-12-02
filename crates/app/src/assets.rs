@@ -73,14 +73,15 @@ impl AssetSource for AppAssets {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use gpui_kit::assets::IconName;
 
     use super::*;
 
-    fn sources(dir: &Path, out: &mut Vec<String>) {
+    /// `dir` 下所有 Rust 源文件的内容
+    pub(crate) fn sources(dir: &Path, out: &mut Vec<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {

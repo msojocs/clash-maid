@@ -22,6 +22,9 @@ pub fn apply(language: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -35,7 +38,7 @@ mod tests {
     /// 每条文本都有所有语言的翻译，并且用到的参数相同
     #[test]
     fn translations_are_complete() {
-        fn params(text: &str) -> std::collections::BTreeSet<&str> {
+        fn params(text: &str) -> BTreeSet<&str> {
             text.split("%{").skip(1).filter_map(|s| s.split_once('}').map(|(name, _)| name)).collect()
         }
         fn walk(path: &str, value: &serde_yaml_ng::Value, missing: &mut Vec<String>) {
@@ -59,6 +62,52 @@ mod tests {
         let root: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).unwrap();
         let mut missing = Vec::new();
         walk("", &root, &mut missing);
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
+
+    /// 代码里直接写出的文本键和错误类别的键都有翻译；拼出来的键检查不到
+    #[test]
+    fn used_keys_exist() {
+        fn keys(path: &str, value: &serde_yaml_ng::Value, out: &mut BTreeSet<String>) {
+            let Some(map) = value.as_mapping() else { return };
+            if LANGUAGES.iter().any(|(code, _)| map.contains_key(*code)) {
+                out.insert(path.trim_start_matches('.').to_owned());
+                return;
+            }
+            for (key, value) in map {
+                keys(&format!("{path}.{}", key.as_str().unwrap_or_default()), value, out);
+            }
+        }
+        let root: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!("../locales/app.yml")).unwrap();
+        let mut known = BTreeSet::new();
+        keys("", &root, &mut known);
+
+        let mut used = BTreeSet::new();
+        let mut texts = Vec::new();
+        crate::assets::tests::sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut texts);
+        let is_key = |key: &str| !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || "._".contains(c));
+        for text in &texts {
+            // 测试模块里有故意不存在的键
+            let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for (at, _) in text.match_indices("t!(") {
+                // 跳过 assert!( 之类
+                if text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                if let Some(key) = text[at + 3..].trim_start().strip_prefix('"').and_then(|rest| rest.split('"').next())
+                    && is_key(key)
+                {
+                    used.insert(key.to_owned());
+                }
+            }
+        }
+        // ErrorKind::i18n_key
+        let errors = include_str!("../../core/src/error.rs");
+        let error_keys = errors.split("=> \"").skip(1).filter_map(|s| s.split('"').next());
+        used.extend(error_keys.filter(|key| key.starts_with("error.")).map(str::to_owned));
+
+        assert!(used.len() > 100 && used.iter().any(|k| k.starts_with("error.")), "{used:?}");
+        let missing: Vec<_> = used.difference(&known).collect();
         assert!(missing.is_empty(), "{missing:#?}");
     }
 }
