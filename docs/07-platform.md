@@ -587,7 +587,7 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 /usr/share/polkit-1/actions/io.github.msojocs.clash_gpui.policy
 ```
 
-- **安装脚本**：`postinst` 执行 `systemctl daemon-reload`（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 调用 `clash-gpui-service uninstall --keep-package-files`（[03-service.md](03-service.md#7-安装升级卸载)）。
+- **安装脚本**：`postinst` 执行 `systemctl daemon-reload`（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-gpui-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
 - **AppImage**：使用静态链接的新版 type2 runtime，不依赖宿主的 libfuse2。内含 mihomo 和服务二进制；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-gpui-service/`。
 - **渲染**：GPUI 在 Linux 上通过 wgpu 渲染，优先 Vulkan，不可用时回退到 GL/GLES；它可能跳过软件渲染的适配器。多显卡机器可以用环境变量 `ZED_DEVICE_ID` 指定显卡。虚拟机、只有 llvmpipe 的环境、NVIDIA 闭源驱动、X11 和 Wayland 的组合，需要在 M0 实测（[08-roadmap.md](08-roadmap.md)）。找不到可用的图形适配器时，把错误写到 stderr 和日志，并尽量通过 D-Bus 发一条通知，而不是静默退出。
 - Flatpak 和 Snap 不支持（[01-overview.md](01-overview.md#22-非目标)）。

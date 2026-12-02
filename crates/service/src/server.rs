@@ -230,17 +230,13 @@ mod windows {
 
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
-    };
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, RevertToSelf, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::System::Pipes::ImpersonateNamedPipeClient;
     use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 
     use super::*;
+    use crate::winsec::SecurityDescriptor;
 
     /// SYSTEM、Administrators 和管道的创建者完全控制；其他登录用户只能读写（0x12018b = FILE_GENERIC_READ |
     /// FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES），不能创建新的服务端实例
@@ -269,50 +265,13 @@ mod windows {
     }
 
     fn create(name: &str, security: &SecurityDescriptor, first: bool) -> io::Result<NamedPipeServer> {
-        let mut attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: security.0,
-            bInheritHandle: 0,
-        };
+        let mut attributes = security.attributes();
         // SAFETY: attributes 和其中的安全描述符在调用期间有效
         unsafe {
             ServerOptions::new()
                 .first_pipe_instance(first)
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
-        }
-    }
-
-    struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
-
-    // SAFETY: 描述符创建后只读，生命周期内不会被释放
-    unsafe impl Send for SecurityDescriptor {}
-    unsafe impl Sync for SecurityDescriptor {}
-
-    impl SecurityDescriptor {
-        fn from_sddl(sddl: &str) -> io::Result<Self> {
-            let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
-            let mut descriptor = null_mut();
-            // SAFETY: sddl 以 NUL 结尾；descriptor 由系统分配，drop 时 LocalFree
-            if unsafe {
-                ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                    sddl.as_ptr(),
-                    SDDL_REVISION_1,
-                    &mut descriptor,
-                    null_mut(),
-                )
-            } == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self(descriptor))
-        }
-    }
-
-    impl Drop for SecurityDescriptor {
-        fn drop(&mut self) {
-            // SAFETY: 由 ConvertStringSecurityDescriptorToSecurityDescriptorW 分配
-            unsafe { LocalFree(self.0) };
         }
     }
 

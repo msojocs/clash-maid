@@ -12,9 +12,9 @@ use crate::supervisor::{self, Supervisor};
 
 /// 就绪后调用 `ready`；`stop` 完成后停止内核并返回
 pub async fn run(layout: Layout, ready: impl FnOnce(), stop: impl Future<Output = ()>) -> Result<(), String> {
-    for dir in [&layout.state, &layout.logs] {
-        fsutil::create_dir(dir, 0o700).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
+    fsutil::create_private_dir(&layout.state, layout.dev)
+        .and_then(|()| fsutil::create_dir(&layout.logs, 0o700))
+        .map_err(|e| format!("cannot create the state directories: {e}"))?;
     let listener = Listener::bind(&layout).map_err(|e| format!("cannot listen on {}: {e}", layout.endpoint))?;
     let logs = CoreLogs::with_file(layout.logs.join("core.log"));
     let supervisor = Supervisor::new(layout.clone(), logs, supervisor::GRACE);
@@ -181,7 +181,9 @@ pub mod windows {
     /// 服务没有控制台，日志写到 `logs\service.log`，启动时超过上限就轮转一次
     fn init_log(layout: &Layout) {
         let path = layout.logs.join("service.log");
-        let file = crate::fsutil::create_dir(&layout.logs, 0o700).and_then(|()| {
+        let dirs = crate::fsutil::create_private_dir(&layout.state, layout.dev)
+            .and_then(|()| crate::fsutil::create_dir(&layout.logs, 0o700));
+        let file = dirs.and_then(|()| {
             if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
                 fs::rename(&path, path.with_extension("log.1"))?;
             }

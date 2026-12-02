@@ -1,0 +1,558 @@
+//! `install` / `uninstall`（docs/03-service.md §7）：把服务二进制和内核放到普通用户不能改写的位置，
+//! 登记授权用户，再交给 systemd / 服务管理器。可以重复执行：替换文件、保留授权名单、重启服务。
+//! `--root` 时文件都放在 root 下，只打印本应执行的系统操作。
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::cli::CoreSource;
+use crate::fsutil;
+use crate::home::GEO_FILES;
+use crate::layout::{BINARY_NAME, Layout};
+use crate::manifest;
+use crate::users::{AllowedUsers, UserId};
+
+#[cfg(windows)]
+pub use scm::{Target, install, uninstall};
+#[cfg(unix)]
+pub use systemd::{Target, install, uninstall};
+
+#[derive(Debug)]
+pub struct Options {
+    pub allow: UserId,
+    pub core: Option<CoreSource>,
+    /// 内置 geo 数据所在的目录
+    pub geo: Option<PathBuf>,
+}
+
+/// 两个平台相同的部分：状态目录、授权名单、内核和 geo 数据
+async fn prepare(layout: &Layout, options: &Options) -> Result<(), String> {
+    fsutil::create_private_dir(&layout.state, layout.dev)
+        .map_err(|e| format!("cannot create {}: {e}", layout.state.display()))?;
+    let path = layout.allowed_users();
+    let mut users = AllowedUsers::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if users.allow(options.allow.clone()) {
+        users.save(&path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    if let Some(core) = &options.core {
+        let entry = manifest::install(layout, core.channel, &core.from, &core.sha256)
+            .await
+            .map_err(|e| format!("cannot install the core: {e}"))?;
+        println!("installed the {} core {}", core.channel.as_str(), entry.version);
+    }
+    if let Some(dir) = &options.geo {
+        let count = copy_geo(dir, &layout.geo()).map_err(|e| format!("cannot copy the geo data: {e}"))?;
+        println!("copied {count} geo data files");
+    }
+    Ok(())
+}
+
+/// 只复制认识的文件名，缺少的跳过
+fn copy_geo(from: &Path, to: &Path) -> io::Result<usize> {
+    fsutil::create_dir(to, 0o700)?;
+    let mut count = 0;
+    for name in GEO_FILES {
+        let source = from.join(name);
+        if fs::metadata(&source).is_ok_and(|m| m.is_file()) {
+            fsutil::write_atomic(&to.join(name), &fs::read(&source)?, 0o600)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// 把正在运行的二进制复制到 `dir`；运行的就是那个文件时不复制
+fn copy_self(exe: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let target = dir.join(BINARY_NAME);
+    if fs::canonicalize(&target).is_ok_and(|t| t == exe) {
+        return Ok(target);
+    }
+    fsutil::create_dir(dir, 0o755)
+        .and_then(|()| fsutil::write_atomic(&target, &fs::read(exe)?, 0o755))
+        .map_err(|e| format!("cannot copy the service to {}: {e}", target.display()))?;
+    Ok(target)
+}
+
+/// 状态、日志和可信内核
+fn remove_state(layout: &Layout) -> Result<(), String> {
+    remove_dir(&layout.state)?;
+    remove_dir(&layout.logs)?;
+    remove_dir(&layout.cores)?;
+    #[cfg(unix)]
+    remove_dir(&layout.run)?;
+    Ok(())
+}
+
+/// 不跟随符号链接；不存在时什么也不做
+fn remove_dir(dir: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("cannot remove {}: {e}", dir.display())),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(unix)]
+mod systemd {
+    use std::process::Command;
+
+    use super::*;
+
+    const UNIT_NAME: &str = "clash-gpui-service.service";
+    const UNIT_TEMPLATE: &str = include_str!("../dist/clash-gpui-service.service.in");
+
+    /// 服务二进制和 unit 的位置
+    #[derive(Debug)]
+    pub struct Target {
+        /// 正在运行的二进制（已解析符号链接）
+        exe: PathBuf,
+        /// 软件包自带、默认不启用的二进制和 unit
+        package_binary: PathBuf,
+        package_unit: PathBuf,
+        /// AppImage / tar 包安装时把二进制复制到这里，unit 写到 `unit`
+        program: PathBuf,
+        unit: PathBuf,
+        /// `--root` 时不执行 systemctl，只记下来
+        skipped: Option<Vec<String>>,
+    }
+
+    impl Target {
+        pub fn system(exe: PathBuf) -> Self {
+            Self {
+                exe,
+                package_binary: PathBuf::from("/usr/lib/clash-gpui").join(BINARY_NAME),
+                package_unit: Path::new("/usr/lib/systemd/system").join(UNIT_NAME),
+                program: Path::new("/usr/local/lib").join(crate::layout::SERVICE_NAME),
+                unit: Path::new("/etc/systemd/system").join(UNIT_NAME),
+                skipped: None,
+            }
+        }
+
+        pub fn dev(root: &Path, exe: PathBuf) -> Self {
+            Self {
+                exe,
+                package_binary: root.join("package").join(BINARY_NAME),
+                package_unit: root.join("package").join(UNIT_NAME),
+                program: root.join("program"),
+                unit: root.join("systemd").join(UNIT_NAME),
+                skipped: Some(Vec::new()),
+            }
+        }
+
+        fn systemctl(&mut self, args: &[&str]) -> Result<(), String> {
+            let line = format!("systemctl {}", args.join(" "));
+            if let Some(skipped) = &mut self.skipped {
+                println!("skipped (--root): {line}");
+                skipped.push(line);
+                return Ok(());
+            }
+            let status =
+                Command::new("systemctl").args(args).status().map_err(|e| format!("cannot run systemctl: {e}"))?;
+            if status.success() { Ok(()) } else { Err(format!("`{line}` failed ({status})")) }
+        }
+
+        /// 删除复制安装的二进制和 unit，返回 unit 是否存在过
+        fn remove_copy(&self) -> Result<bool, String> {
+            let existed = fs::symlink_metadata(&self.unit).is_ok();
+            fsutil::remove_if_exists(&self.unit).map_err(|e| format!("cannot remove {}: {e}", self.unit.display()))?;
+            remove_dir(&self.program)?;
+            Ok(existed)
+        }
+    }
+
+    pub async fn install(layout: &Layout, target: &mut Target, options: &Options) -> Result<(), String> {
+        prepare(layout, options).await?;
+        let packaged =
+            target.package_unit.is_file() && fs::canonicalize(&target.package_binary).is_ok_and(|p| p == target.exe);
+        if packaged {
+            // 软件包自带 unit；以前用复制方式安装过的话，/etc 下的 unit 会盖住它
+            target.remove_copy()?;
+        } else {
+            let binary = copy_self(&target.exe, &target.program)?;
+            let text = unit(&binary)?;
+            if let Some(dir) = target.unit.parent() {
+                fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            }
+            fsutil::write_atomic(&target.unit, text.as_bytes(), 0o644)
+                .map_err(|e| format!("cannot write {}: {e}", target.unit.display()))?;
+        }
+        target.systemctl(&["daemon-reload"])?;
+        target.systemctl(&["enable", UNIT_NAME])?;
+        // 已经在运行的换成新文件重启；Type=notify，服务就绪后才返回
+        target.systemctl(&["restart", UNIT_NAME])?;
+        if target.skipped.is_none() {
+            println!("the service is installed and running");
+        }
+        Ok(())
+    }
+
+    /// 停用服务并删除复制安装的文件和全部状态；软件包自带的文件留给包管理器
+    pub async fn uninstall(layout: &Layout, target: &mut Target) -> Result<(), String> {
+        if fs::symlink_metadata(&target.unit).is_ok() || target.package_unit.is_file() {
+            target.systemctl(&["disable", "--now", UNIT_NAME])?;
+        }
+        if target.remove_copy()? {
+            target.systemctl(&["daemon-reload"])?;
+        }
+        remove_state(layout)?;
+        println!("the service is uninstalled");
+        Ok(())
+    }
+
+    /// ExecStart 不加引号，路径中不能有需要转义的字符
+    pub fn unit(binary: &Path) -> Result<String, String> {
+        let path = binary
+            .to_str()
+            .filter(|p| p.starts_with('/') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b)));
+        let path = path.ok_or_else(|| format!("{} cannot be used in a systemd unit", binary.display()))?;
+        Ok(UNIT_TEMPLATE.replace("@BINARY@", path))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use cg_service_ipc::CoreChannel;
+
+        use super::*;
+        use crate::testutil;
+
+        fn options(core: Option<CoreSource>, geo: Option<PathBuf>) -> Options {
+            Options { allow: UserId::parse("1000").unwrap(), core, geo }
+        }
+
+        fn fake_exe(dir: &Path) -> PathBuf {
+            let exe = dir.join("bundled").join(BINARY_NAME);
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, "service v1").unwrap();
+            exe.canonicalize().unwrap()
+        }
+
+        #[tokio::test]
+        async fn installs_by_copying() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("svc");
+            let layout = Layout::dev(&root);
+            let exe = fake_exe(dir.path());
+            let core = dir.path().join("core");
+            fs::write(&core, testutil::FAKE_CORE).unwrap();
+            fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+            let sha256 = manifest::sha256_file(&core).unwrap();
+            let geo = dir.path().join("geo");
+            fs::create_dir(&geo).unwrap();
+            fs::write(geo.join("geoip.metadb"), "ip").unwrap();
+            fs::write(geo.join("unknown.dat"), "x").unwrap();
+
+            let mut target = Target::dev(&root, exe.clone());
+            let source = CoreSource { channel: CoreChannel::Alpha, from: core, sha256 };
+            install(&layout, &mut target, &options(Some(source), Some(geo))).await.unwrap();
+            let binary = root.join("program").join(BINARY_NAME);
+            assert_eq!(fs::read_to_string(&binary).unwrap(), "service v1");
+            let text = fs::read_to_string(&target.unit).unwrap();
+            assert!(text.contains(&format!("\nExecStart={} run\n", binary.display())), "{text}");
+            assert!(text.contains("\nType=notify\n"));
+            assert_eq!(
+                target.skipped.as_deref().unwrap(),
+                [
+                    "systemctl daemon-reload",
+                    "systemctl enable clash-gpui-service.service",
+                    "systemctl restart clash-gpui-service.service"
+                ]
+            );
+            assert!(AllowedUsers::load(&layout.allowed_users()).unwrap().contains(&UserId::parse("1000").unwrap()));
+            assert!(layout.cores.join("mihomo-alpha").is_file());
+            assert_eq!(fs::read_to_string(layout.geo().join("geoip.metadb")).unwrap(), "ip");
+            assert!(!layout.geo().join("unknown.dat").exists());
+
+            // 再装一次：替换二进制，保留授权名单和内核
+            fs::write(&exe, "service v2").unwrap();
+            let mut target = Target::dev(&root, exe.clone());
+            let other = Options { allow: UserId::parse("1001").unwrap(), core: None, geo: None };
+            install(&layout, &mut target, &other).await.unwrap();
+            assert_eq!(fs::read_to_string(&binary).unwrap(), "service v2");
+            let users = AllowedUsers::load(&layout.allowed_users()).unwrap();
+            assert_eq!(users.users.len(), 2);
+            assert!(layout.cores.join("mihomo-alpha").is_file());
+
+            // 从复制后的位置运行也可以
+            let mut target = Target::dev(&root, binary.canonicalize().unwrap());
+            install(&layout, &mut target, &options(None, None)).await.unwrap();
+            assert_eq!(fs::read_to_string(&binary).unwrap(), "service v2");
+
+            let mut target = Target::dev(&root, exe);
+            uninstall(&layout, &mut target).await.unwrap();
+            assert_eq!(
+                target.skipped.as_deref().unwrap(),
+                ["systemctl disable --now clash-gpui-service.service", "systemctl daemon-reload"]
+            );
+            for path in [&target.unit, &target.program, &layout.state, &layout.cores, &layout.logs] {
+                assert!(!path.exists(), "{}", path.display());
+            }
+            // 没有安装时什么也不做
+            let mut target = Target::dev(&root, PathBuf::from("/x"));
+            uninstall(&layout, &mut target).await.unwrap();
+            assert_eq!(target.skipped.as_deref().unwrap(), [] as [&str; 0]);
+        }
+
+        #[tokio::test]
+        async fn uses_the_package_files() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("svc");
+            let layout = Layout::dev(&root);
+            let mut target = Target::dev(&root, PathBuf::new());
+            fs::create_dir_all(target.package_unit.parent().unwrap()).unwrap();
+            fs::write(&target.package_binary, "packaged").unwrap();
+            fs::write(&target.package_unit, unit(&target.package_binary).unwrap()).unwrap();
+            target.exe = target.package_binary.canonicalize().unwrap();
+            // 之前用复制方式装过
+            fs::create_dir_all(target.unit.parent().unwrap()).unwrap();
+            fs::write(&target.unit, "old").unwrap();
+            fs::create_dir_all(&target.program).unwrap();
+
+            install(&layout, &mut target, &options(None, None)).await.unwrap();
+            assert!(!target.unit.exists() && !target.program.exists());
+            assert!(target.package_binary.exists() && target.package_unit.exists());
+            assert_eq!(target.skipped.as_ref().unwrap()[0], "systemctl daemon-reload");
+
+            target.skipped = Some(Vec::new());
+            uninstall(&layout, &mut target).await.unwrap();
+            assert_eq!(target.skipped.as_deref().unwrap(), ["systemctl disable --now clash-gpui-service.service"]);
+            assert!(target.package_binary.exists() && target.package_unit.exists());
+            assert!(!layout.state.exists());
+        }
+
+        #[test]
+        fn writes_the_unit() {
+            let text = unit(Path::new("/usr/lib/clash-gpui/clash-gpui-service")).unwrap();
+            assert!(text.contains("\nExecStart=/usr/lib/clash-gpui/clash-gpui-service run\n"));
+            assert!(!text.contains('@'));
+            for path in ["relative/x", "/opt/my app/x", "/opt/%h/x", "/opt/$X/x"] {
+                assert!(unit(Path::new(path)).is_err(), "{path}");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod scm {
+    use std::ffi::OsStr;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use cg_service_ipc::CoreChannel;
+    use windows_service::service::{
+        Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceErrorControl, ServiceFailureActions,
+        ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState, ServiceType,
+    };
+    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+
+    use super::*;
+    use crate::layout::SERVICE_NAME;
+
+    const DISPLAY_NAME: &str = "Clash GPUI Service";
+    const DESCRIPTION: &str = "Runs the mihomo core of clash-gpui with administrator rights for the TUN mode.";
+    /// 同名的两条入站规则，分别放行 stable 和 alpha 内核（docs/07-platform.md §3）
+    const FIREWALL_RULE: &str = "clash-gpui-service-core";
+    const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+    const ACCESS: ServiceAccess = ServiceAccess::QUERY_STATUS
+        .union(ServiceAccess::START)
+        .union(ServiceAccess::STOP)
+        .union(ServiceAccess::CHANGE_CONFIG)
+        .union(ServiceAccess::DELETE);
+    const NO_ARGS: &[&OsStr] = &[];
+
+    /// 服务二进制的位置
+    #[derive(Debug)]
+    pub struct Target {
+        /// 正在运行的二进制（已解析符号链接）
+        exe: PathBuf,
+        /// 服务二进制所在的受保护目录
+        program: PathBuf,
+        /// `--root`：不注册服务，不改防火墙
+        dev: bool,
+    }
+
+    impl Target {
+        pub fn system(exe: PathBuf) -> Self {
+            Self { exe, program: crate::layout::program_dir(), dev: false }
+        }
+
+        pub fn dev(root: &Path, exe: PathBuf) -> Self {
+            Self { exe, program: root.join("program"), dev: true }
+        }
+    }
+
+    pub async fn install(layout: &Layout, target: &mut Target, options: &Options) -> Result<(), String> {
+        if target.dev {
+            prepare(layout, options).await?;
+            copy_self(&target.exe, &target.program)?;
+            println!("skipped (--root): register the service and add the firewall rules");
+            return Ok(());
+        }
+        let manager = ServiceManager::local_computer(
+            None::<&str>,
+            ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
+        )
+        .map_err(|e| format!("cannot open the service manager: {e}"))?;
+        let existing = open(&manager)?;
+        // 运行中的二进制和内核不能替换
+        if let Some(service) = &existing {
+            stop(service).await?;
+        }
+        let binary = match replace_files(layout, target, options).await {
+            Ok(binary) => binary,
+            Err(e) => {
+                if let Some(service) = &existing {
+                    let _ = service.start(NO_ARGS);
+                }
+                return Err(e);
+            }
+        };
+        let info = ServiceInfo {
+            name: SERVICE_NAME.into(),
+            display_name: DISPLAY_NAME.into(),
+            service_type: ServiceType::OWN_PROCESS,
+            start_type: ServiceStartType::AutoStart,
+            error_control: ServiceErrorControl::Normal,
+            executable_path: binary,
+            launch_arguments: vec!["run".into()],
+            dependencies: Vec::new(),
+            // LocalSystem
+            account_name: None,
+            account_password: None,
+        };
+        let service = match existing {
+            Some(service) => service.change_config(&info).map(|()| service),
+            None => manager.create_service(&info, ACCESS),
+        }
+        .map_err(|e| format!("cannot register the service: {e}"))?;
+        configure(&service).map_err(|e| format!("cannot configure the service: {e}"))?;
+        service.start(NO_ARGS).map_err(|e| format!("cannot start the service: {e}"))?;
+        wait(&service, ServiceState::Running)
+            .await
+            .map_err(|e| format!("{e}; see {}", layout.logs.join("service.log").display()))?;
+        println!("the service is installed and running");
+        Ok(())
+    }
+
+    async fn replace_files(layout: &Layout, target: &Target, options: &Options) -> Result<PathBuf, String> {
+        prepare(layout, options).await?;
+        let binary = copy_self(&target.exe, &target.program)?;
+        delete_firewall_rules();
+        for channel in CoreChannel::ALL {
+            let program = layout.cores.join(manifest::core_file(channel));
+            netsh(&[
+                "add",
+                "rule",
+                &format!("name={FIREWALL_RULE}"),
+                "dir=in",
+                "action=allow",
+                "enable=yes",
+                "profile=any",
+                &format!("program={}", program.display()),
+            ])?;
+        }
+        Ok(binary)
+    }
+
+    /// 停止并删除服务、防火墙规则、全部文件
+    pub async fn uninstall(layout: &Layout, target: &mut Target) -> Result<(), String> {
+        if target.dev {
+            println!("skipped (--root): delete the service and the firewall rules");
+        } else {
+            let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+                .map_err(|e| format!("cannot open the service manager: {e}"))?;
+            if let Some(service) = open(&manager)? {
+                stop(&service).await?;
+                service.delete().map_err(|e| format!("cannot delete the service: {e}"))?;
+            }
+            delete_firewall_rules();
+        }
+        remove_state(layout)?;
+        // 正在运行的程序不能删除自己
+        if fs::canonicalize(&target.program).is_ok_and(|p| target.exe.starts_with(p)) {
+            println!("delete {} after this program exits", target.program.display());
+        } else {
+            remove_dir(&target.program)?;
+        }
+        println!("the service is uninstalled");
+        Ok(())
+    }
+
+    fn open(manager: &ServiceManager) -> Result<Option<Service>, String> {
+        match manager.open_service(SERVICE_NAME, ACCESS) {
+            Ok(service) => Ok(Some(service)),
+            Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST) => {
+                Ok(None)
+            }
+            Err(e) => Err(format!("cannot open the service: {e}")),
+        }
+    }
+
+    fn configure(service: &Service) -> windows_service::Result<()> {
+        service.set_description(DESCRIPTION)?;
+        // 前两次失败后重启，之后不再重启；一天内没有失败就重新计数
+        let restart =
+            |secs| ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(secs) };
+        service.update_failure_actions(ServiceFailureActions {
+            reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(24 * 3600)),
+            reboot_msg: None,
+            command: None,
+            actions: Some(vec![
+                restart(2),
+                restart(10),
+                ServiceAction { action_type: ServiceActionType::None, delay: Duration::ZERO },
+            ]),
+        })?;
+        // 以非零退出码停止（例如管道被占用）也算失败
+        service.set_failure_actions_on_non_crash_failures(true)?;
+        // 关机时留出停止内核的时间
+        service.set_preshutdown_timeout(Duration::from_secs(20))
+    }
+
+    async fn stop(service: &Service) -> Result<(), String> {
+        let state = service.query_status().map_err(|e| format!("cannot query the service: {e}"))?.current_state;
+        if state == ServiceState::Stopped {
+            return Ok(());
+        }
+        if state != ServiceState::StopPending {
+            service.stop().map_err(|e| format!("cannot stop the service: {e}"))?;
+        }
+        wait(service, ServiceState::Stopped).await
+    }
+
+    /// 最多等 30 秒
+    async fn wait(service: &Service, want: ServiceState) -> Result<(), String> {
+        for _ in 0..150 {
+            let state = service.query_status().map_err(|e| format!("cannot query the service: {e}"))?.current_state;
+            if state == want {
+                return Ok(());
+            }
+            if want == ServiceState::Running && state == ServiceState::Stopped {
+                return Err("the service stopped right after starting".into());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Err(format!("the service did not become {want:?} in time"))
+    }
+
+    /// 规则不存在时 netsh 返回失败，忽略
+    fn delete_firewall_rules() {
+        let _ = netsh(&["delete", "rule", &format!("name={FIREWALL_RULE}")]);
+    }
+
+    fn netsh(args: &[&str]) -> Result<(), String> {
+        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let output = Command::new(system.join(r"System32\netsh.exe"))
+            .args(["advfirewall", "firewall"])
+            .args(args)
+            .output()
+            .map_err(|e| format!("cannot run netsh: {e}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let message = String::from_utf8_lossy(&output.stdout);
+            Err(format!("netsh advfirewall firewall {} failed: {}", args[0], message.trim()))
+        }
+    }
+}

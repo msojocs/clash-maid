@@ -17,25 +17,27 @@ TUN 模式需要特权：Linux 上创建 tun 设备、改路由需要 `CAP_NET_A
 
 ```text
 clash-gpui-service run                     # 服务入口（由 SCM / systemd 调用）
-clash-gpui-service install   --allow <uid|SID> [--core <path> --sha256 <hex>] [--channel stable|alpha]
+clash-gpui-service install   --allow <uid|SID> [--core <path> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
 clash-gpui-service uninstall
 clash-gpui-service allow-user <uid|SID> | deny-user <uid|SID>
 clash-gpui-service core install --channel <c> --from <path> --sha256 <hex>
-clash-gpui-service status                  # 供排障使用，输出 JSON
+clash-gpui-service status                  # 供排障使用，输出可读文本
 ```
 
-除 `run` 与 `status` 外，所有子命令都要求以管理员或 root 身份运行。主程序通过 UAC（`ShellExecuteExW`，`verb = "runas"`）或 `pkexec` 调用这些子命令。
+除 `run` 与 `status` 外，所有子命令都要求以管理员或 root 身份运行，否则直接报错。
 
-依赖保持最小：`tokio`、`serde`、`ciborium`、`tokio-util`（codec）、`sha2`、`tracing`；Windows 额外依赖 `windows-service` 和 `windows`；Linux 额外依赖 `nix`、`posix-acl`。服务**不依赖** `cg-core` 和 `cg-config`，也不发起任何网络请求，以保证代码易于审计。
+所有子命令都接受 `--root <dir>`，供开发和测试使用：所有目录都放在 `<dir>` 下，以普通用户身份运行，不检查目录所有者，也不设置 ACL；`install` / `uninstall` 只放置文件，systemctl 和服务管理器的步骤只打印出来。主程序通过 UAC（`ShellExecuteExW`，`verb = "runas"`）或 `pkexec` 调用这些子命令。
+
+依赖保持最小：`tokio`、`serde`、`ciborium`、`tokio-util`（codec）、`sha2`、`tracing`；Windows 额外依赖 `windows-service` 和 `windows-sys`；Unix 上只额外依赖 `libc`（POSIX ACL 直接写 `system.posix_acl_access` 扩展属性）。服务**不依赖** `cg-core` 和 `cg-config`，也不发起任何网络请求，以保证代码易于审计。
 
 ## 3. 平台落地
 
 | 项目 | Windows | Linux |
 | --- | --- | --- |
-| 服务管理器 | SCM，服务名 `ClashGpuiService`，以 LocalSystem 身份运行，自动启动 | systemd：`clash-gpui-service.service`，`Type=notify`，`Restart=on-failure`；OpenRC 列为 P2 |
+| 服务管理器 | SCM，服务名 `clash-gpui-service`（显示名 Clash GPUI Service），以 LocalSystem 身份运行，自动启动；前两次失败后自动重启 | systemd：`clash-gpui-service.service`，`Type=notify`，`Restart=on-failure`，`KillMode=mixed`（模板在 `crates/service/dist/`）；OpenRC 列为 P2 |
 | 服务二进制 | `%ProgramFiles%\clash-gpui-service\clash-gpui-service.exe` | 软件包安装时为 `/usr/lib/clash-gpui/clash-gpui-service`；AppImage / tar 包安装时为 `/usr/local/lib/clash-gpui-service/clash-gpui-service` |
 | 可信内核目录 | `%ProgramFiles%\clash-gpui-service\cores\` | `/var/lib/clash-gpui-service/cores/`（root:root，0755） |
-| 状态目录 | `%ProgramData%\clash-gpui-service\`（ACL 只允许 SYSTEM 和 Administrators） | `/var/lib/clash-gpui-service/`（0700） |
+| 状态目录 | `%ProgramData%\clash-gpui-service\`（ACL 只允许 SYSTEM 和 Administrators，不继承上级；目录已存在而所有者不是这两者时拒绝安装） | `/var/lib/clash-gpui-service/`（0700） |
 | 所有者工作目录 | `%ProgramData%\clash-gpui-service\owners\<SID>\` | `/var/lib/clash-gpui-service/owners/<uid>/` |
 | IPC 入口 | `\\.\pipe\clash-gpui-service` | `/run/clash-gpui-service/service.sock`（0666，靠 `SO_PEERCRED` 鉴权） |
 | 日志 | `%ProgramData%\clash-gpui-service\logs\` | journald 加 `/var/log/clash-gpui-service/` |
@@ -59,8 +61,8 @@ clash-gpui-service status                  # 供排障使用，输出 JSON
    - 订阅中的本地文件 provider 和 ssh 私钥，由主程序的 Enhancer 改写成相对路径，并把文件内容打进 bundle（见 [04-config.md](04-config.md#64-服务模式下的路径改写)）。
 4. **调用方鉴权**
    - Linux：通过 `SO_PEERCRED` 取得对端 uid。
-   - Windows：`GetNamedPipeClientProcessId` → `OpenProcessToken` → 取用户 SID。
-   - 只有 `allowed_users` 名单中的用户可以调用。名单在 `install` 时写入：Linux 取 `PKEXEC_UID`，Windows 由安装命令行传入 SID，因为批准 UAC 的管理员就是授权者。
+   - Windows：服务模拟客户端（`ImpersonateNamedPipeClient`），从线程令牌取用户 SID 后立即恢复自己的身份，恢复失败就终止进程。不用 `GetNamedPipeClientProcessId`，因为进程号可能被复用。
+   - 只有 `allowed_users` 名单中的用户可以调用。名单在 `install` 时写入：主程序用 `--allow` 传入自己的 uid 或 SID，批准 pkexec / UAC 的管理员就是授权者。
    - 之后可以用 `allow-user` 增加用户，同样需要提权。
 5. **单一所有者**
    - 同一时刻只有一个所有者的内核在运行。
@@ -88,7 +90,8 @@ clash-gpui-service status                  # 供排障使用，输出 JSON
 
 ### 6.1 传输与编码
 
-- Linux 用 unix socket，Windows 用命名管道。命名管道的 ACL 允许 Authenticated Users 读写，具体权限由 §4 第 4 条的鉴权决定。
+- Linux 用 unix socket，Windows 用命名管道，具体权限由 §4 第 4 条的鉴权决定。
+- 命名管道的 DACL 为 `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12018b;;;AU)`：Authenticated Users 只能读写，没有创建新服务端实例的权限。客户端以 `GENERIC_READ | FILE_WRITE_DATA` 打开管道，并带 `SECURITY_IDENTIFICATION`，服务只能识别客户端身份，不能冒用。
 - 帧格式：`tokio_util::codec::LengthDelimitedCodec`，4 字节大端长度前缀，单帧最大 80 MiB。
 - 编码用 CBOR（`ciborium`）。选择它是因为能原生承载二进制文件内容，又与 serde 兼容。
 - 协议类型定义在 `cg-service-ipc` 中，主程序和服务共用同一份代码。
@@ -147,7 +150,9 @@ pub enum ErrorCode {
 
 - 每个连接必须先完成 `Hello` 握手。协议版本不一致时，服务在 `HelloAck` 中报告自己的协议和版本后断开，主程序把服务状态标为 `ServiceHealth::VersionMismatch`，并提示用户更新服务。因此 `Hello` / `HelloAck` 的形状在任何版本中都不能改。
 - `GetStatus` 不要求授权，供排障使用；它只告诉调用方自己是否被授权、当前所有者是不是自己，不透露其他用户的身份。
-- Windows 上客户端连上管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。Linux 上 `/run/clash-gpui-service/` 只有 root 能创建，不存在这个问题。
+- Windows 上客户端连上默认管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。`--root` 开发模式的管道由普通用户创建，不做这项检查。Linux 上 `/run/clash-gpui-service/` 只有 root 能创建，不存在这个问题。
+- `StartCore` 在控制器能连上之后才返回，主程序拿到 `Started` 就可以直接使用控制器。
+- `GetCoreLogs` 只返回给最近一次启动内核的用户。换所有者时服务清空日志，新所有者看不到上一个人的日志（其中可能有节点地址）。
 - bundle 的路径规则（`cg-service-ipc::bundle`）：每段都是普通文件名，不能有 `.`、`..`、空段、盘符、反斜杠、控制字符和 Windows 设备名；按不区分大小写去重；`config.yaml`、`check.yaml` 由服务自己写，bundle 不能占用。
 - 配置校验（`mihomo -t`）在服务侧也会执行一次，使用可信内核和所有者工作目录。服务不信任客户端给出的校验结果。
 
@@ -182,15 +187,18 @@ sequenceDiagram
 
 - 应用内安装：`ShellExecuteExW` 以 `runas` 提权运行安装目录中的 `clash-gpui-service.exe install ...`，然后等待进程结束并读取退出码。
 - 使用 NSIS/Inno 安装包按“所有用户”安装时，安装器里可以勾选“安装 TUN 服务”，执行同一条命令。
-- `install` 同时为受保护目录中的内核添加一条入站防火墙规则。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这条规则。
-- 卸载程序先执行 `clash-gpui-service uninstall`。
+- `install` 先停止已有的服务（运行中的二进制和内核不能替换），把自己复制到 `%ProgramFiles%\clash-gpui-service\`，创建或更新服务配置，再启动并等待进入运行状态。中途失败时尝试启动原来的服务。
+- `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-gpui-service-core`，stable 和 alpha 各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
+- 卸载程序先执行 `clash-gpui-service uninstall`：停止并删除服务、防火墙规则、状态目录和程序目录。从程序目录里的那份二进制执行时，它删不掉自己，会提示在退出后手动删除。
 
 **Linux**
 
-- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-gpui/clash-gpui-service` 和 `/usr/lib/systemd/system/clash-gpui-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-gpui/clash-gpui-service install --allow <uid>`，只做 `systemctl enable --now` 和授权，不需要复制文件。
-- 通过 AppImage 或 tar 包安装时：`install` 会把二进制复制到 `/usr/local/lib/clash-gpui-service/`，生成 unit 文件写到 `/etc/systemd/system/`，然后执行 `daemon-reload` 和 `enable --now`。
+- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-gpui/clash-gpui-service` 和 `/usr/lib/systemd/system/clash-gpui-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-gpui/clash-gpui-service install --allow <uid>`。`install` 发现自己就是包里的二进制、且包里的 unit 存在时，不复制文件，只授权并启用服务；以前用复制方式装过的话，先删掉那份文件和 `/etc` 下会盖住包里 unit 的那份 unit。
+- 通过 AppImage 或 tar 包安装时：`install` 会把二进制复制到 `/usr/local/lib/clash-gpui-service/`，由模板生成 unit 写到 `/etc/systemd/system/`。
+- 两种方式最后都执行 `daemon-reload`、`enable` 和 `restart`。unit 是 `Type=notify`，`restart` 在服务就绪后才返回，失败时 `install` 报错。
 - 没有 `pkexec`（无 polkit 代理）时，不代为收集 sudo 密码，而是展示一条可复制的 `sudo ...` 命令，让用户在终端中执行。
-- deb 的 `prerm` 或 rpm 的 `%preun` 调用 `clash-gpui-service uninstall --keep-package-files`。
+- `uninstall` 执行 `disable --now`，删除复制安装的文件、状态目录（授权名单、可信内核、所有者工作目录）和日志。包里的文件只由包管理器删除，`uninstall` 不碰。
+- deb 的 `prerm`（参数为 `remove` 时）和 rpm 的 `%preun`（`$1 -eq 0` 时）调用 `clash-gpui-service uninstall`；升级软件包时不调用，服务继续使用原来的状态。
 
 **升级**：主程序版本升级后，如果握手返回 `ProtocolMismatch`，或者服务版本低于主程序内置的版本，就提示“更新服务”，再执行一遍 `install`。`install` 是幂等的：停止服务、替换文件、保留 `allowed_users`、重新启动。
 
@@ -200,12 +208,12 @@ sequenceDiagram
 
 ```text
 clash-gpui-service run
- ├─ ServiceHost       Windows：service_dispatcher + 控制处理器（Stop / Shutdown / PreShutdown）
- │                    Linux：sd_notify(READY=1)；处理 SIGTERM
+ ├─ ServiceHost       Windows：service_dispatcher + 控制处理器（Stop / PreShutdown），日志写 logs\service.log
+ │                    Linux：sd_notify(READY=1 / STOPPING=1)；处理 SIGTERM / SIGINT
  ├─ IpcServer         接受连接 → 鉴权 → 每个连接一个任务处理 Request
  ├─ OwnerRegistry     allowed_users、当前所有者、租约计时器
  ├─ CoreSupervisor    以特权启动和监督 mihomo（与主程序 Sidecar 的逻辑相同：Job Object / SIGTERM→SIGKILL、退避重启）
- ├─ BundleWriter      校验并原子写入所有者工作目录（先写 tmp 目录，再整体 rename）
+ ├─ BundleWriter      校验后逐个原子替换文件，配置最后写（工作目录里有 cache.db、geo 数据和 provider，不能整体替换）
  └─ LogRing           内核输出环形缓冲（2000 行，带递增 seq），同时写入日志文件
 ```
 

@@ -12,7 +12,7 @@ use crate::users::UserId;
 use crate::{controller, manifest};
 
 /// `-v` 报告版本；`-t` 时配置里有 bad 就报错；运行时打印配置，工作目录里出现 crash 文件时删掉它并以 2 退出
-const FAKE_CORE: &str = r#"#!/bin/sh
+pub const FAKE_CORE: &str = r#"#!/bin/sh
 case "$1" in
 -v) echo 'Mihomo Meta v1.2.3 linux amd64'; exit 0 ;;
 -t) if grep -q bad "$5"; then echo 'level=fatal msg="bad config"'; fi; exit 0 ;;

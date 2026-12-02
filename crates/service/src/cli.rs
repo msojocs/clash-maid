@@ -13,7 +13,7 @@ commands:
   run                         run the service (started by the service manager)
   install --allow <user> [--core <file> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
                               install or repair the service and allow <user> to use it
-  uninstall [--keep-package-files]
+  uninstall                   stop and remove the service and its state
   allow-user <user>           allow another user to use the service
   deny-user <user>
   core install --from <file> --sha256 <hex> [--channel stable|alpha]
@@ -23,7 +23,8 @@ commands:
 <user> is a uid on Linux and a SID on Windows.
 
 options:
-  --root <dir>   keep all state under <dir> and run without privileges (development only)
+  --root <dir>   keep all files under <dir> and run without privileges; install and uninstall
+                 only print the systemctl / service manager steps (development only)
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,7 +37,7 @@ pub struct Cli {
 pub enum Command {
     Run,
     Install { allow: UserId, core: Option<CoreSource>, geo: Option<PathBuf> },
-    Uninstall { keep_package_files: bool },
+    Uninstall,
     AllowUser(UserId),
     DenyUser(UserId),
     CoreInstall(CoreSource),
@@ -51,11 +52,10 @@ pub struct CoreSource {
 }
 
 const VALUE_OPTIONS: &[&str] = &["--root", "--allow", "--core", "--from", "--sha256", "--channel", "--geo"];
-const FLAG_OPTIONS: &[&str] = &["--keep-package-files"];
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut words = Vec::new();
-    let mut options: Vec<(&'static str, Option<String>)> = Vec::new();
+    let mut options: Vec<(&'static str, String)> = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if !arg.starts_with("--") {
@@ -66,17 +66,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
             None => (arg, None),
         };
-        if let Some(&name) = VALUE_OPTIONS.iter().find(|o| **o == name) {
-            let value = inline.or_else(|| args.next()).ok_or_else(|| format!("{name} needs a value"))?;
-            options.push((name, Some(value)));
-        } else if let Some(&name) = FLAG_OPTIONS.iter().find(|o| **o == name) {
-            if inline.is_some() {
-                return Err(format!("{name} does not take a value"));
-            }
-            options.push((name, None));
-        } else {
-            return Err(format!("unknown option {name}"));
-        }
+        let &name = VALUE_OPTIONS.iter().find(|o| **o == name).ok_or_else(|| format!("unknown option {name}"))?;
+        let value = inline.or_else(|| args.next()).ok_or_else(|| format!("{name} needs a value"))?;
+        options.push((name, value));
     }
     let mut options = Options(options);
     let root = options.take("--root").map(PathBuf::from);
@@ -91,7 +83,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             };
             Command::Install { allow, core, geo: options.take("--geo").map(PathBuf::from) }
         }
-        ["uninstall"] => Command::Uninstall { keep_package_files: options.flag("--keep-package-files") },
+        ["uninstall"] => Command::Uninstall,
         ["allow-user", id] => Command::AllowUser(user(id)?),
         ["deny-user", id] => Command::DenyUser(user(id)?),
         ["core", "install"] => {
@@ -108,18 +100,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     Ok(Cli { command, root })
 }
 
-struct Options(Vec<(&'static str, Option<String>)>);
+struct Options(Vec<(&'static str, String)>);
 
 impl Options {
     fn take(&mut self, name: &str) -> Option<String> {
         let index = self.0.iter().position(|(n, _)| *n == name)?;
-        self.0.remove(index).1
-    }
-
-    fn flag(&mut self, name: &str) -> bool {
-        let before = self.0.len();
-        self.0.retain(|(n, _)| *n != name);
-        before != self.0.len()
+        Some(self.0.remove(index).1)
     }
 }
 
@@ -176,10 +162,7 @@ mod tests {
                 root: Some("/r".into()),
             }
         );
-        assert_eq!(
-            run("uninstall --keep-package-files").unwrap().command,
-            Command::Uninstall { keep_package_files: true }
-        );
+        assert_eq!(run("uninstall").unwrap().command, Command::Uninstall);
         assert_eq!(run(&format!("deny-user {id}")).unwrap().command, Command::DenyUser(UserId::parse(id).unwrap()));
     }
 
@@ -194,7 +177,7 @@ mod tests {
             ("install", "needs --allow"),
             ("allow-user ../x", "invalid user"),
             ("core install --from /c --sha256 12", "64 hexadecimal"),
-            ("uninstall --keep-package-files=1", "does not take a value"),
+            ("uninstall --keep-package-files", "unknown option"),
         ] {
             let e = run(args).unwrap_err();
             assert!(e.contains(error), "{args:?}: {e}");

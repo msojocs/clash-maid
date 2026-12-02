@@ -52,6 +52,16 @@ pub fn create_dir(path: &Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// 状态目录这类只有服务能访问的目录：Unix 上为 0700；Windows 系统模式下只允许 SYSTEM 和 Administrators
+pub fn create_private_dir(path: &Path, dev: bool) -> io::Result<()> {
+    #[cfg(windows)]
+    if !dev {
+        return crate::winsec::create_private_dir(path);
+    }
+    let _ = dev;
+    create_dir(path, 0o700)
+}
+
 /// 在 `base` 下逐级创建相对路径 `rel` 的各级目录，每一级都必须是真实目录而不是符号链接
 pub fn create_subdirs(base: &Path, rel: &Path, mode: u32) -> io::Result<()> {
     let mut dir = base.to_owned();

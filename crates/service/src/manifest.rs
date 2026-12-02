@@ -79,10 +79,15 @@ impl Manifest {
     }
 }
 
+/// 可信内核目录中某个通道的文件名
+pub fn core_file(channel: CoreChannel) -> String {
+    format!("{}{}", channel.as_str(), std::env::consts::EXE_SUFFIX)
+}
+
 /// 把内核复制进可信目录并登记。hash 算的是复制后的文件，复制期间源文件被替换也会被发现
 pub async fn install(layout: &Layout, channel: CoreChannel, from: &Path, sha256: &str) -> io::Result<Entry> {
     fsutil::create_dir(&layout.cores, 0o755)?;
-    let file = format!("{}{}", channel.as_str(), std::env::consts::EXE_SUFFIX);
+    let file = core_file(channel);
     let target = layout.cores.join(&file);
     let staged = layout.cores.join(format!(".{file}.new"));
     fsutil::remove_if_exists(&staged)?;

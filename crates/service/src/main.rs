@@ -6,6 +6,7 @@ mod controller;
 mod daemon;
 mod fsutil;
 mod home;
+mod install;
 mod layout;
 mod logs;
 mod manifest;
@@ -15,7 +16,10 @@ mod supervisor;
 #[cfg(all(test, unix))]
 mod testutil;
 mod users;
+#[cfg(windows)]
+mod winsec;
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use cg_service_ipc::{Owner, Request, Response};
@@ -47,7 +51,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(execute(cli.command, layout)) {
+    match runtime.block_on(execute(cli.command, layout, cli.root.as_deref())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -56,7 +60,23 @@ fn main() -> ExitCode {
     }
 }
 
-async fn execute(command: Command, layout: Layout) -> Result<(), String> {
+async fn execute(command: Command, layout: Layout, root: Option<&Path>) -> Result<(), String> {
+    if !matches!(command, Command::Run | Command::Status) && !layout.dev && !is_admin() {
+        return Err(if cfg!(windows) {
+            "this command must be run as an administrator".into()
+        } else {
+            "this command must be run as root (for example with sudo or pkexec)".into()
+        });
+    }
+    let target = || {
+        let exe = std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .map_err(|e| format!("cannot locate this program: {e}"))?;
+        Ok::<_, String>(match root {
+            Some(root) => install::Target::dev(root, exe),
+            None => install::Target::system(exe),
+        })
+    };
     match command {
         Command::AllowUser(user) => edit_users(&layout, |users| users.allow(user.clone())),
         Command::DenyUser(user) => edit_users(&layout, |users| users.deny(&user)),
@@ -72,8 +92,19 @@ async fn execute(command: Command, layout: Layout) -> Result<(), String> {
             let stop = daemon::stop_signal().map_err(|e| format!("cannot handle signals: {e}"))?;
             daemon::run(layout, daemon::ready, stop).await
         }
-        Command::Install { .. } | Command::Uninstall { .. } => Err("not implemented yet".into()),
+        Command::Install { allow, core, geo } => {
+            install::install(&layout, &mut target()?, &install::Options { allow, core, geo }).await
+        }
+        Command::Uninstall => install::uninstall(&layout, &mut target()?).await,
     }
+}
+
+fn is_admin() -> bool {
+    #[cfg(unix)]
+    // SAFETY: 没有前置条件
+    return unsafe { libc::geteuid() } == 0;
+    #[cfg(windows)]
+    return winsec::is_elevated();
 }
 
 /// `RUST_LOG` 未设置时为 info
@@ -85,7 +116,7 @@ fn edit_users(layout: &Layout, edit: impl FnOnce(&mut AllowedUsers) -> bool) -> 
     let path = layout.allowed_users();
     let mut users = AllowedUsers::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if edit(&mut users) {
-        fsutil::create_dir(&layout.state, 0o700).map_err(|e| e.to_string())?;
+        fsutil::create_private_dir(&layout.state, layout.dev).map_err(|e| e.to_string())?;
         users.save(&path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     let list: Vec<&str> = users.users.iter().map(|u| u.as_str()).collect();
