@@ -63,6 +63,9 @@ impl<T: Clone + 'static> Live<T> {
 /// 一次修改。会先后作用在界面的值和存储的值上，所以必须是幂等的：把字段设成某个值，而不是取反。
 pub type Edit<T> = Arc<dyn Fn(&mut T) + Send + Sync>;
 
+/// 修改成功之后执行（失败时已经提示过错误）
+pub type Applied = Box<dyn FnOnce(&mut App)>;
+
 pub trait Store: Clone + Send + Sync + 'static {
     fn submit(core: &AppCore, timing: Timing, edit: Edit<Self>) -> CoreTask<()>;
 }
@@ -147,10 +150,16 @@ impl<T: Store> Synced<T> {
         self.view = Arc::new(value);
     }
 
-    pub fn update(&mut self, timing: Timing, edit: impl Fn(&mut T) + Send + Sync + 'static, cx: &mut Context<Self>) {
+    pub fn update(
+        &mut self,
+        timing: Timing,
+        edit: impl Fn(&mut T) + Send + Sync + 'static,
+        applied: Option<Applied>,
+        cx: &mut Context<Self>,
+    ) {
         // 保持修改的先后顺序
         self.flush(cx);
-        self.submit(timing, Arc::new(edit), cx);
+        self.submit(timing, Arc::new(edit), applied, cx);
     }
 
     /// 文本框的修改：停止输入一段时间后合并提交
@@ -180,10 +189,10 @@ impl<T: Store> Synced<T> {
                 edit(value);
             }
         });
-        self.submit(Timing::Debounced, edit, cx);
+        self.submit(Timing::Debounced, edit, None, cx);
     }
 
-    fn submit(&mut self, timing: Timing, edit: Edit<T>, cx: &mut Context<Self>) {
+    fn submit(&mut self, timing: Timing, edit: Edit<T>, applied: Option<Applied>, cx: &mut Context<Self>) {
         let id = self.next_id;
         self.next_id += 1;
         self.pending.push((id, edit.clone()));
@@ -192,6 +201,7 @@ impl<T: Store> Synced<T> {
         let task = T::submit(&self.core, timing, edit);
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let ok = result.is_ok();
             let _ = this.update(cx, |this, cx| {
                 this.pending.retain(|(i, _)| *i != id);
                 this.recompute();
@@ -200,6 +210,10 @@ impl<T: Store> Synced<T> {
                     notify::core_error(&e, cx);
                 }
             });
+            // 不在模型的回调里执行，免得 applied 再读这个模型
+            if ok && let Some(applied) = applied {
+                cx.update(applied);
+            }
         })
         .detach();
     }
@@ -263,8 +277,17 @@ pub fn base(cx: &App) -> Arc<ClashBase> {
 }
 
 pub fn update_settings(cx: &mut App, timing: Timing, edit: impl Fn(&mut AppSettings) + Send + Sync + 'static) {
+    update_settings_then(cx, timing, edit, None);
+}
+
+pub fn update_settings_then(
+    cx: &mut App,
+    timing: Timing,
+    edit: impl Fn(&mut AppSettings) + Send + Sync + 'static,
+    applied: Option<Applied>,
+) {
     let model = app::models(cx).settings.clone();
-    model.update(cx, |model, cx| model.update(timing, edit, cx));
+    model.update(cx, |model, cx| model.update(timing, edit, applied, cx));
 }
 
 pub fn update_settings_text(cx: &mut App, edit: impl Fn(&mut AppSettings) + Send + Sync + 'static) {
@@ -273,8 +296,17 @@ pub fn update_settings_text(cx: &mut App, edit: impl Fn(&mut AppSettings) + Send
 }
 
 pub fn update_base(cx: &mut App, timing: Timing, edit: impl Fn(&mut ClashBase) + Send + Sync + 'static) {
+    update_base_then(cx, timing, edit, None);
+}
+
+pub fn update_base_then(
+    cx: &mut App,
+    timing: Timing,
+    edit: impl Fn(&mut ClashBase) + Send + Sync + 'static,
+    applied: Option<Applied>,
+) {
     let model = app::models(cx).base.clone();
-    model.update(cx, |model, cx| model.update(timing, edit, cx));
+    model.update(cx, |model, cx| model.update(timing, edit, applied, cx));
 }
 
 /// 端口等逐字输入的字段：停止输入后再提交，免得每个中间值都重载内核

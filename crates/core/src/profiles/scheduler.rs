@@ -267,7 +267,7 @@ impl Actor {
         while self.running.iter().filter(|key| matches!(key, Key::Profile(_))).count() < MAX_CONCURRENT {
             let Some(uid) = self.waiting.pop_front() else { return };
             tracing::info!(%uid, "auto-updating profile");
-            let task = self.deps.profiles.update(uid.clone(), UpdateOptions::default());
+            let task = self.deps.profiles.update(uid.clone(), UpdateOptions { scheduled: true, ..Default::default() });
             let key = Key::Profile(uid);
             self.running.insert(key.clone());
             self.tasks.push(Box::pin(async move {

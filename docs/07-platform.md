@@ -202,7 +202,7 @@ pub trait SystemProxy: Send + Sync {
 | Linux（KDE） | 用 inotify 监听 `kioslaverc` |
 
 - 收到通知或定时器到期后，防抖 1 秒，再读一次系统设置。与目标状态不一致时重新写入，并记录日志。
-- **防止互相争抢**：1 分钟内被篡改超过 5 次，就暂停本次运行期间的守护，并发出通知（§7.1），提示“系统代理被其他程序反复修改，可能有另一个代理客户端在运行”。否则两个都开了守护的客户端会无休止地互相覆盖。
+- **防止互相争抢**：1 分钟内被篡改超过 5 次，就暂停本次运行期间的守护，并发出通知（§7.1），提示“系统代理被其他程序反复修改，可能有另一个代理客户端在运行”。否则两个都开了守护的客户端会无休止地互相覆盖。通知上的“重新启用”按钮，或者修改守护设置，都会重新开始守护并立即检查一次。
 
 ### 2.6 启动自检
 
@@ -352,20 +352,23 @@ MimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;
 
 ### 7.1 通知
 
-使用 GPUI 内置的系统通知：`cx.show_system_notification(SystemNotification { tag, title, body, actions })`，按钮点击通过 `cx.on_system_notification_response` 回来，再转成 Action。**相同 tag 的新通知替换旧通知**，避免刷屏。
+使用 GPUI 内置的系统通知：`cx.show_system_notification(SystemNotification { tag, title, body, actions })`。按钮的 id 就是 Action 名（§6.1 的 kebab-case 形式），点击后通过 `cx.on_system_notification_response` 回来，转成 Action 执行；点通知正文（没有 `action_id`）时打开主窗口。gpui-component 初始化时也注册了这个回调，但只处理它自己发出的通知（tag 以 `gpui-component/notification/` 开头）；本应用不经过它发系统通知，所以直接替换掉。
+
+**统一规则**：主窗口打开并且在前台时显示为应用内提示（没有按钮），否则发系统通知。Windows 上相同 tag 的新通知替换旧通知；Linux 的 GPUI 后端做不到，会叠在一起。
 
 | 场景 | tag | 何时发送 | 按钮 |
 | --- | --- | --- | --- |
-| 内核多次崩溃，进入 Failed | `core-failed` | 总是发送；主窗口有焦点时改为应用内提示 | 查看日志、重试 |
-| 订阅更新失败 | `profile-<uid>` | 没有窗口时 | 打开订阅页 |
-| 当前订阅更新成功 | `profile-<uid>` | 没有窗口时（用相同 tag 覆盖之前的失败通知） | — |
-| 系统代理守护暂停（§2.5） | `sysproxy-guard` | 总是发送 | 重新启用 |
-| TUN 不可用，已自动关闭 | `tun-unavailable` | 总是发送 | 安装服务 |
+| 内核多次崩溃，进入 Failed | `core-failed` | 统一规则 | 查看日志、重试 |
+| 定时更新订阅失败 | `profile-<uid>` | 没有窗口时；同一个订阅重试时不重复发 | 打开订阅页 |
+| 定时更新之前失败过的订阅，这次成功 | `profile-<uid>` | 没有窗口时 | — |
+| 系统代理守护暂停（§2.5） | `sysproxy-guard` | 统一规则 | 重新启用（`resume-sysproxy-guard`，并立即检查一次） |
+| TUN 不可用，已自动关闭 | `tun-unavailable` | 统一规则 | 暂无；服务安装做好后加“安装服务” |
 | 发现新版本（§9） | `app-update` | 没有窗口时 | 查看 |
-| 通过快捷键切换了开关 | `hotkey-toggle` | 只有 `hotkeys.notify` 开启时 | — |
+| 通过快捷键或 `--action` 切换了系统代理、TUN、代理模式 | `hotkey-toggle` | `hotkeys.notify` 开启时；修改成功之后才发，内容是新状态 | — |
 
+- **订阅**：用户手动更新的结果照常显示在窗口里，不发系统通知；只有定时更新会在没有窗口时发通知。
 - **Windows**：`cx.set_app_identity` 会在 `HKCU\Software\Classes\AppUserModelId\<APP_ID>` 下登记显示名称和图标，toast 依赖它。安装程序创建的开始菜单快捷方式也设置同一个 AUMID。
-- **Linux**：走 `org.freedesktop.Notifications`。并非所有通知服务都支持按钮，所以按钮只是捷径，每个操作在应用内都有其他入口。
+- **Linux**：走 `org.freedesktop.Notifications`。并非所有通知服务都支持按钮，所以按钮只是捷径，每个操作在应用内都有其他入口。通知关闭后 GPUI 不再处理它的按钮，所以每条通知只能点一次。
 
 ### 7.2 提权
 

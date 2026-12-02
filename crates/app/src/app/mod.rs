@@ -12,6 +12,8 @@ pub mod tray_ctl;
 pub mod upgrade;
 pub mod window;
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -28,12 +30,13 @@ use gpui_kit::{App, ClipboardItem, Global, KeyBinding, SharedString, Task};
 use rust_i18n::t;
 use tokio::sync::{broadcast, mpsc};
 
-use self::notify::Level;
+use self::notify::{Alert, Level};
 use self::window::MainWindow;
 use crate::cli::{self, Args, Parsed};
 use crate::command::Command;
-use crate::models::{self, Models};
+use crate::models::{self, Applied, Models};
 use crate::tray::Tray;
+use crate::tray::model::mode_label;
 
 /// 静默启动后等这么久还没有托盘，就打开窗口，免得应用不可见
 const TRAY_GRACE: Duration = Duration::from_secs(10);
@@ -49,6 +52,8 @@ pub struct AppGlobal {
     /// 托盘图标实际可见（Linux 上取决于是否有 StatusNotifier 宿主）
     pub tray_available: bool,
     tray_rebuild: Option<Task<()>>,
+    /// 已经发过系统通知的定时更新失败，重试时不再重复
+    alerted_failures: HashSet<Uid>,
     quitting: bool,
 }
 
@@ -85,9 +90,11 @@ pub fn init(startup: Startup, cx: &mut App) {
         tray: None,
         tray_available: false,
         tray_rebuild: None,
+        alerted_failures: HashSet::new(),
         quitting: false,
     });
 
+    notify::init(cx);
     effects::init(cx);
     hotkeys::init(cx);
     bind_keys(cx);
@@ -173,10 +180,16 @@ fn bind_keys(cx: &mut App) {
 
 /// 执行一个应用级命令。快捷键等回调里窗口正被借用，所以推迟到当前更新结束
 pub fn run(command: Command, cx: &mut App) {
-    cx.defer(move |cx| run_now(command, cx));
+    cx.defer(move |cx| run_now(command, false, cx));
 }
 
-fn run_now(command: Command, cx: &mut App) {
+/// 快捷键触发的命令，包括 Wayland 下在桌面环境里绑定的 `--action`。
+/// 开启了 `hotkeys.notify` 时，切换开关或模式成功后提示新状态
+pub fn run_shortcut(command: Command, cx: &mut App) {
+    cx.defer(move |cx| run_now(command, true, cx));
+}
+
+fn run_now(command: Command, shortcut: bool, cx: &mut App) {
     tracing::debug!(command = command.name(), "running a command");
     let core = core(cx);
     match command {
@@ -187,15 +200,27 @@ fn run_now(command: Command, cx: &mut App) {
         Command::Go(page) => window::go(page, cx),
         Command::ToggleSystemProxy => {
             let enable = !models::settings(cx).system_proxy.enable;
-            set_system_proxy(enable, cx);
+            let state = if enable { t!("notify.sysproxy_on") } else { t!("notify.sysproxy_off") };
+            set_system_proxy_then(enable, announce(shortcut, state, cx), cx);
         }
         Command::ToggleTun => {
             let enable = !models::settings(cx).tun.enable;
-            set_tun(enable, cx);
+            let state = if enable { t!("notify.tun_on") } else { t!("notify.tun_off") };
+            set_tun_then(enable, announce(shortcut, state, cx), cx);
         }
-        Command::ModeRule => set_mode(TunnelMode::Rule, cx),
-        Command::ModeGlobal => set_mode(TunnelMode::Global, cx),
-        Command::ModeDirect => set_mode(TunnelMode::Direct, cx),
+        Command::ResumeSysproxyGuard => {
+            let task = core.resume_sysproxy_guard();
+            spawn_result(cx, async move { task.await.map(|()| Some(t!("notify.guard_resumed").into_owned())) });
+        }
+        Command::ModeRule | Command::ModeGlobal | Command::ModeDirect => {
+            let mode = match command {
+                Command::ModeGlobal => TunnelMode::Global,
+                Command::ModeDirect => TunnelMode::Direct,
+                _ => TunnelMode::Rule,
+            };
+            let state = t!("notify.mode", mode = mode_label(mode.as_str()));
+            set_mode_then(mode, announce(shortcut, state, cx), cx);
+        }
         Command::RestartCore => {
             let task = core.restart_core();
             spawn_result(cx, async move { task.await.map(|_| Some(t!("core.restarted").into_owned())) });
@@ -236,21 +261,44 @@ pub fn start_core(cx: &mut App) {
 }
 
 pub fn set_system_proxy(enable: bool, cx: &mut App) {
-    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| s.system_proxy.enable = enable);
+    set_system_proxy_then(enable, None, cx);
+}
+
+fn set_system_proxy_then(enable: bool, applied: Option<Applied>, cx: &mut App) {
+    let edit = move |s: &mut AppSettings| s.system_proxy.enable = enable;
+    models::update_settings_then(cx, Timing::Immediate, edit, applied);
 }
 
 pub fn set_tun(enable: bool, cx: &mut App) {
+    set_tun_then(enable, None, cx);
+}
+
+fn set_tun_then(enable: bool, applied: Option<Applied>, cx: &mut App) {
     if enable && !models(cx).run.read(cx).get().tun_capable {
         notify::warning(t!("core.tun_unavailable"), cx);
         return;
     }
-    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| s.tun.enable = enable);
+    models::update_settings_then(cx, Timing::Immediate, move |s: &mut AppSettings| s.tun.enable = enable, applied);
 }
 
 pub fn set_mode(mode: TunnelMode, cx: &mut App) {
-    models::update_base(cx, Timing::Immediate, move |base: &mut ClashBase| {
+    set_mode_then(mode, None, cx);
+}
+
+fn set_mode_then(mode: TunnelMode, applied: Option<Applied>, cx: &mut App) {
+    let edit = move |base: &mut ClashBase| {
         base.0.insert("mode".into(), mode.as_str().into());
-    });
+    };
+    models::update_base_then(cx, Timing::Immediate, edit, applied);
+}
+
+/// 快捷键切换之后的提示（hotkeys.notify）
+fn announce(shortcut: bool, state: Cow<'static, str>, cx: &App) -> Option<Applied> {
+    if !shortcut || !models::settings(cx).hotkeys.notify {
+        return None;
+    }
+    let state = SharedString::from(state.into_owned());
+    Some(Box::new(move |cx| Alert::new("hotkey-toggle", Level::Info, state).show(cx)))
 }
 
 pub fn select_proxy(group: String, node: String, cx: &mut App) {
@@ -418,12 +466,22 @@ fn on_event(event: CoreEvent, cx: &mut App) {
                 detail.push('\n');
                 detail.push_str(line);
             }
-            notify::show(Level::Error, Some(t!("core.failed_toast").into()), detail, cx);
+            Alert::new("core-failed", Level::Error, detail)
+                .title(t!("core.failed_toast"))
+                .action(Command::Go(Page::Logs), t!("notify.view_logs"))
+                .action(Command::RestartCore, t!("notify.retry"))
+                .show(cx);
         }
         CoreEvent::CoreRecovered => notify::success(t!("core.recovered"), cx),
-        CoreEvent::TunUnavailable => notify::warning(t!("core.tun_unavailable"), cx),
+        CoreEvent::TunUnavailable => Alert::new("tun-unavailable", Level::Warning, t!("core.tun_unavailable")).show(cx),
         CoreEvent::DnsOverrideNeedsConfirmation { uid, fingerprint, previously_confirmed } => {
             confirm_dns_override(uid, fingerprint, previously_confirmed, cx);
+        }
+        CoreEvent::Notice(notice) if notice.key == cg_core::sysproxy::CONTENDED_NOTICE => {
+            Alert::new("sysproxy-guard", Level::Warning, t!("notify.guard_paused_body"))
+                .title(t!(notice.key))
+                .action(Command::ResumeSysproxyGuard, t!("notify.resume_guard"))
+                .show(cx);
         }
         CoreEvent::Notice(notice) => {
             let title: SharedString = t!(notice.key).into_owned().into();
@@ -433,7 +491,34 @@ fn on_event(event: CoreEvent, cx: &mut App) {
                 notify::show(notice.level.into(), Some(title), notice.detail, cx);
             }
         }
+        CoreEvent::ProfileTaskFinished { uid, scheduled: true, result } => on_scheduled_update(uid, result, cx),
         CoreEvent::ProfileTaskStarted { .. } | CoreEvent::ProfileTaskFinished { .. } | CoreEvent::ConfigApplied(_) => {}
+    }
+}
+
+/// 定时更新的结果只在没有窗口时发系统通知（有窗口时订阅卡片上能看到）。
+/// 失败只通知一次，重试时不重复；之后成功时再通知一次
+fn on_scheduled_update(uid: Uid, result: cg_core::Result<()>, cx: &mut App) {
+    let has_window = window::handle(cx).is_some();
+    let name = core(cx).profiles().get().find(uid.as_str()).map(|p| p.name.clone());
+    let name = name.unwrap_or_else(|| uid.to_string());
+    let tag = format!("profile-{uid}");
+    let alerted = &mut cx.global_mut::<AppGlobal>().alerted_failures;
+    match result {
+        Err(e) if e.is_cancelled() => {}
+        Err(e) => {
+            if !has_window && alerted.insert(uid) {
+                Alert::new(tag, Level::Error, e.detail)
+                    .title(t!("notify.profile_update_failed", name = name))
+                    .action(Command::Go(Page::Profiles), t!("notify.open_profiles"))
+                    .show(cx);
+            }
+        }
+        Ok(()) => {
+            if alerted.remove(&uid) && !has_window {
+                Alert::new(tag, Level::Success, t!("profiles.updated", name = name)).show(cx);
+            }
+        }
     }
 }
 
@@ -487,7 +572,7 @@ fn handle_args(args: &Args, forwarded: bool, cx: &mut App) {
     let mut acted = false;
     if let Some(name) = &args.action {
         match Command::from_name(name) {
-            Some(command) => run(command, cx),
+            Some(command) => run_shortcut(command, cx),
             None => tracing::warn!(name, "unknown action"),
         }
         acted = true;

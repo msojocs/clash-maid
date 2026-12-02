@@ -402,10 +402,10 @@ async fn guard_rewrites_until_contended() {
     sleep(Duration::from_secs(60)).await;
     assert_eq!(h.proxy.current(), other());
 
-    // 重新打开守护
-    service.run(Effects::SYSPROXY_GUARD).await.unwrap();
+    // 重新开始守护，立即检查
+    service.resume_guard().await.unwrap();
     assert!(!service.status().borrow().guard_paused);
-    sleep(Duration::from_secs(11)).await;
+    sleep(Duration::from_secs(1)).await;
     assert_eq!(h.proxy.current(), want);
 }
 

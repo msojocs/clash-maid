@@ -1052,6 +1052,10 @@ fn hotkeys_page(cx: &App) -> SettingPage {
         |cx| models::settings(cx).hotkeys.enable_global && cx.global::<Hotkeys>().unavailable().is_none(),
         |value, cx| models::update_settings(cx, Timing::Immediate, move |s| s.hotkeys.enable_global = value),
     );
+    let notify = SettingField::switch(
+        |cx| models::settings(cx).hotkeys.notify,
+        |value, cx| models::update_settings(cx, Timing::Immediate, move |s| s.hotkeys.notify = value),
+    );
     // Wayland 下在说明里给出命令，方便在桌面环境中绑定
     let actions = hotkeys::ACTIONS.iter().enumerate().map(|(ix, &(command, key))| {
         let item = SettingItem::new(t!(key).into_owned(), binding_field(ix, command, wayland));
@@ -1062,9 +1066,13 @@ fn hotkeys_page(cx: &App) -> SettingPage {
         }
     });
     SettingPage::new(t!("settings.hotkeys.title").into_owned()).icon(Icon::from(Lucide::Keyboard)).groups([
-        SettingGroup::new().items([SettingItem::new(t!("settings.hotkeys.enable_global").into_owned(), enable_global)
-            .description(global_desc.into_owned())
-            .disabled(unavailable.is_some())]),
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.hotkeys.enable_global").into_owned(), enable_global)
+                .description(global_desc.into_owned())
+                .disabled(unavailable.is_some()),
+            SettingItem::new(t!("settings.hotkeys.notify").into_owned(), notify)
+                .description(t!("settings.hotkeys.notify_desc").into_owned()),
+        ]),
         SettingGroup::new().title(t!("settings.hotkeys.group_actions").into_owned()).items(actions),
     ])
 }

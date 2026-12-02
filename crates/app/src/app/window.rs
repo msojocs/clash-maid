@@ -34,6 +34,11 @@ pub fn view(cx: &App) -> Option<Entity<MainView>> {
     cx.global::<AppGlobal>().window.as_ref().map(|w| w.view.clone())
 }
 
+/// 主窗口打开并且在前台
+pub fn is_active(cx: &mut App) -> bool {
+    handle(cx).is_some_and(|handle| handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false))
+}
+
 /// 打开主窗口，已经打开时提到前面
 pub fn show(cx: &mut App) {
     if let Some(handle) = handle(cx) {

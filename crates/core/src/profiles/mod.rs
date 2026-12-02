@@ -77,6 +77,8 @@ pub struct ImportOutcome {
 pub struct UpdateOptions {
     /// 优先使用的策略（例如“通过内核代理更新”）；None 时按订阅的选项
     pub strategy: Option<Strategy>,
+    /// 由定时任务发起；界面据此决定要不要发系统通知
+    pub scheduled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -438,6 +440,7 @@ impl Inner {
         });
         let _ = self.deps.events.send(CoreEvent::ProfileTaskFinished {
             uid: uid.clone(),
+            scheduled: opts.scheduled,
             result: result.as_ref().map(drop).map_err(Clone::clone),
         });
         result

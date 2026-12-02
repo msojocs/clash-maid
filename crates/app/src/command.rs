@@ -10,6 +10,8 @@ pub enum Command {
     CloseMainWindow,
     ToggleSystemProxy,
     ToggleTun,
+    /// 系统代理守护暂停后重新开始（系统通知上的按钮）
+    ResumeSysproxyGuard,
     ModeRule,
     ModeGlobal,
     ModeDirect,
@@ -23,13 +25,14 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 23] = [
+    pub const ALL: [Command; 24] = [
         Command::Quit,
         Command::ShowWindow,
         Command::ToggleWindow,
         Command::CloseMainWindow,
         Command::ToggleSystemProxy,
         Command::ToggleTun,
+        Command::ResumeSysproxyGuard,
         Command::ModeRule,
         Command::ModeGlobal,
         Command::ModeDirect,
@@ -58,6 +61,7 @@ impl Command {
             Command::CloseMainWindow => "close-main-window",
             Command::ToggleSystemProxy => "toggle-system-proxy",
             Command::ToggleTun => "toggle-tun",
+            Command::ResumeSysproxyGuard => "resume-sysproxy-guard",
             Command::ModeRule => "mode-rule",
             Command::ModeGlobal => "mode-global",
             Command::ModeDirect => "mode-direct",

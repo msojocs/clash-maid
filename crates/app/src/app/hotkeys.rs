@@ -437,7 +437,7 @@ fn on_pressed(id: u32, cx: &mut App) {
     }
     let command = hotkeys.registered.values().find(|r| r.hotkey.id() == id).map(|r| r.command);
     if let Some(command) = command {
-        super::run(command, cx);
+        super::run_shortcut(command, cx);
     }
 }
 
@@ -455,7 +455,7 @@ fn intercept(event: &KeystrokeEvent, _: &mut Window, cx: &mut App) {
     let command = Shortcut::from_keystroke(&event.keystroke).and_then(|s| hotkeys.local.get(&s).copied());
     if let Some(command) = command {
         cx.stop_propagation();
-        super::run(command, cx);
+        super::run_shortcut(command, cx);
     }
 }
 

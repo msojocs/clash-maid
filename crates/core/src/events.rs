@@ -32,6 +32,8 @@ pub enum CoreEvent {
     },
     ProfileTaskFinished {
         uid: Uid,
+        /// 定时更新（不是用户发起的）
+        scheduled: bool,
         result: Result<(), CoreError>,
     },
     ConfigApplied(ApplyReport),

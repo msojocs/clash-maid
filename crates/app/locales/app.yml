@@ -1509,6 +1509,12 @@ settings:
     unavailable_desc:
       en: "Global shortcuts are unavailable: %{error}. The shortcuts below only work inside the window."
       zh-CN: 全局快捷键不可用：%{error}。下面的快捷键只在本应用窗口内有效。
+    notify:
+      en: Show the new state
+      zh-CN: 提示切换结果
+    notify_desc:
+      en: After a shortcut or --action toggles the system proxy, TUN mode or the proxy mode, show what it is now
+      zh-CN: 通过快捷键或 --action 切换系统代理、TUN 模式或代理模式后，提示切换后的状态
     group_actions:
       en: Actions
       zh-CN: 动作
@@ -1716,6 +1722,44 @@ toast:
   settings_reloaded:
     en: Settings reloaded
     zh-CN: 已重新读取设置
+
+notify:
+  view_logs:
+    en: View Logs
+    zh-CN: 查看日志
+  retry:
+    en: Retry
+    zh-CN: 重试
+  open_profiles:
+    en: Open Profiles
+    zh-CN: 打开订阅页
+  resume_guard:
+    en: Resume Guard
+    zh-CN: 重新启用守护
+  guard_paused_body:
+    en: Another proxy client may be running and setting the system proxy too.
+    zh-CN: 可能有另一个代理客户端也在设置系统代理。
+  guard_resumed:
+    en: System proxy guard resumed
+    zh-CN: 已重新启用系统代理守护
+  profile_update_failed:
+    en: "Could not update “%{name}”"
+    zh-CN: "订阅“%{name}”更新失败"
+  sysproxy_on:
+    en: System proxy on
+    zh-CN: 系统代理已开启
+  sysproxy_off:
+    en: System proxy off
+    zh-CN: 系统代理已关闭
+  tun_on:
+    en: TUN mode on
+    zh-CN: TUN 模式已开启
+  tun_off:
+    en: TUN mode off
+    zh-CN: TUN 模式已关闭
+  mode:
+    en: "Proxy mode: %{mode}"
+    zh-CN: 代理模式：%{mode}
 
 quitting:
   en: Quitting…

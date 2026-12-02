@@ -35,6 +35,8 @@ use crate::settings::EffectHandler;
 /// 1 分钟内被改掉超过 5 次就暂停守护（§2.5）
 const TAMPER_WINDOW: Duration = Duration::from_secs(60);
 const TAMPER_LIMIT: usize = 5;
+/// 守护因为被反复修改而暂停时发出的提示
+pub const CONTENDED_NOTICE: &str = "notice.sysproxy_contended";
 
 /// 探测平台实现，在后台线程中调用一次
 pub type Detect = Box<dyn FnOnce() -> Arc<dyn SystemProxy> + Send>;
@@ -125,6 +127,11 @@ impl SysProxyService {
         restore_os(proxy.as_ref(), &record).map(drop).map_err(proxy_error)
     }
 
+    /// 重新开始守护（包括被反复修改而暂停之后），并立即检查一次
+    pub async fn resume_guard(&self) -> Result<()> {
+        self.request(Command::Guard).await
+    }
+
     async fn request(&self, command: fn(oneshot::Sender<Result<()>>) -> Command) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(command(tx)).map_err(|_| CoreError::cancelled())?;
@@ -136,7 +143,7 @@ impl SysProxyService {
 impl EffectHandler for SysProxyService {
     fn run(&self, effect: Effects) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
-            if effect == Effects::SYSPROXY_GUARD { self.request(Command::Guard).await } else { self.sync().await }
+            if effect == Effects::SYSPROXY_GUARD { self.resume_guard().await } else { self.sync().await }
         })
     }
 }
@@ -309,7 +316,8 @@ impl Actor {
                 let _ = reply.send(result);
             }
             Command::Guard(reply) => {
-                self.guard = Guard::default();
+                // 守护不需要时 schedule_guard 会清掉
+                self.guard = Guard { due: Some(Instant::now()), ..Guard::default() };
                 self.finish(&Ok(())).await;
                 let _ = reply.send(Ok(()));
             }
@@ -493,7 +501,7 @@ impl Actor {
                 Ok(current) if current.equivalent(&want) => {}
                 Ok(current) if self.guard.tampered(Instant::now()) => {
                     tracing::warn!(?current, "the system proxy keeps being changed, pausing the guard");
-                    self.notify(NoticeLevel::Warning, "notice.sysproxy_contended", String::new());
+                    self.notify(NoticeLevel::Warning, CONTENDED_NOTICE, String::new());
                 }
                 Ok(current) => {
                     tracing::warn!(?current, "the system proxy was changed by another program, writing it again");

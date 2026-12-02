@@ -380,6 +380,12 @@ impl AppCore {
         CoreTask::spawn(&self.inner.rt, async move { runtime.restart_core().await })
     }
 
+    /// 系统代理被反复修改、守护暂停之后，重新开始守护
+    pub fn resume_sysproxy_guard(&self) -> CoreTask<()> {
+        let sysproxy = self.inner.sysproxy.clone();
+        CoreTask::spawn(&self.inner.rt, async move { sysproxy.resume_guard().await })
+    }
+
     /// 查询设置中所选渠道的最新内核版本
     pub fn check_core_update(&self) -> CoreTask<CoreUpdate> {
         let upgrader = self.inner.upgrader.clone();

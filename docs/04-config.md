@@ -150,7 +150,7 @@ bitflags! {
 | `system_proxy.bypass` / `pac` | `SYSPROXY`（`pac` 还包括 `PAC_SERVER`） |
 | `dns.enable_override` 或 `dns.yaml` | `RUNTIME_CONFIG` |
 | `general.language` | `LANGUAGE \| TRAY` |
-| `hotkeys.*` | `HOTKEYS` |
+| `hotkeys.enable_global` / `bindings` | `HOTKEYS`；`hotkeys.notify` 用到时才读，没有副作用 |
 
 **EffectRunner 的规则：**
 

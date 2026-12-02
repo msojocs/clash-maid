@@ -610,7 +610,7 @@ pub enum TrayProxyGroups {
 pub struct HotkeySettings {
     /// 关闭时绑定只在应用窗口有焦点时生效
     pub enable_global: bool,
-    /// 通过快捷键切换开关后发通知
+    /// 通过快捷键或 `--action` 切换开关后提示新状态
     pub notify: bool,
     /// 动作名 → 规范化的按键字符串，例如 `Ctrl+Alt+P`
     pub bindings: BTreeMap<String, String>,
@@ -625,7 +625,7 @@ impl Default for HotkeySettings {
 effects_table! {
     HotkeySettings {
         enable_global => [HOTKEYS],
-        notify => [HOTKEYS],
+        notify => [],
         bindings => [HOTKEYS],
     }
 }
