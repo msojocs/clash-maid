@@ -2,6 +2,7 @@
 
 pub mod connections;
 pub mod effects;
+pub mod home;
 pub mod logs;
 pub mod notify;
 pub mod rules;

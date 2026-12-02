@@ -2,6 +2,7 @@
 
 mod common;
 mod connections;
+mod home;
 mod logs;
 mod placeholder;
 mod profiles;
@@ -13,7 +14,6 @@ mod text_dialog;
 
 use cg_config::AppSettings;
 use cg_config::settings::Page;
-use cg_core::core::manager::CoreState;
 use cg_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
@@ -21,12 +21,13 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use rust_i18n::t;
 
 use self::connections::ConnectionsPage;
+use self::home::HomePage;
 use self::logs::LogsPage;
 use self::placeholder::Placeholder;
 use self::profiles::ProfilesPage;
@@ -37,7 +38,7 @@ use crate::app::{self, effects, window};
 use crate::{fmt, models};
 
 /// 还没有实现的页面
-const PLACEHOLDERS: [Page; 2] = [Page::Home, Page::Tests];
+const PLACEHOLDERS: [Page; 1] = [Page::Tests];
 
 /// 启动时打开的页面：还没有实现的页面换成代理页
 pub fn available(page: Page) -> Page {
@@ -78,7 +79,9 @@ pub struct MainView {
     proxies: Entity<ProxiesPage>,
     profiles: Entity<ProfilesPage>,
     settings: Entity<SettingsPage>,
-    /// 只在显示时存在，离开后释放日志订阅
+    /// 只在显示时存在，离开后释放内存和连接的订阅
+    home: Option<Entity<HomePage>>,
+    /// 同上，日志订阅
     logs: Option<Entity<LogsPage>>,
     /// 同上，连接订阅
     connections: Option<Entity<ConnectionsPage>>,
@@ -108,6 +111,7 @@ impl MainView {
             proxies,
             profiles,
             settings,
+            home: None,
             logs: None,
             connections: None,
             rules: None,
@@ -124,6 +128,9 @@ impl MainView {
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.proxies.update(cx, |proxies, cx| proxies.set_visible(page == Page::Proxies, cx));
+        if page != Page::Home {
+            self.home = None;
+        }
         if page != Page::Logs {
             self.logs = None;
         }
@@ -173,15 +180,7 @@ impl MainView {
         let run = models.run.read(cx).get();
         let traffic = models.traffic.read(cx).get();
         let theme = cx.theme();
-        let (key, color): (&str, Hsla) = match &run.core {
-            CoreState::Stopped => ("core.stopped", theme.muted_foreground),
-            CoreState::Starting { .. } => ("core.starting", theme.warning),
-            CoreState::Running { .. } => ("core.running", theme.success),
-            CoreState::Reloading { .. } => ("core.reloading", theme.warning),
-            CoreState::Stopping => ("core.stopping", theme.warning),
-            CoreState::Crashed { .. } => ("core.crashed", theme.danger),
-            CoreState::Failed { .. } => ("core.failed", theme.danger),
-        };
+        let (label, color) = common::core_status(&run.core, cx);
         let running = run.core.is_running();
         v_flex()
             .w_full()
@@ -192,7 +191,7 @@ impl MainView {
                 h_flex()
                     .gap_2()
                     .child(div().size_2().rounded_full().bg(color))
-                    .child(SharedString::from(t!(key)))
+                    .child(label)
                     .when_some(run.core_version.clone().filter(|_| running), |this, v| this.child(v)),
             )
             .when(running, |this| {
@@ -209,6 +208,9 @@ impl MainView {
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.page {
+            Page::Home => {
+                self.home.get_or_insert_with(|| cx.new(|cx| HomePage::new(window, cx))).clone().into_any_element()
+            }
             Page::Proxies => self.proxies.clone().into_any_element(),
             Page::Profiles => self.profiles.clone().into_any_element(),
             Page::Settings => self.settings.clone().into_any_element(),

@@ -19,6 +19,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use tokio::sync::watch;
 
 use crate::app::connections::ConnectionsModel;
+use crate::app::home::HomeModel;
 use crate::app::logs::LogsModel;
 use crate::app::rules::RulesModel;
 use crate::app::upgrade::CoreUpgrade;
@@ -217,11 +218,13 @@ pub struct Models {
     pub logs: Entity<LogsModel>,
     pub connections: Entity<ConnectionsModel>,
     pub rules: Entity<RulesModel>,
+    pub home: Entity<HomeModel>,
 }
 
 impl Models {
     pub fn new(core: &AppCore, cx: &mut App) -> Self {
         let run = Live::new(core.run_state(), cx);
+        let traffic = Live::new(core.streams().traffic(), cx);
         Self {
             settings: Synced::new(core.clone(), core.settings(), cx),
             base: Synced::new(core.clone(), core.base(), cx),
@@ -230,7 +233,8 @@ impl Models {
             profile_status: Live::new(core.profiles().status(), cx),
             proxies: Live::new(core.proxies().subscribe(), cx),
             delays: Live::new(core.proxies().delays().subscribe(), cx),
-            traffic: Live::new(core.streams().traffic(), cx),
+            home: HomeModel::new(&traffic, cx),
+            traffic,
             sysproxy: Live::new(core.sysproxy().status(), cx),
             upgrade: CoreUpgrade::new(core, cx),
             logs: LogsModel::new(core, cx),

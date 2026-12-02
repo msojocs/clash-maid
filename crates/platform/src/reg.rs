@@ -5,7 +5,7 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_BINARY, REG_EXPAND_SZ,
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_BINARY, REG_EXPAND_SZ,
     REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
     RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
@@ -32,6 +32,11 @@ impl Key {
     /// 只读打开 `HKCR\<path>`：HKCU 与 HKLM 的类注册合并后的视图
     pub fn open_classes(path: &str) -> io::Result<Option<Self>> {
         Self::open_in(HKEY_CLASSES_ROOT, path, KEY_READ)
+    }
+
+    /// 只读打开 `HKLM\<path>`
+    pub fn open_machine(path: &str) -> io::Result<Option<Self>> {
+        Self::open_in(HKEY_LOCAL_MACHINE, path, KEY_READ)
     }
 
     fn open_in(root: HKEY, path: &str, access: REG_SAM_FLAGS) -> io::Result<Option<Self>> {

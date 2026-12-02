@@ -570,6 +570,87 @@ rules:
       en: "On"
       zh-CN: 启用
 
+home:
+  cards:
+    en: Cards
+    zh-CN: 卡片
+  no_cards:
+    en: No cards shown
+    zh-CN: 没有显示任何卡片
+  no_cards_desc:
+    en: Choose what to show from the Cards menu at the top right
+    zh-CN: 在右上角的“卡片”菜单里选择要显示的内容
+  card:
+    profile:
+      en: Profile
+      zh-CN: 当前订阅
+    current_proxy:
+      en: Current Proxy
+      zh-CN: 当前节点
+    network:
+      en: Network
+      zh-CN: 网络
+    traffic:
+      en: Traffic
+      zh-CN: 流量
+    ip_info:
+      en: IP Info
+      zh-CN: IP 信息
+    system:
+      en: System
+      zh-CN: 系统信息
+  open_profiles:
+    en: Open profiles
+    zh-CN: 打开订阅页
+  no_profile:
+    en: No profile is in use
+    zh-CN: 还没有使用任何订阅
+  import_profile:
+    en: Import a profile
+    zh-CN: 导入订阅
+  updating:
+    en: Updating…
+    zh-CN: 正在更新…
+  upload:
+    en: Upload
+    zh-CN: 上传
+  download:
+    en: Download
+    zh-CN: 下载
+  upload_total:
+    en: Uploaded
+    zh-CN: 上传总量
+  download_total:
+    en: Downloaded
+    zh-CN: 下载总量
+  connections:
+    en: Connections
+    zh-CN: 连接数
+  memory:
+    en: Core memory
+    zh-CN: 内核内存
+  core_state:
+    en: Core
+    zh-CN: 内核
+  run_mode:
+    en: Runs as
+    zh-CN: 运行方式
+  run_mode_sidecar:
+    en: Child process
+    zh-CN: 子进程
+  run_mode_service:
+    en: System service
+    zh-CN: 系统服务
+  uptime:
+    en: Uptime
+    zh-CN: 运行时长
+  app_version:
+    en: App version
+    zh-CN: 应用版本
+  os:
+    en: Operating system
+    zh-CN: 操作系统
+
 settings:
   general:
     title:

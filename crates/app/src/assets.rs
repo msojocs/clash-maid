@@ -30,6 +30,9 @@ gpui_kit::assets::icon_assets!(
         RotateCw,
         SquarePen,
         X,
+        LayoutGrid,
+        Monitor,
+        MapPin,
     ]
 );
 

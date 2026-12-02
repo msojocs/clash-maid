@@ -654,7 +654,13 @@ fn render_node(
 }
 
 /// 延迟徽标；点击重新测试这一个节点
-fn render_delay(id: usize, group: &str, name: &str, delay: Option<&DelayState>, cx: &App) -> impl IntoElement {
+pub(super) fn render_delay(
+    id: usize,
+    group: &str,
+    name: &str,
+    delay: Option<&DelayState>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     let (group, name) = (group.to_owned(), name.to_owned());
     let content = match delay {

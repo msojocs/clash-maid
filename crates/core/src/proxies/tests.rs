@@ -107,6 +107,20 @@ fn view_orders_groups_and_resolves_members() {
     assert!(view.group("Main").unwrap().member("Remote 1").is_some_and(|m| m.proxy().is_none()));
 }
 
+#[test]
+fn chain_follows_the_selected_members() {
+    let view = ProxyView::build(TunnelMode::Rule, sample_proxies(), HashMap::new());
+    assert_eq!(view.chain("Main"), ["Fast", "Tokyo"]);
+    assert_eq!(view.chain("GLOBAL"), ["DIRECT"]);
+    assert_eq!(view.chain("Tokyo"), Vec::<&str>::new());
+    assert!(view.chain("Gone").is_empty());
+
+    let mut proxies = sample_proxies();
+    proxies.get_mut("Fast").unwrap().now = Some("Main".into());
+    let view = ProxyView::build(TunnelMode::Rule, proxies, HashMap::new());
+    assert_eq!(view.chain("Main"), ["Fast"]);
+}
+
 fn history(at: DateTime<Utc>, delay: u32) -> Value {
     json!([{"time": at, "delay": delay}])
 }

@@ -118,6 +118,21 @@ impl ProxyView {
     pub fn group(&self, name: &str) -> Option<&Arc<GroupView>> {
         self.groups.iter().find(|g| g.name() == name)
     }
+
+    /// 从 `group` 开始沿着各组当前选中的成员往下走，直到节点：Main → [Fast, Tokyo]。组之间成环时停下
+    pub fn chain<'a>(&'a self, group: &'a str) -> Vec<&'a str> {
+        let mut chain = Vec::new();
+        let mut seen = HashSet::from([group]);
+        let mut current = self.proxies.get(group);
+        while let Some(now) = current.and_then(|p| p.now.as_deref()) {
+            if !seen.insert(now) {
+                break;
+            }
+            chain.push(now);
+            current = self.proxies.get(now).filter(|p| p.kind.is_group());
+        }
+        chain
+    }
 }
 
 fn group_view(group: &Arc<Proxy>, proxies: &HashMap<String, Arc<Proxy>>) -> GroupView {

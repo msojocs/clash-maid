@@ -10,6 +10,7 @@ pub mod elevation;
 pub mod identity;
 pub mod install;
 pub mod ipc;
+pub mod os;
 pub mod process;
 #[cfg(windows)]
 mod reg;

@@ -1,0 +1,708 @@
+//! 首页（docs/06-ui.md §4）：可以选择显示哪些卡片的网格——当前订阅、当前节点、网络开关、流量、系统信息。
+//! 曲线的数据在 [`HomeModel`] 里，切换页面后保留；内存和连接数只在流量卡片显示时订阅。
+
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use cg_config::profile::{ProfileItem, ProfileKind};
+use cg_config::settings::{HomeCard, Page};
+use cg_config::{AppSettings, Profiles};
+use cg_core::core::manager::{CoreState, RunMode, RunState};
+use cg_core::proxies::{ProxyView, test_url};
+use cg_core::settings::Timing;
+use cg_core::streams::ConnectionsView;
+use cg_mihomo::TunnelMode;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div, px,
+};
+use rust_i18n::t;
+
+use super::common::{core_status, empty};
+use super::proxies::render_delay;
+use crate::app::home::Sample;
+use crate::app::{self, notify, window};
+use crate::{fmt, models};
+
+/// 能在菜单里打开的卡片。IP 信息卡片还没有实现
+const CARDS: [HomeCard; 5] =
+    [HomeCard::Profile, HomeCard::CurrentProxy, HomeCard::Network, HomeCard::Traffic, HomeCard::System];
+
+const MODES: [TunnelMode; 3] = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
+
+const CHART_HEIGHT: f32 = 160.;
+
+fn card_key(card: HomeCard) -> &'static str {
+    match card {
+        HomeCard::Profile => "profile",
+        HomeCard::CurrentProxy => "current_proxy",
+        HomeCard::Network => "network",
+        HomeCard::Traffic => "traffic",
+        HomeCard::IpInfo => "ip_info",
+        HomeCard::System => "system",
+    }
+}
+
+fn card_title(card: HomeCard) -> SharedString {
+    t!(format!("home.card.{}", card_key(card))).into()
+}
+
+fn card_icon(card: HomeCard) -> Lucide {
+    match card {
+        HomeCard::Profile => Lucide::FileText,
+        HomeCard::CurrentProxy => Lucide::Globe,
+        HomeCard::Network => Lucide::Network,
+        HomeCard::Traffic => Lucide::Activity,
+        HomeCard::IpInfo => Lucide::MapPin,
+        HomeCard::System => Lucide::Monitor,
+    }
+}
+
+/// 显示或隐藏一张卡片，保持 [`HomeCard::ALL`] 的顺序
+fn toggle_card(card: HomeCard, cx: &mut App) {
+    let show = !models::settings(cx).ui.home_cards.contains(&card);
+    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {
+        let cards = &mut s.ui.home_cards;
+        cards.retain(|c| *c != card);
+        if show {
+            cards.push(card);
+        }
+        cards.sort_by_key(|c| HomeCard::ALL.iter().position(|a| a == c));
+    });
+}
+
+fn os_name() -> SharedString {
+    static NAME: OnceLock<SharedString> = OnceLock::new();
+    NAME.get_or_init(|| cg_platform::os::name().into()).clone()
+}
+
+pub struct HomePage {
+    memory: Option<u64>,
+    connections: Option<Arc<ConnectionsView>>,
+    /// 流量卡片显示时订阅内存和连接
+    streams: Option<[Task<()>; 2]>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl HomePage {
+    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        let models = app::models(cx).clone();
+        let subscriptions = vec![
+            cx.observe(&models.home, |_, _, cx| cx.notify()),
+            cx.observe(&models.run, |_, _, cx| cx.notify()),
+            cx.observe(&models.settings, |this, _, cx| {
+                this.sync_streams(cx);
+                cx.notify();
+            }),
+            cx.observe(&models.base, |_, _, cx| cx.notify()),
+            cx.observe(&models.proxies, |_, _, cx| cx.notify()),
+            cx.observe(&models.delays, |_, _, cx| cx.notify()),
+            cx.observe(&models.profiles, |_, _, cx| cx.notify()),
+            cx.observe(&models.profile_status, |_, _, cx| cx.notify()),
+            cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
+            cx.observe(&models.traffic, |_, _, cx| cx.notify()),
+        ];
+        let mut page = Self { memory: None, connections: None, streams: None, _subscriptions: subscriptions };
+        page.sync_streams(cx);
+        page
+    }
+
+    fn sync_streams(&mut self, cx: &mut Context<Self>) {
+        let wanted = models::settings(cx).ui.home_cards.contains(&HomeCard::Traffic);
+        if wanted == self.streams.is_some() {
+            return;
+        }
+        if !wanted {
+            self.streams = None;
+            self.memory = None;
+            self.connections = None;
+            return;
+        }
+        let streams = app::core(cx).streams().clone();
+        let mut memory = streams.memory();
+        let mut connections = streams.connections();
+        self.streams = Some([
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let value = memory.borrow_and_update().inuse;
+                    if this.update(cx, |this, cx| this.set_memory(value, cx)).is_err() {
+                        break;
+                    }
+                    if memory.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }),
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let view = connections.borrow_and_update().clone();
+                    if this.update(cx, |this, cx| this.set_connections(view, cx)).is_err() {
+                        break;
+                    }
+                    if connections.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }),
+        ]);
+    }
+
+    fn set_memory(&mut self, value: u64, cx: &mut Context<Self>) {
+        self.memory = Some(value);
+        cx.notify();
+    }
+
+    fn set_connections(&mut self, view: Arc<ConnectionsView>, cx: &mut Context<Self>) {
+        self.connections = Some(view);
+        cx.notify();
+    }
+
+    fn render_header(&self, cx: &App) -> impl IntoElement {
+        h_flex().px_4().py_3().gap_2().justify_end().border_b_1().border_color(cx.theme().border).child(
+            Button::new("cards")
+                .small()
+                .ghost()
+                .icon(Icon::from(Lucide::LayoutGrid))
+                .label(SharedString::from(t!("home.cards")))
+                .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, cx| {
+                    let shown = models::settings(cx).ui.home_cards.clone();
+                    CARDS.into_iter().fold(menu, |menu, card| {
+                        menu.item(
+                            PopupMenuItem::new(card_title(card))
+                                .checked(shown.contains(&card))
+                                .on_click(move |_, _, cx| toggle_card(card, cx)),
+                        )
+                    })
+                }),
+        )
+    }
+
+    fn render_card(&self, card: HomeCard, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (actions, body) = match card {
+            HomeCard::Profile => profile_card(cx),
+            HomeCard::CurrentProxy => proxy_card(cx),
+            HomeCard::Network => (None, network_card(cx)),
+            HomeCard::Traffic => (None, self.traffic_card(cx)),
+            HomeCard::System => system_card(cx),
+            HomeCard::IpInfo => return None,
+        };
+        let frame = frame(card, actions, cx).child(body);
+        Some(if card == HomeCard::Traffic { frame.col_span_full() } else { frame }.into_any_element())
+    }
+
+    fn traffic_card(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let models = app::models(cx);
+        let running = models.run.read(cx).get().core.is_running();
+        let traffic = *models.traffic.read(cx).get();
+        let (up_color, down_color) = (theme.green, theme.blue);
+        let speed = |icon: Lucide, color: Hsla, label: SharedString, value: u64| {
+            h_flex()
+                .gap_2()
+                .child(Icon::from(icon).small().text_color(color))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(label))
+                .child(div().font_semibold().child(fmt::speed(value)))
+        };
+
+        // 新版内核的流量推送带总量，旧版只能从连接快照里取
+        let totals = match &self.connections {
+            Some(c) if traffic.up_total == 0 && traffic.down_total == 0 => (c.upload_total, c.download_total),
+            _ => (traffic.up_total, traffic.down_total),
+        };
+        let dash = || "—".to_owned();
+        let stats = [
+            (t!("home.upload_total"), if running { fmt::bytes(totals.0) } else { dash() }),
+            (t!("home.download_total"), if running { fmt::bytes(totals.1) } else { dash() }),
+            (
+                t!("home.connections"),
+                self.connections.as_ref().filter(|_| running).map(|c| c.active.len().to_string()).unwrap_or_else(dash),
+            ),
+            (t!("home.memory"), self.memory.filter(|m| running && *m > 0).map(fmt::bytes).unwrap_or_else(dash)),
+        ];
+
+        v_flex()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_6()
+                    .child(speed(Lucide::ArrowUp, up_color, t!("home.upload").into(), traffic.up))
+                    .child(speed(Lucide::ArrowDown, down_color, t!("home.download").into(), traffic.down)),
+            )
+            .when(models::settings(cx).ui.traffic_graph, |this| {
+                this.child(div().h(px(CHART_HEIGHT)).child(traffic_chart(up_color, down_color, cx)))
+            })
+            .child(div().grid().grid_cols(4).gap_3().children(stats.into_iter().map(|(label, value)| {
+                v_flex()
+                    .gap_1()
+                    .min_w_0()
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(SharedString::from(label)))
+                    .child(div().truncate().font_semibold().child(value))
+            })))
+            .into_any_element()
+    }
+}
+
+impl Render for HomePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cards: Vec<AnyElement> =
+            models::settings(cx).ui.home_cards.clone().into_iter().filter_map(|c| self.render_card(c, cx)).collect();
+        let body = if cards.is_empty() {
+            empty(Lucide::LayoutGrid, t!("home.no_cards"), Some(t!("home.no_cards_desc").into())).into_any_element()
+        } else {
+            div()
+                .id("home")
+                .size_full()
+                .p_4()
+                .overflow_y_scrollbar()
+                .child(div().grid().grid_cols(2).gap_3().children(cards))
+                .into_any_element()
+        };
+        v_flex().size_full().child(self.render_header(cx)).child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+/// 卡片的边框和标题行
+fn frame(card: HomeCard, actions: Option<AnyElement>, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().p_3().gap_3().min_w_0().rounded(theme.radius_lg).border_1().border_color(theme.border).child(
+        h_flex()
+            .h_6()
+            .gap_2()
+            .child(Icon::from(card_icon(card)).small().text_color(theme.muted_foreground))
+            .child(div().flex_1().min_w_0().truncate().font_semibold().child(card_title(card)))
+            .children(actions),
+    )
+}
+
+/// 卡片里的说明文字，例如内核没有运行
+fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_sm().text_color(cx.theme().muted_foreground).child(text.into())
+}
+
+fn profile_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+    let models = app::models(cx);
+    let profiles: Arc<Profiles> = models.profiles.read(cx).get().clone();
+    let open = Button::new("open-profiles")
+        .xsmall()
+        .ghost()
+        .icon(Icon::from(Lucide::ChevronRight))
+        .tooltip(SharedString::from(t!("home.open_profiles")))
+        .on_click(|_, _, cx| window::go(Page::Profiles, cx))
+        .into_any_element();
+    let Some(item) = profiles.current.as_ref().and_then(|uid| profiles.find(uid.as_str())) else {
+        let body = v_flex().gap_2().items_start().child(hint(t!("home.no_profile"), cx)).child(
+            Button::new("import")
+                .small()
+                .primary()
+                .icon(Icon::from(Lucide::Plus))
+                .label(SharedString::from(t!("home.import_profile")))
+                .on_click(|_, _, cx| window::go(Page::Profiles, cx)),
+        );
+        return (Some(open), body.into_any_element());
+    };
+    let status = models.profile_status.read(cx).get().get(&item.uid).cloned();
+    (Some(open), profile_body(item, status.as_ref(), cx).into_any_element())
+}
+
+fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatus>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let remote = item.kind == ProfileKind::Remote;
+    let running = status.is_some_and(|s| s.running);
+    let error = status.and_then(|s| s.last_error.as_ref());
+    let source = if remote {
+        item.url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_owned))
+    } else {
+        item.desc.clone()
+    };
+    let usage = item.extra.as_ref().filter(|u| u.total > 0 || u.expire > 0);
+
+    let state: AnyElement = if running {
+        h_flex()
+            .gap_2()
+            .child(Spinner::new().xsmall())
+            .child(SharedString::from(t!("home.updating")))
+            .into_any_element()
+    } else if let Some(error) = error {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_color(theme.danger)
+            .child(format!("{}: {}", notify::error_title(error), error.detail))
+            .into_any_element()
+    } else if let Some(updated) = item.updated {
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(updated);
+        div()
+            .child(SharedString::from(t!("profiles.updated_ago", ago = fmt::ago(then, SystemTime::now()))))
+            .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().text_lg().font_semibold().child(item.name.clone()))
+                .child(Tag::secondary().small().outline().child(SharedString::from(if remote {
+                    t!("profiles.remote")
+                } else {
+                    t!("profiles.local")
+                }))),
+        )
+        .when_some(source, |this, source| {
+            this.child(div().text_xs().text_color(theme.muted_foreground).truncate().child(source))
+        })
+        .when_some(usage, |this, usage| {
+            let percent = if usage.total > 0 { usage.used() as f32 / usage.total as f32 * 100.0 } else { 0.0 };
+            this.child(
+                v_flex()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .when(usage.total > 0, |this| {
+                        this.child(Progress::new("usage").xsmall().value(percent)).child(SharedString::from(t!(
+                            "profiles.usage",
+                            used = fmt::bytes(usage.used()),
+                            total = fmt::bytes(usage.total)
+                        )))
+                    })
+                    .when(usage.expire > 0, |this| {
+                        this.child(SharedString::from(t!("profiles.expires", date = fmt::date(usage.expire))))
+                    }),
+            )
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_between()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(div().min_w_0().flex_1().child(state))
+                .when(remote, |this| {
+                    let uid = item.uid.clone();
+                    this.child(
+                        Button::new("update-profile")
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::RefreshCw))
+                            .label(SharedString::from(t!("profiles.update")))
+                            .disabled(running)
+                            .on_click(move |_, _, cx| app::update_profile(uid.clone(), cx)),
+                    )
+                }),
+        )
+}
+
+fn proxy_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+    let models = app::models(cx);
+    let run = models.run.read(cx).get();
+    if !run.core.is_running() {
+        return (None, hint(t!("core.not_running"), cx).into_any_element());
+    }
+    let view: Arc<ProxyView> = models.proxies.read(cx).get().clone();
+    if view.mode == TunnelMode::Direct {
+        return (None, hint(t!("proxies.direct"), cx).into_any_element());
+    }
+    let Some(group) = models.home.read(cx).group(&view).cloned() else {
+        return (None, hint(t!("proxies.empty"), cx).into_any_element());
+    };
+
+    let theme = cx.theme();
+    let settings = models::settings(cx);
+    let url = test_url(None, Some(&group.group), &settings.latency);
+    let delays = models.delays.read(cx).get();
+    let testing = group.members.iter().any(|m| delays.is_testing(m.name(), &url));
+    let name = group.name().to_owned();
+    let now = group.group.now.clone();
+    let member = now.as_deref().and_then(|n| group.member(n));
+    let chain = view.chain(&name);
+
+    let test = {
+        let name = name.clone();
+        Button::new("test-group")
+            .xsmall()
+            .ghost()
+            .icon(Icon::from(Lucide::Zap))
+            .tooltip(SharedString::from(t!("proxies.test_group")))
+            .loading(testing)
+            .disabled(testing)
+            .on_click(move |_, _, cx| app::core(cx).proxies().test_group(&name, None).detach())
+            .into_any_element()
+    };
+
+    let group_menu =
+        Button::new("pick-group").small().outline().label(name.clone()).dropdown_caret(true).dropdown_menu(
+            |menu, _, cx| {
+                let models = app::models(cx);
+                let view = models.proxies.read(cx).get().clone();
+                let current = models.home.read(cx).group(&view).map(|g| g.name().to_owned());
+                let home = models.home.clone();
+                view.visible_groups()
+                    .fold(menu, |menu, g| {
+                        let (name, home) = (g.name().to_owned(), home.clone());
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(current.as_deref() == Some(name.as_str()))
+                                .on_click(move |_, _, cx| home.update(cx, |home, cx| home.set_group(name.clone(), cx))),
+                        )
+                    })
+                    .scrollable(true)
+                    .max_h(px(360.))
+            },
+        );
+
+    let selectable = group.group.kind.is_selectable();
+    let node_menu = Button::new("pick-node")
+        .small()
+        .outline()
+        .label(now.clone().unwrap_or_else(|| "—".to_owned()))
+        .dropdown_caret(true)
+        .disabled(!selectable)
+        .dropdown_menu({
+            let name = name.clone();
+            move |menu, _, cx| {
+                let view = app::models(cx).proxies.read(cx).get().clone();
+                let Some(group) = view.group(&name) else {
+                    return menu;
+                };
+                let now = group.group.now.clone();
+                group
+                    .members
+                    .iter()
+                    .fold(menu, |menu, m| {
+                        let (group, node) = (name.clone(), m.name().to_owned());
+                        menu.item(
+                            PopupMenuItem::new(node.clone())
+                                .checked(now.as_deref() == Some(node.as_str()))
+                                .on_click(move |_, _, cx| app::select_proxy(group.clone(), node.clone(), cx)),
+                        )
+                    })
+                    .scrollable(true)
+                    .max_h(px(360.))
+            }
+        });
+
+    // 最终的出站：组里选的可能还是一个组
+    let outbound = chain.last().copied().or(now.as_deref());
+    let kind = outbound.and_then(|n| view.proxies.get(n)).map(|p| p.kind.as_str().to_owned());
+    let delay = member.and_then(|m| m.proxy()).and_then(|p| delays.get(p, &url));
+    let testable = member.is_some_and(|m| m.is_testable());
+
+    let body = v_flex()
+        .gap_3()
+        .child(h_flex().gap_2().child(group_menu).child(node_menu))
+        .child(
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_lg()
+                        .font_semibold()
+                        .child(outbound.map(str::to_owned).unwrap_or_else(|| "—".to_owned())),
+                )
+                .when_some(kind, |this, kind| this.child(Tag::secondary().small().child(kind)))
+                .when(testable, |this| {
+                    this.child(div().text_sm().child(render_delay(
+                        0,
+                        &name,
+                        now.as_deref().unwrap_or_default(),
+                        delay.as_ref(),
+                        cx,
+                    )))
+                }),
+        )
+        .when(chain.len() > 1, |this| {
+            let path = std::iter::once(name.as_str()).chain(chain.iter().copied()).collect::<Vec<_>>().join(" → ");
+            this.child(div().text_xs().text_color(theme.muted_foreground).truncate().child(path))
+        })
+        .into_any_element();
+    (Some(test), body)
+}
+
+fn network_card(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let models = app::models(cx);
+    let settings = models::settings(cx);
+    let run = models.run.read(cx).get();
+    let status = models.sysproxy.read(cx).get();
+    let mode = models::base(cx).mode().to_owned();
+
+    let buttons = MODES.iter().map(|m| {
+        Button::new(m.as_str())
+            .label(SharedString::from(t!(format!("mode.{}", m.as_str()))))
+            .selected(mode == m.as_str())
+    });
+    let modes = ButtonGroup::new("mode").outline().compact().small().children(buttons).on_click(
+        |selected: &Vec<usize>, _, cx| {
+            if let Some(&ix) = selected.first() {
+                app::set_mode(MODES[ix], cx);
+            }
+        },
+    );
+
+    let sysproxy_desc = if let Some(error) = &status.error {
+        error.clone()
+    } else if status.no_port {
+        t!("settings.sysproxy.no_port").into_owned()
+    } else if !status.honored && status.backend.is_some() {
+        t!("settings.sysproxy.not_honored").into_owned()
+    } else {
+        t!("settings.sysproxy.enable_desc").into_owned()
+    };
+    let sysproxy_warn = status.error.is_some() || status.no_port || (!status.honored && status.backend.is_some());
+    let tun = settings.tun.enable;
+    let tun_desc = if run.tun_capable { t!("settings.core.tun_desc") } else { t!("core.tun_unavailable") };
+
+    let row = |label: SharedString, desc: String, warn: bool, switch: Switch| {
+        h_flex()
+            .gap_3()
+            .child(
+                v_flex().flex_1().min_w_0().child(div().text_sm().child(label)).child(
+                    div()
+                        .text_xs()
+                        .truncate()
+                        .text_color(if warn { theme.warning } else { theme.muted_foreground })
+                        .child(desc),
+                ),
+            )
+            .child(switch)
+    };
+
+    v_flex()
+        .gap_3()
+        .child(modes)
+        .child(row(
+            t!("settings.sysproxy.enable").into(),
+            sysproxy_desc,
+            sysproxy_warn,
+            Switch::new("sysproxy")
+                .checked(settings.system_proxy.enable)
+                .disabled(status.no_port && !settings.system_proxy.enable)
+                .on_click(|&checked, _, cx| app::set_system_proxy(checked, cx)),
+        ))
+        .child(row(
+            t!("settings.core.tun").into(),
+            tun_desc.into_owned(),
+            !run.tun_capable,
+            Switch::new("tun")
+                .checked(tun)
+                .disabled(!run.tun_capable && !tun)
+                .on_click(|&checked, _, cx| app::set_tun(checked, cx)),
+        ))
+        .into_any_element()
+}
+
+fn traffic_chart(up: Hsla, down: Hsla, cx: &App) -> impl IntoElement {
+    let samples = app::models(cx).home.read(cx).history().padded();
+    let (up_name, down_name): (SharedString, SharedString) = (t!("home.upload").into(), t!("home.download").into());
+    AreaChart::new(samples)
+        .x(|s: &Sample| s.time.clone())
+        .y(|s: &Sample| s.up as f64)
+        .stroke(up)
+        .fill(up.opacity(0.15))
+        .linear()
+        .name(up_name)
+        .y(|s: &Sample| s.down as f64)
+        .stroke(down)
+        .fill(down.opacity(0.15))
+        .linear()
+        .name(down_name)
+        .x_axis(false)
+        .y_axis(true)
+        .y_tick_count(3)
+        .y_tick_format(|v| fmt::speed(v.max(0.) as u64))
+        .tooltip_value(|_, _, v| fmt::speed(v.max(0.) as u64).into())
+        .appear(false)
+}
+
+fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+    let theme = cx.theme();
+    let run: Arc<RunState> = app::models(cx).run.read(cx).get().clone();
+    let (state, color) = core_status(&run.core, cx);
+    let mode = match &run.core {
+        CoreState::Starting { mode } | CoreState::Running { mode, .. } | CoreState::Reloading { mode } => Some(*mode),
+        _ => None,
+    };
+    let uptime = match &run.core {
+        CoreState::Running { since, .. } => {
+            SystemTime::now().duration_since(*since).ok().map(|d| fmt::duration(d.as_secs()))
+        }
+        _ => None,
+    };
+    let running = run.core.is_running();
+    let busy = matches!(run.core, CoreState::Starting { .. } | CoreState::Stopping);
+
+    let action = if running {
+        Button::new("restart-core")
+            .xsmall()
+            .ghost()
+            .icon(Icon::from(Lucide::RotateCw))
+            .tooltip(SharedString::from(t!("command.restart_core")))
+            .on_click(|_, _, cx| app::run(crate::command::Command::RestartCore, cx))
+    } else {
+        Button::new("start-core")
+            .xsmall()
+            .ghost()
+            .icon(Icon::from(Lucide::Play))
+            .tooltip(SharedString::from(t!("core.start")))
+            .loading(busy)
+            .disabled(busy)
+            .on_click(|_, _, cx| app::start_core(cx))
+    };
+
+    let dash = || "—".to_owned();
+    let rows: [(SharedString, AnyElement); 6] = [
+        (
+            t!("home.core_state").into(),
+            h_flex().gap_2().child(div().size_2().rounded_full().bg(color)).child(state).into_any_element(),
+        ),
+        (
+            t!("settings.core.version").into(),
+            div().child(run.core_version.clone().filter(|_| running).unwrap_or_else(dash)).into_any_element(),
+        ),
+        (
+            t!("home.run_mode").into(),
+            div()
+                .child(match mode {
+                    Some(RunMode::Sidecar) => t!("home.run_mode_sidecar").into_owned(),
+                    Some(RunMode::Service) => t!("home.run_mode_service").into_owned(),
+                    None => dash(),
+                })
+                .into_any_element(),
+        ),
+        (t!("home.uptime").into(), div().child(uptime.unwrap_or_else(dash)).into_any_element()),
+        (t!("home.app_version").into(), div().child(env!("CARGO_PKG_VERSION")).into_any_element()),
+        (t!("home.os").into(), div().min_w_0().truncate().child(os_name()).into_any_element()),
+    ];
+
+    let body = v_flex()
+        .gap_2()
+        .text_sm()
+        .children(rows.into_iter().map(|(label, value)| {
+            h_flex()
+                .gap_3()
+                .justify_between()
+                .child(div().flex_shrink_0().text_color(theme.muted_foreground).child(label))
+                .child(value)
+        }))
+        .into_any_element();
+    (Some(action.into_any_element()), body)
+}
