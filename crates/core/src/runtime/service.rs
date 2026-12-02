@@ -506,6 +506,7 @@ pub(crate) mod tests {
                 output: CoreOutput::new(None),
                 events: events.clone(),
                 is_elevated: false,
+                service: None,
             },
         )
         .unwrap();

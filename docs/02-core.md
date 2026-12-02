@@ -140,6 +140,23 @@ Start
 - **配置校验**：命令行是 `mihomo -t -d <home> -f <home>/check.yaml`。退出码非 0，或者 stderr 中出现 `level=fatal` / `Parse config error`，都视为无效。指纹为 `hash(yaml) + 内核路径与 mtime + geo 文件 mtime`，缓存最近 16 条结果。
 - 首次启动时 geo 数据可能还不存在。内置的 `Country.mmdb`、`ASN.mmdb`、`GeoIP.dat`、`GeoSite.dat`（文件名与 CVR 相同，mihomo 按不区分大小写的方式查找）在初始化时从 `<install>/resources/` 复制到 `<home>`。只在目标不存在或内置版本更新时复制，避免首次启动就去下载。
 
+### 4.1 Service 模式
+
+```text
+Start（Service）
+ ├─ 1. 重新检查服务健康状态，按 §2 决定运行模式
+ ├─ 2. 把运行时配置和它引用的本地文件打包成 RuntimeBundle（见 04-config.md §6.4），读文件在阻塞线程上进行
+ ├─ 3. Watch：先建立租约再启动，避免内核在宽限期里被停止
+ ├─ 4. 记下服务日志的当前序号，之后每 0.5 秒把服务侧的内核输出拉进本地缓冲
+ ├─ 5. StartCore { channel, bundle, force: false }：服务用可信内核校验配置并启动，控制器可以连接时回复
+ ├─ 6. MihomoClient::retarget(服务分配的控制器地址)，之后与 Sidecar 第 7–9 步相同
+ └─    启动被取消时（例如用户停止内核），等服务回复后再发 StopCore
+```
+
+- **回退到 Sidecar**：只是偏好服务模式（没有开启 TUN）时，服务一侧的问题（服务出错、打包失败、服务里没有可信内核、内核启动失败）不妨碍使用，改为直接运行内核。开启了 TUN 时不回退，错误照常报告。配置无效时直接运行也一样会失败，同样不回退。
+- **另一个用户占用服务**：`StartCore` 返回 `OwnerBusy`，对应 `ErrorKind::ServiceBusy`，由用户决定是否接管（`force`）。被别人接管时收到 `TakenOver` 事件，进入 `Failed`。
+- **服务变为可用**：周期检查发现服务刚变为 `Ready`（例如用户刚安装了服务），而内核正以 Sidecar 运行、按设置应该用服务模式时，自动重启到服务。
+
 ## 5. 停止、重启与崩溃恢复
 
 - **停止**：
@@ -150,6 +167,11 @@ Start
 - **崩溃恢复**：退出监视任务发现进程意外退出后，进入 `Crashed` 状态，按 1 秒、2 秒、4 秒退避重启。60 秒内崩溃超过 3 次就进入 `Failed`，同时：
   - 用系统通知告知用户，错误详情里附上最后 200 行内核输出；
   - 如果系统代理开启，自动恢复系统代理（避免断网），在 UI 上标记“因内核故障已临时关闭”；内核恢复后自动重新开启。
+- **Service 模式的崩溃恢复**：服务按同样的退避自己重启内核，CoreManager 不安排重试，只跟随租约上的事件：
+  - `CoreExited { restarting: true }` → `Crashed`；
+  - `CoreRestarted { pid }` → 就绪探测、恢复选择、回到 `Running`。服务重启的内核加载最近一次暂存的配置；内核不在运行期间又有新配置时，随后补上；
+  - `CoreExited { restarting: false }`（服务放弃了）→ `Failed`，错误详情用服务带来的最后几行输出；
+  - 租约断开（服务停止或崩溃）按普通崩溃处理：退避后重新启动，这时服务不可用，所以按 §2 改为 Sidecar。
 - **应用退出**：`Shutdown` 命令依次执行：恢复系统代理 → 停止内核（服务模式下通知服务停止）→ 回复。主进程收到回复后才真正退出。退出入口包括：托盘“退出”、Linux 的 `SIGTERM`/`SIGINT`/`SIGHUP`（`signal-hook`），以及 Windows 会话结束（`WM_QUERYENDSESSION` / `WM_ENDSESSION`，见 [07-platform.md](07-platform.md#8-会话结束与关机)）。
 
 ## 6. 配置下发策略
@@ -166,6 +188,7 @@ Start
 - **Patch 之后同样写盘**：`Patch` 成功后也要更新 `config.yaml`，保证下次启动的配置一致。
 - **回滚**：`Reload` 失败时，用内存中的上一份配置重写文件并再次重载；还是失败就走 `Restart`。整个过程通过 `ApplyReport { strategy, warnings, discarded_keys }` 报告给 UI。
 - **重载后恢复选择**：`Reload` 会重建代理组，所以之后同样要执行启动流程第 8 步。
+- **Service 模式**：“校验并写文件”换成 `StageRuntime`，由服务校验后写进所有者工作目录，`PUT /configs` 使用服务返回的路径。`Patch` 之后同样暂存一次，回滚时暂存上一份配置。新配置要求的运行模式与当前不同时（例如开启了 TUN 而服务可用，或者关闭了服务偏好），按 `Restart` 处理。
 
 ## 7. 控制通道
 

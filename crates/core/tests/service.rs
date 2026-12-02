@@ -1,0 +1,270 @@
+//! 经服务运行内核。设置 `CG_TEST_SERVICE=<clash-gpui-service 路径>` 和 `CG_TEST_MIHOMO=<mihomo 路径>` 时运行，
+//! 否则跳过。
+//!
+//! 服务以普通权限运行在临时目录里（`--root`），不安装到系统；配置不开入站端口，也不开 TUN。
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use cg_config::enhance::DnsOverrideState;
+use cg_config::{AppPaths, AppSettings, ConfigStore, Profiles};
+use cg_core::ErrorKind;
+use cg_core::controller::Controller;
+use cg_core::core::locator::CoreLocator;
+use cg_core::core::manager::{
+    ApplyStrategy, CoreManager, CoreManagerDeps, CoreState, RunMode, RunState, ServiceHealth,
+};
+use cg_core::core::output::CoreOutput;
+use cg_core::core::service::ServiceClient;
+use cg_core::core::validator::Validator;
+use cg_core::events::CoreEvent;
+use cg_core::runtime::RuntimeConfig;
+use cg_mihomo::Endpoint;
+use sha2::{Digest, Sha256};
+use tokio::sync::{broadcast, watch};
+
+const BASE: &str = "mode: rule\nlog-level: info\nproxies: []\n\
+                    proxy-groups: [{name: Select, type: select, proxies: [DIRECT, REJECT]}]\n\
+                    rules: ['MATCH,Select']\n";
+
+fn runtime(text: &str) -> Arc<RuntimeConfig> {
+    let config = cg_config::yaml::parse_mapping(text).unwrap();
+    Arc::new(RuntimeConfig {
+        yaml: serde_yaml_ng::to_string(&config).unwrap(),
+        config,
+        exists_keys: Default::default(),
+        chain_logs: Default::default(),
+        discarded_keys: Vec::new(),
+        warnings: Vec::new(),
+        dns_override: DnsOverrideState::Disabled,
+        profile_uid: None,
+        generated_at: SystemTime::now(),
+        fingerprint: String::new(),
+        tun_forced_off: false,
+    })
+}
+
+/// 测试结束（包括失败）时停止服务
+struct Service {
+    binary: PathBuf,
+    root: PathBuf,
+    child: Option<Child>,
+}
+
+impl Service {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("--root").arg(&self.root).args(args).env("RUST_LOG", "warn");
+        cmd
+    }
+
+    fn endpoint(&self) -> PathBuf {
+        self.root.join("run/service.sock")
+    }
+
+    async fn run(&mut self) {
+        let _ = std::fs::remove_file(self.endpoint());
+        self.child = Some(self.command(&["run"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap());
+        within("service socket", async {
+            while !self.endpoint().exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    }
+
+    /// SIGTERM：服务停止内核后退出
+    async fn terminate(&mut self) {
+        let mut child = self.child.take().unwrap();
+        // SAFETY: 向测试启动的子进程发送信号
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        let status = tokio::task::spawn_blocking(move || child.wait()).await.unwrap().unwrap();
+        assert!(status.success(), "{status}");
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+async fn wait_state(rx: &mut watch::Receiver<Arc<RunState>>, what: &str, f: impl Fn(&CoreState) -> bool) -> CoreState {
+    let result = tokio::time::timeout(Duration::from_secs(30), rx.wait_for(|s| f(&s.core))).await;
+    match result.map(|state| state.unwrap().core.clone()) {
+        Ok(core) => core,
+        Err(_) => panic!("timed out waiting for {what}; state: {:?}", rx.borrow().core),
+    }
+}
+
+async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
+    match tokio::time::timeout(Duration::from_secs(10), fut).await {
+        Ok(value) => value,
+        Err(_) => panic!("timed out waiting for {what}"),
+    }
+}
+
+fn running(state: &CoreState) -> (RunMode, u32) {
+    match state {
+        CoreState::Running { mode, pid, .. } => (*mode, pid.unwrap()),
+        other => panic!("not running: {other:?}"),
+    }
+}
+
+fn alive(pid: u32) -> bool {
+    // SAFETY: 只探测进程是否存在
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+fn sha256_file(path: &Path) -> String {
+    hex::encode(Sha256::digest(std::fs::read(path).unwrap()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runs_the_core_through_the_service() {
+    let (Some(service), Some(binary)) = (std::env::var_os("CG_TEST_SERVICE"), std::env::var_os("CG_TEST_MIHOMO"))
+    else {
+        eprintln!("CG_TEST_SERVICE or CG_TEST_MIHOMO is not set, skipped");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = PathBuf::from(binary);
+    // SAFETY: 没有前置条件
+    let uid = unsafe { libc::geteuid() }.to_string();
+    let mut service = Service { binary: service.into(), root: tmp.path().join("service"), child: None };
+    let sha = sha256_file(&binary);
+    let install = service
+        .command(&["install", "--allow", &uid, "--core", binary.to_str().unwrap(), "--sha256", &sha])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(install.success(), "{install}");
+    service.run().await;
+
+    let paths = AppPaths::at(tmp.path().join("data"));
+    paths.ensure().unwrap();
+    let bundled = tmp.path().join("install");
+    std::fs::create_dir_all(&bundled).unwrap();
+    std::os::unix::fs::symlink(&binary, bundled.join("mihomo")).unwrap();
+    let (settings, _) = ConfigStore::<AppSettings>::load(paths.settings_file());
+    let (profiles, _) = ConfigStore::<Profiles>::load(paths.profiles_file());
+    let (events, mut event_rx) = broadcast::channel(16);
+    let output = CoreOutput::new(None);
+    let manager = CoreManager::spawn(
+        &tokio::runtime::Handle::current(),
+        CoreManagerDeps {
+            paths: paths.clone(),
+            settings: Arc::new(settings),
+            profiles: Arc::new(profiles),
+            locator: Arc::new(CoreLocator::new(paths.cores_dir(), vec![bundled])),
+            validator: Arc::new(Validator::new(paths.mihomo_home(), paths.check_config_file())),
+            controller: Controller::for_paths(&paths).unwrap(),
+            output: output.clone(),
+            events,
+            is_elevated: false,
+            service: Some(ServiceClient::new(service.endpoint().to_string_lossy())),
+        },
+    )
+    .unwrap();
+    let mut state = manager.subscribe();
+    assert_eq!(manager.check_service().await, ServiceHealth::Ready);
+    let ready = within("service state", state.wait_for(|s| s.service == ServiceHealth::Ready)).await.unwrap().clone();
+    assert!(ready.tun_capable);
+    assert!(ready.service_version.is_some());
+
+    // 偏好服务模式（默认）：经服务启动，控制器是服务为当前用户分配的 socket
+    assert_eq!(manager.apply(runtime(BASE)).await.unwrap().strategy, ApplyStrategy::Deferred);
+    manager.start().await.unwrap();
+    let (mode, first) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    let controller = service.root.join("run/owners").join(&uid).join("mihomo.sock");
+    assert_eq!(manager.state().controller, Endpoint::Unix(controller));
+    assert_eq!(manager.state().core_path, None);
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "rule");
+    within("core output", async {
+        while !output.tail().iter().any(|l| l.contains("RESTful API")) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+
+    // Patch 经服务暂存，服务重启内核时用的是新配置
+    let report = manager.apply(runtime(&BASE.replace("mode: rule", "mode: global"))).await.unwrap();
+    assert_eq!(report.strategy, ApplyStrategy::Patch);
+    let staged = std::fs::read_to_string(service.root.join("state/owners").join(&uid).join("config.yaml")).unwrap();
+    assert!(staged.contains("mode: global"), "{staged}");
+    let report =
+        manager.apply(runtime(&BASE.replace("mode: rule", "mode: global").replace("DIRECT, REJECT", "REJECT, DIRECT")));
+    assert_eq!(report.await.unwrap().strategy, ApplyStrategy::Reload);
+    assert_eq!(running(&manager.state().core).1, first);
+    let e = manager.apply(runtime(&BASE.replace("[DIRECT, REJECT]", "[Missing]"))).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfigInvalid, "{e}");
+    assert_eq!(running(&manager.state().core).1, first);
+
+    // 内核意外退出：由服务重启
+    // SAFETY: 向测试（经服务）启动的进程发送信号
+    unsafe { libc::kill(first as libc::pid_t, libc::SIGKILL) };
+    wait_state(&mut state, "crash", |s| matches!(s, CoreState::Crashed { attempt: 1, .. })).await;
+    let recovered = wait_state(&mut state, "recovery", |s| s.is_running()).await;
+    let (mode, second) = running(&recovered);
+    assert_eq!(mode, RunMode::Service);
+    assert_ne!(second, first);
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");
+    let proxies = manager.client().proxies().await.unwrap();
+    assert_eq!(proxies["Select"].all, ["REJECT", "DIRECT"]);
+
+    // 服务停止：内核随之停止，回到直接运行
+    service.terminate().await;
+    assert!(!alive(second));
+    let recovered =
+        wait_state(&mut state, "fallback", |s| matches!(s, CoreState::Running { mode: RunMode::Sidecar, .. })).await;
+    let (_, sidecar) = running(&recovered);
+    assert_eq!(manager.state().service, ServiceHealth::NotInstalled);
+    assert_eq!(manager.state().controller, *Controller::for_paths(&paths).unwrap().endpoint());
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");
+    let mut seen = Vec::new();
+    while let Ok(event) = event_rx.try_recv() {
+        seen.push(event);
+    }
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [
+                CoreEvent::CoreCrashed { attempt: 1, .. },
+                CoreEvent::CoreRecovered,
+                CoreEvent::CoreCrashed { attempt: 2, .. },
+                CoreEvent::CoreRecovered
+            ]
+        ),
+        "{seen:?}"
+    );
+
+    // 服务恢复后内核迁回服务
+    service.run().await;
+    assert_eq!(manager.check_service().await, ServiceHealth::Ready);
+    let moved = wait_state(&mut state, "move to the service", |s| {
+        matches!(s, CoreState::Running { mode: RunMode::Service, .. })
+    })
+    .await;
+    let (_, third) = running(&moved);
+    assert!(!alive(sidecar));
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");
+
+    manager.stop().await.unwrap();
+    assert_eq!(manager.state().core, CoreState::Stopped);
+    assert!(!alive(third));
+    manager.restart().await.unwrap();
+    let (mode, fourth) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    manager.shutdown().await;
+    assert_eq!(manager.state().core, CoreState::Stopped);
+    assert!(!alive(fourth));
+    service.terminate().await;
+}

@@ -107,6 +107,7 @@ async fn lifecycle_with_real_core() {
             output: output.clone(),
             events,
             is_elevated: false,
+            service: None,
         },
     )
     .unwrap();

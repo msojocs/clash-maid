@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cg_config::settings::CoreChannel;
 use cg_mihomo::Endpoint;
 use cg_service_ipc::client::{self, Client, Watcher};
-use cg_service_ipc::{ControllerAddr, CoreChannel, ErrorCode, IpcError, Request, Response, RuntimeBundle};
+use cg_service_ipc::{self as ipc, ControllerAddr, ErrorCode, IpcError, Request, Response, RuntimeBundle};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::manager::{RunMode, ServiceHealth};
@@ -117,6 +118,10 @@ impl ServiceClient {
 
     /// 返回时控制器已经可以连接。`force` 停掉另一个用户正在运行的内核
     pub async fn start(&self, channel: CoreChannel, bundle: RuntimeBundle, force: bool) -> Result<Started> {
+        let channel = match channel {
+            CoreChannel::Stable => ipc::CoreChannel::Stable,
+            CoreChannel::Alpha => ipc::CoreChannel::Alpha,
+        };
         match self.call(Request::StartCore { channel, bundle, force }, START_TIMEOUT).await? {
             Response::Started { pid, controller, core_version } => {
                 Ok(Started { pid, controller: controller_endpoint(controller)?, version: core_version })

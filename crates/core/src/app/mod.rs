@@ -31,6 +31,7 @@ use crate::controller::Controller;
 use crate::core::locator::CoreLocator;
 use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState};
 use crate::core::output::CoreOutput;
+use crate::core::service::ServiceClient;
 use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDeps};
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
@@ -171,6 +172,7 @@ impl AppCore {
                 output: output.clone(),
                 events: events.clone(),
                 is_elevated: cg_platform::elevation::is_elevated(),
+                service: Some(ServiceClient::system()),
             },
         )?;
         let runtime = RuntimeService::spawn(
