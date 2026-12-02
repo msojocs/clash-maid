@@ -19,6 +19,7 @@ anyhow.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 futures.workspace = true
+global-hotkey = "0.10"
 # 与 gpui 使用的版本一致：X11 的窗口图标需要 `RgbaImage`
 image = { version = "0.25", default-features = false }
 rust-i18n.workspace = true

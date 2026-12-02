@@ -247,21 +247,25 @@ TUN 本身由 mihomo 实现，客户端负责的是“谁来启动内核”（[0
 | `CloseMainWindow` | `entry_lightweight_mode` | 本应用没有单独的轻量模式，关闭窗口就是轻量模式（[06-ui.md](06-ui.md#2-窗口模型)） |
 | `ReloadConfig` | `reactivate_profiles` | 重新生成运行时配置并应用 |
 | `Quit` | `quit` | |
-| `CopyProxyEnv`、`UpdateCurrentProfile`、`RestartCore` 等 | — | 本应用新增，默认不绑定 |
+| `CopyProxyEnv`、`UpdateCurrentProfile`、`UpdateAllProfiles`、`RestartCore`、`CloseAllConnections` | — | 本应用新增，默认不绑定 |
 
-- **存储**：`hotkeys.bindings` 是 `BTreeMap<动作名, 按键>`，按键以规范字符串保存，例如 `Ctrl+Alt+P`。CVR 的 `"func,key"` 列表在迁移时转换（[04-config.md](04-config.md#82-从-clash-verge-rev-迁移)）。
-- **`hotkeys.enable_global`**（默认 true）：关闭后，这些绑定不注册为系统热键，而是转换成 GPUI 的 `KeyBinding`（`ctrl-alt-p` 格式），只在本应用窗口有焦点时生效。这与 CVR 关闭全局热键时的行为一致。
-- **录入**：设置页用 `on_key_down` 捕获按键组合。要求至少包含一个修饰键（F13–F24 除外），并检查与其他绑定以及应用内按键（[06-ui.md](06-ui.md#6-action-与按键)）是否冲突。
+- **存储**：`hotkeys.bindings` 是 `BTreeMap<动作名, 按键>`，按键以规范字符串保存，例如 `Ctrl+Alt+P`：修饰键按 `Ctrl`、`Alt`、`Shift`、`Super` 的顺序排列，字母大写，功能键写作 `F1`–`F24`，其余键写作 `Space`、`PageUp` 等。读取时放宽大小写和修饰键的写法（`control`、`win`、`cmd` 等），无法解析的条目在设置页标为“无效”。CVR 的 `"func,key"` 列表在迁移时转换（[04-config.md](04-config.md#82-从-clash-verge-rev-迁移)）。
+- **`hotkeys.enable_global`**（默认 true）：关闭后，这些绑定不注册为系统热键，只在本应用窗口有焦点时生效。这与 CVR 关闭全局热键时的行为一致。窗口内的绑定由 GPUI 的按键拦截器（`intercept_keystrokes`）处理，它在按键分发之前运行，命中后停止传播；输入框正在接收字符（例如用 AltGr 组合输入）时不拦截。
+- **录入**：点“设置”后进入录入状态，同样由按键拦截器捕获下一个按键组合，Esc 取消。离开快捷键页、切换页面或窗口失去焦点时自动结束录入。录入期间暂时注销所有系统热键，否则按下已绑定的组合会被系统热键截走。
+  - 要求至少包含 Ctrl、Alt 或 Super 之一；F13–F24 平时用不到，可以单独使用。
+  - 按住 Shift 的符号键，GPUI 报告的是符号本身（`!`），按美式键盘布局换回键本身并加上 Shift（`Shift+1`）。
+  - 与其他动作的绑定冲突，或者与应用内的单键绑定相同（[06-ui.md](06-ui.md#6-action-与按键)，例如 `Ctrl+Q`、输入框的 `Ctrl+C`）时，提示后继续录入。
 
 ### 4.2 注册（Windows 与 X11）
 
 - `GlobalHotKeyManager` 在 GPUI 主线程中创建（§0）。设置变化时比较新旧绑定，注销被删除的、注册新增的，只处理 `HotKeyState::Pressed` 事件。
-- 注册失败属于事务性副作用（`Effects::HOTKEYS`），整个修改会回滚，并把错误告诉用户（[04-config.md](04-config.md#5-变更副作用effects)）。被其他程序占用时，Windows（`ERROR_HOTKEY_ALREADY_REGISTERED`）和 X11（`BadAccess`）都返回 `Error::AlreadyRegistered`，UI 显示“该快捷键已被其他程序占用”。
-- 启动时注册失败不回滚设置，只把对应条目标为“未生效”，并在设置页显示。
+- 注册失败属于事务性副作用（`Effects::HOTKEYS`），整个修改会回滚，并把错误告诉用户（[04-config.md](04-config.md#5-变更副作用effects)）。只有这次修改过的绑定失败才回滚；其他绑定（例如启动后才被别的程序占用的）失败不影响这次修改。被其他程序占用时，Windows（`ERROR_HOTKEY_ALREADY_REGISTERED`）和 X11（`BadAccess`）都返回 `Error::AlreadyRegistered`，UI 显示“该快捷键已被其他程序占用”。
+- 启动时注册失败不回滚设置，只把对应条目标为“未生效”，并在设置页显示原因：无效、与另一个动作重复（先出现的生效）、被占用或其他错误。
+- global-hotkey 0.10 在 X11 上注销时只把 `XUngrabKey` 放进 x11rb 的发送缓冲区，要等下一个需要回复的请求才真正发出，在那之前按键仍被抓走。所以每批注销之后再注销一次刚注销的键，借它查询键码时的往返把缓冲区送出去。
 
 ### 4.3 Wayland
 
-Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有 X11 窗口获得焦点时才能收到按键，等于不可用。所以检测到 Wayland 会话时不注册系统热键。
+Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有 X11 窗口获得焦点时才能收到按键，等于不可用。所以检测到 Wayland 会话（GPUI 的合成器是 Wayland，或者设置了 `WAYLAND_DISPLAY`）时不注册系统热键，“全局快捷键”开关灰显，绑定只在窗口内生效（§4.1）。
 
 - **M2：命令行动作**。`clash-gpui --action <name>` 通过单实例通道（§6）把动作转发给正在运行的实例，然后立即退出。设置页的快捷键页面在 Wayland 下改为显示每个动作对应的命令（可以一键复制），并说明如何在桌面环境中绑定：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键 → 自定义快捷键）、Sway（`bindsym … exec clash-gpui --action toggle-system-proxy`）、Hyprland（`bind = …, exec, clash-gpui --action …`）。
 - **M5：xdg-desktop-portal GlobalShortcuts**。使用 `ashpd 0.13`：

@@ -40,7 +40,7 @@ use self::proxies::ProxiesPage;
 use self::rules::RulesPage;
 use self::settings::SettingsPage;
 use self::sites::SitesPage;
-use crate::app::{self, effects, window};
+use crate::app::{self, effects, hotkeys, window};
 use crate::{fmt, models};
 
 fn page_title(page: Page) -> SharedString {
@@ -102,7 +102,7 @@ impl MainView {
         window.focus(&focus, cx);
         let proxies = cx.new(ProxiesPage::new);
         let profiles = cx.new(|cx| ProfilesPage::new(window, cx));
-        let settings = cx.new(SettingsPage::new);
+        let settings = cx.new(|cx| SettingsPage::new(window, cx));
         let mut view = Self {
             page,
             quitting: false,
@@ -142,6 +142,9 @@ impl MainView {
         }
         if page != Page::Tests {
             self.sites = None;
+        }
+        if page != Page::Settings {
+            hotkeys::stop_recording(cx);
         }
         cx.notify();
     }

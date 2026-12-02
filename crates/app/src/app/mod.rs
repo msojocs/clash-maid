@@ -3,6 +3,7 @@
 pub mod connections;
 pub mod effects;
 pub mod home;
+pub mod hotkeys;
 pub mod logs;
 pub mod notify;
 pub mod rules;
@@ -88,6 +89,7 @@ pub fn init(startup: Startup, cx: &mut App) {
     });
 
     effects::init(cx);
+    hotkeys::init(cx);
     bind_keys(cx);
     tray_ctl::init(cx);
     window::watch_closed(cx);

@@ -42,6 +42,8 @@ pub enum ErrorKind {
     SystemProxy,
     /// PAC 脚本有语法错误或没有定义 FindProxyForURL
     PacInvalid,
+    /// 全局快捷键无法注册，通常是被其他程序占用
+    Hotkey,
     Cancelled,
     Internal,
     Unsupported,
@@ -66,6 +68,7 @@ impl ErrorKind {
             Self::Controller => "error.controller",
             Self::SystemProxy => "error.system_proxy",
             Self::PacInvalid => "error.pac_invalid",
+            Self::Hotkey => "error.hotkey",
             Self::Cancelled => "error.cancelled",
             Self::Internal => "error.internal",
             Self::Unsupported => "error.unsupported",

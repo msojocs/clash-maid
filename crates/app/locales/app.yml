@@ -92,6 +92,33 @@ common:
     zh-CN: 关闭
 
 command:
+  toggle_window:
+    en: Show or Hide Window
+    zh-CN: 显示或隐藏窗口
+  close_main_window:
+    en: Close Window
+    zh-CN: 关闭窗口
+  toggle_system_proxy:
+    en: Toggle System Proxy
+    zh-CN: 切换系统代理
+  toggle_tun:
+    en: Toggle TUN Mode
+    zh-CN: 切换 TUN 模式
+  mode_rule:
+    en: Rule Mode
+    zh-CN: 规则模式
+  mode_global:
+    en: Global Mode
+    zh-CN: 全局模式
+  mode_direct:
+    en: Direct Mode
+    zh-CN: 直连模式
+  reload_config:
+    en: Reload Settings
+    zh-CN: 重新读取设置
+  quit:
+    en: Quit
+    zh-CN: 退出
   close_all_connections:
     en: Close All Connections
     zh-CN: 关闭全部连接
@@ -1462,6 +1489,74 @@ settings:
     groups_hidden:
       en: Hidden
       zh-CN: 不显示
+  hotkeys:
+    title:
+      en: Shortcuts
+      zh-CN: 快捷键
+    enable_global:
+      en: Global shortcuts
+      zh-CN: 全局快捷键
+    enable_global_desc:
+      en: Shortcuts work even when the window is not focused. When off, they only work inside the window.
+      zh-CN: 窗口不在前台时也能使用快捷键。关闭后，快捷键只在本应用窗口内有效。
+    wayland_desc:
+      en: >-
+        Wayland does not let applications listen to keys globally, so the shortcuts below only work inside the window.
+        To use them anywhere, bind the command shown under each action in your desktop:
+        GNOME (Settings → Keyboard → Custom Shortcuts), KDE (System Settings → Shortcuts),
+        Sway (bindsym … exec <command>) or Hyprland (bind = …, exec, <command>).
+      zh-CN: Wayland 不允许应用全局监听按键，下面的快捷键只在本应用窗口内有效。如需在任何地方使用，请在桌面环境中为各动作下方显示的命令绑定按键：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键）、Sway（bindsym … exec <命令>）或 Hyprland（bind = …, exec, <命令>）。
+    unavailable_desc:
+      en: "Global shortcuts are unavailable: %{error}. The shortcuts below only work inside the window."
+      zh-CN: 全局快捷键不可用：%{error}。下面的快捷键只在本应用窗口内有效。
+    group_actions:
+      en: Actions
+      zh-CN: 动作
+    not_set:
+      en: Not set
+      zh-CN: 未设置
+    set:
+      en: Set
+      zh-CN: 设置
+    change:
+      en: Change
+      zh-CN: 修改
+    recording:
+      en: Press a shortcut… (Esc to cancel)
+      zh-CN: 请按下快捷键…（Esc 取消）
+    clear:
+      en: Remove the shortcut
+      zh-CN: 清除快捷键
+    copy_command:
+      en: Copy the command
+      zh-CN: 复制命令
+    command_copied:
+      en: Command copied
+      zh-CN: 已复制命令
+    need_modifier:
+      en: Use Ctrl, Alt or Super together with a key. F13–F24 can be used alone.
+      zh-CN: 需要和 Ctrl、Alt 或 Super 一起按。F13–F24 可以单独使用。
+    conflict:
+      en: "%{key} is already used by “%{name}”"
+      zh-CN: "%{key} 已经用于“%{name}”"
+    conflict_app:
+      en: "%{key} is already used inside the app"
+      zh-CN: "%{key} 已被应用内的按键占用"
+    problem_invalid:
+      en: Not working, the shortcut is invalid
+      zh-CN: 未生效：快捷键无效
+    problem_duplicate:
+      en: "Not working, it is the same as “%{name}”"
+      zh-CN: "未生效：与“%{name}”的快捷键相同"
+    problem_in_use:
+      en: Not working, another program is using this shortcut
+      zh-CN: 未生效：该快捷键已被其他程序占用
+    problem_failed:
+      en: "Not working: %{error}"
+      zh-CN: "未生效：%{error}"
+    in_use_detail:
+      en: "%{key} is already used by another program."
+      zh-CN: "%{key} 已被其他程序占用。"
   dns:
     title:
       en: DNS
@@ -1692,6 +1787,9 @@ error:
   pac_invalid:
     en: The PAC script is invalid
     zh-CN: PAC 脚本无效
+  hotkey:
+    en: Cannot register the shortcut
+    zh-CN: 无法注册快捷键
   cancelled:
     en: Cancelled
     zh-CN: 已取消

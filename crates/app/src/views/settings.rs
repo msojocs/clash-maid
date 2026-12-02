@@ -22,9 +22,10 @@ use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::setting::{
-    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
 };
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex};
@@ -37,6 +38,7 @@ use serde_yaml_ng::Value;
 
 use super::dns_dialog;
 use super::text_dialog::TextDialog;
+use crate::app::hotkeys::{self, Hotkeys, Unavailable};
 use crate::app::{self, notify};
 use crate::command::Command;
 use crate::{fmt, i18n, models};
@@ -131,17 +133,23 @@ static PORTS: [InboundPort; 5] = [
 /// 网卡地址的缓存时间
 const LAN_REFRESH: Duration = Duration::from_secs(5);
 
+/// 快捷键页在 `render` 里的位置，离开这一页时结束录入
+const HOTKEYS_PAGE: usize = 7;
+
 pub struct SettingsPage {
     /// 正在更新 Geo 数据
     geo: Option<Task<()>>,
     /// 本机的局域网地址和读取的时间，允许局域网连接时才读取
     lan: Option<(Instant, Vec<Ipv4Addr>)>,
+    /// 设置组件的状态，用来知道显示的是哪一页
+    state: Entity<SettingsState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPage {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
+        let state = cx.new(|cx| SettingsState::new(window, cx));
         let subscriptions = vec![
             cx.observe(&models.settings, |_, _, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
@@ -150,8 +158,21 @@ impl SettingsPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
+            cx.observe_global::<Hotkeys>(|_, cx| cx.notify()),
+            // 录入按键时离开快捷键页或者切到其他程序，就结束录入
+            cx.observe(&state, |_, state, cx| {
+                if state.read(cx).selected_index().page_ix != HOTKEYS_PAGE {
+                    hotkeys::stop_recording(cx);
+                }
+            }),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    hotkeys::stop_recording(cx);
+                }
+            }),
         ];
-        Self { geo: None, lan: None, _subscriptions: subscriptions }
+        cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
+        Self { geo: None, lan: None, state, _subscriptions: subscriptions }
     }
 
     fn lan_addresses(&mut self, cx: &App) -> Vec<Ipv4Addr> {
@@ -192,7 +213,7 @@ impl SettingsPage {
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lan = self.lan_addresses(cx);
-        Settings::new("settings").pages([
+        Settings::new("settings").state(&self.state).pages([
             general_page(),
             sysproxy_page(cx),
             network_page(&lan, cx),
@@ -200,6 +221,7 @@ impl Render for SettingsPage {
             dns_page(cx),
             appearance_page(),
             tray_page(),
+            hotkeys_page(cx),
             advanced_page(cx),
             about_page(cx),
         ])
@@ -1014,6 +1036,89 @@ fn tray_page() -> SettingPage {
             ),
         ]),
     )
+}
+
+fn hotkeys_page(cx: &App) -> SettingPage {
+    let hotkeys = cx.global::<Hotkeys>();
+    let unavailable = hotkeys.unavailable();
+    let global_desc = match unavailable {
+        None => t!("settings.hotkeys.enable_global_desc"),
+        Some(Unavailable::Wayland) => t!("settings.hotkeys.wayland_desc"),
+        Some(Unavailable::Failed(e)) => t!("settings.hotkeys.unavailable_desc", error = e),
+    };
+    let wayland = matches!(unavailable, Some(Unavailable::Wayland));
+    let launcher = &cx.global::<app::AppGlobal>().install.launcher;
+    let enable_global = SettingField::switch(
+        |cx| models::settings(cx).hotkeys.enable_global && cx.global::<Hotkeys>().unavailable().is_none(),
+        |value, cx| models::update_settings(cx, Timing::Immediate, move |s| s.hotkeys.enable_global = value),
+    );
+    // Wayland 下在说明里给出命令，方便在桌面环境中绑定
+    let actions = hotkeys::ACTIONS.iter().enumerate().map(|(ix, &(command, key))| {
+        let item = SettingItem::new(t!(key).into_owned(), binding_field(ix, command, wayland));
+        match hotkeys.problem(command) {
+            Some(problem) => item.description(problem.message()),
+            None if wayland => item.description(hotkeys::action_command(launcher, command)),
+            None => item,
+        }
+    });
+    SettingPage::new(t!("settings.hotkeys.title").into_owned()).icon(Icon::from(Lucide::Keyboard)).groups([
+        SettingGroup::new().items([SettingItem::new(t!("settings.hotkeys.enable_global").into_owned(), enable_global)
+            .description(global_desc.into_owned())
+            .disabled(unavailable.is_some())]),
+        SettingGroup::new().title(t!("settings.hotkeys.group_actions").into_owned()).items(actions),
+    ])
+}
+
+/// 绑定的按键和录入按钮；已绑定时可以清除，Wayland 下可以复制命令
+fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<SharedString> {
+    SettingField::render(move |options, _, cx| {
+        let recording = cx.global::<Hotkeys>().recording() == Some(command);
+        let binding = models::settings(cx).hotkeys.bindings.get(command.name()).cloned();
+        let disabled = options.is_disabled();
+        let current = if recording {
+            div().text_sm().text_color(cx.theme().primary).child(SharedString::from(t!("settings.hotkeys.recording")))
+        } else if let Some(binding) = &binding {
+            div().child(Kbd::label(binding.clone()).outline())
+        } else {
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(SharedString::from(t!("settings.hotkeys.not_set")))
+        };
+        let record = Button::new(("hotkey-record", ix)).small().outline().disabled(disabled);
+        let record = if recording {
+            record.label(SharedString::from(t!("common.cancel"))).on_click(|_, _, cx| hotkeys::stop_recording(cx))
+        } else {
+            let label = if binding.is_some() { t!("settings.hotkeys.change") } else { t!("settings.hotkeys.set") };
+            record.label(SharedString::from(label)).on_click(move |_, _, cx| hotkeys::start_recording(command, cx))
+        };
+        let clear = (binding.is_some() && !recording).then(|| {
+            Button::new(("hotkey-clear", ix))
+                .xsmall()
+                .ghost()
+                .icon(Icon::from(Lucide::Close))
+                .tooltip(SharedString::from(t!("settings.hotkeys.clear")))
+                .disabled(disabled)
+                .on_click(move |_, _, cx| {
+                    models::update_settings(cx, Timing::Immediate, move |s| {
+                        s.hotkeys.bindings.remove(command.name());
+                    });
+                })
+        });
+        let copy = wayland.then(|| {
+            Button::new(("hotkey-copy", ix))
+                .xsmall()
+                .ghost()
+                .icon(Icon::from(Lucide::Copy))
+                .tooltip(SharedString::from(t!("settings.hotkeys.copy_command")))
+                .on_click(move |_, _, cx| {
+                    let launcher = &cx.global::<app::AppGlobal>().install.launcher;
+                    cx.write_to_clipboard(ClipboardItem::new_string(hotkeys::action_command(launcher, command)));
+                    notify::success(t!("settings.hotkeys.command_copied"), cx);
+                })
+        });
+        h_flex().gap_2().child(current).child(record).children(clear).children(copy)
+    })
 }
 
 fn appearance_page() -> SettingPage {
