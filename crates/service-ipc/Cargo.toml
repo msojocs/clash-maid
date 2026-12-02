@@ -8,6 +8,17 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+bytes.workspace = true
+ciborium.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
 
 [lints]
 workspace = true

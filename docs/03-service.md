@@ -116,6 +116,12 @@ pub struct RuntimeBundle {
     pub files: Vec<BundleFile>,          // 相对路径加内容
 }
 
+pub struct BundleFile {
+    pub path: String,                    // 相对于工作目录，用 `/` 分隔
+    pub content: Vec<u8>,
+    pub seed: bool,                      // 只在文件不存在时写入（http provider 的缓存）
+}
+
 pub enum Response {
     HelloAck { protocol: u32, service_version: String },
     Status(ServiceStatus),
@@ -128,8 +134,9 @@ pub enum Response {
 }
 
 pub enum Event {
-    CoreExited { code: Option<i32>, last_lines: Vec<String> },
+    CoreExited { code: Option<i32>, last_lines: Vec<String>, restarting: bool },
     CoreRestarted { pid: u32 },
+    TakenOver,                           // 另一个用户接管了服务
 }
 
 pub enum ErrorCode {
@@ -138,7 +145,10 @@ pub enum ErrorCode {
 }
 ```
 
-- 每个连接必须先完成 `Hello` 握手。协议版本不一致时返回 `ProtocolMismatch`，主程序把服务状态标为 `ServiceHealth::VersionMismatch`，并提示用户更新服务。
+- 每个连接必须先完成 `Hello` 握手。协议版本不一致时，服务在 `HelloAck` 中报告自己的协议和版本后断开，主程序把服务状态标为 `ServiceHealth::VersionMismatch`，并提示用户更新服务。因此 `Hello` / `HelloAck` 的形状在任何版本中都不能改。
+- `GetStatus` 不要求授权，供排障使用；它只告诉调用方自己是否被授权、当前所有者是不是自己，不透露其他用户的身份。
+- Windows 上客户端连上管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。Linux 上 `/run/clash-gpui-service/` 只有 root 能创建，不存在这个问题。
+- bundle 的路径规则（`cg-service-ipc::bundle`）：每段都是普通文件名，不能有 `.`、`..`、空段、盘符、反斜杠、控制字符和 Windows 设备名；按不区分大小写去重；`config.yaml`、`check.yaml` 由服务自己写，bundle 不能占用。
 - 配置校验（`mihomo -t`）在服务侧也会执行一次，使用可信内核和所有者工作目录。服务不信任客户端给出的校验结果。
 
 ### 6.3 租约
