@@ -375,7 +375,12 @@ MimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;
 ```rust
 pub fn is_elevated() -> bool;   // Windows：GetTokenInformation(TokenElevation)；Linux：geteuid() == 0
 
-pub async fn run_elevated(program: &Path, args: &[OsString]) -> Result<i32, ElevationError>;
+pub async fn run_elevated(program: &Path, args: &[OsString]) -> Result<Elevated, ElevationError>;
+
+pub struct Elevated {
+    pub code: i32,                  // 程序的退出码，由调用方判断成败
+    pub stderr: String,             // Windows 经 UAC 启动时拿不到，为空
+}
 
 pub enum ElevationError {
     Cancelled,                      // 用户取消了 UAC 或认证对话框
@@ -384,8 +389,9 @@ pub enum ElevationError {
 }
 ```
 
-- **Windows**：`ShellExecuteExW`，`lpVerb = "runas"`，`fMask = SEE_MASK_NOCLOSEPROCESS`，`nShow = SW_HIDE`，然后等待进程句柄并取退出码。返回 `ERROR_CANCELLED`（1223）时为 `Cancelled`。参数按 `CommandLineToArgvW` 的规则加引号。
-- **Linux**：`pkexec <program> <args>`。退出码 126 表示用户关闭了认证对话框（`Cancelled`）；127 表示未授权或认证失败，这时再看 stderr 中是否有 “No authentication agent”，有就返回 `NoAgent`。系统里没有 `pkexec` 时也返回 `NoAgent`。
+- **已经提权**：直接运行，不再弹认证（Windows 加 `CREATE_NO_WINDOW`）。
+- **Windows**：`ShellExecuteExW`，`lpVerb = "runas"`，`fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`，`nShow = SW_HIDE`，然后等待进程句柄并取退出码。在阻塞线程上调用，调用前初始化 COM。返回 `ERROR_CANCELLED`（1223）时为 `Cancelled`。参数按 `CommandLineToArgvW` 的规则加引号。runas 拿不到子进程的输出，失败时只能报告退出码。
+- **Linux**：`pkexec <program> <args>`（程序用绝对路径），stderr 一并收集。退出码 126 表示用户关闭了认证对话框（`Cancelled`）；127 表示未授权或认证失败，这时再看 stderr 中是否有 “No authentication agent”，有就返回 `NoAgent`。系统里没有 `pkexec` 时也返回 `NoAgent`。sudo 命令里的每个词按 POSIX shell 规则加单引号。
 - **polkit 策略**：deb/rpm 包安装 `/usr/share/polkit-1/actions/<APP_ID>.policy`，为 `/usr/lib/clash-gpui/clash-gpui-service` 设置 `org.freedesktop.policykit.exec.path`，并要求 `auth_admin`（不缓存）。这样认证对话框显示的是“Clash GPUI 需要管理 TUN 服务”，而不是 pkexec 的通用文案。AppImage 和 tar 包没有这个文件，只能显示通用文案。
 - 主程序以 root 身份启动时（Linux），给出警告：Wayland 下基本无法显示，数据也会写到 `/root` 中。
 
