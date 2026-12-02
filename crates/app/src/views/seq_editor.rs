@@ -1,13 +1,13 @@
-//! 规则增强项的可视化编辑（docs/05-profiles.md §7.2）。分“前置 / 原有 / 后置”三段：
-//! 前置和后置可以增删改、拖动排序，原有规则可以标记删除。保存时按 CVR 的格式写回增强项文件
+//! 规则和节点增强项的可视化编辑（docs/05-profiles.md §7.2）。分“前置 / 原有 / 后置”三段：
+//! 前置和后置可以增删改、拖动排序，原有条目可以标记删除。保存时按 CVR 的格式写回增强项文件
 //! （prepend / append / delete），两边可以互相打开；文件中的其他键原样保留。
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use cg_config::Uid;
-use cg_config::enhance::seq::{SeqPatch, rule_key};
+use cg_config::enhance::seq::{SeqPatch, item_name, rule_key};
 use cg_config::rule::Rule;
+use cg_config::{ProfileKind, Uid};
 use cg_core::profiles::SeqContext;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -29,6 +29,7 @@ use rust_i18n::t;
 use serde_yaml_ng::Value;
 
 use super::profile_editor;
+use super::proxy_form::{self, ProxyForm};
 use super::rule_form::{RuleForm, Submit};
 use crate::app;
 use crate::app::notify;
@@ -36,11 +37,17 @@ use crate::app::notify;
 const DIALOG_WIDTH: f32 = 960.;
 const ROW_HEIGHT: f32 = 34.;
 const HEADER_HEIGHT: f32 = 30.;
-/// 列表的高度随窗口变化，标题、表单和按钮大约占这么高
-const CHROME: f32 = 400.;
+/// 列表的高度随窗口变化，标题、提示、搜索框和按钮大约占这么高，另加表单的高度
+const CHROME: f32 = 368.;
+const RULE_FORM_HEIGHT: f32 = 32.;
 const LIST_HEIGHT: (f32, f32) = (180., 560.);
 
-/// 读出增强项文件、订阅中原有的规则和配置中的名字后打开。文件格式不对时只能编辑文本。
+/// 有可视化编辑的增强项
+pub fn supports(kind: &ProfileKind) -> bool {
+    Kind::of(kind).is_some()
+}
+
+/// 读出增强项文件、订阅中原有的条目和配置中的名字后打开。文件格式不对时只能编辑文本。
 pub fn open(uid: Uid, window: &mut Window, cx: &mut App) {
     let task = app::core(cx).profiles().seq_context(uid.clone());
     window
@@ -63,11 +70,12 @@ pub fn open(uid: Uid, window: &mut Window, cx: &mut App) {
 fn show(uid: Uid, patch: SeqPatch, context: SeqContext, window: &mut Window, cx: &mut App) {
     let profiles = app::models(cx).profiles.read(cx).get().clone();
     let Some(item) = profiles.find(&uid) else { return };
+    let Some(kind) = Kind::of(&item.kind) else { return };
     let owner = profile_editor::owner(&profiles, &uid).map(|p| p.name.clone()).unwrap_or_default();
     let label = profile_editor::enhancement_label(&item.kind, &uid).unwrap_or_default();
     let title: SharedString = format!("{label} · {owner}").into();
-    let hint: SharedString = t!("seq.hint_rules", name = owner).into();
-    let view = cx.new(|cx| SeqEditor::new(uid, hint, patch, context, window, cx));
+    let hint: SharedString = t!(format!("seq.{}.hint", kind.key()), name = owner).into();
+    let view = cx.new(|cx| SeqEditor::new(uid, kind, hint, patch, context, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
             .title(title.clone())
@@ -77,6 +85,86 @@ fn show(uid: Uid, patch: SeqPatch, context: SeqContext, window: &mut Window, cx:
             .on_ok(|_, _, _| false)
             .child(view.clone())
     });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Rules,
+    Proxies,
+}
+
+impl Kind {
+    fn of(kind: &ProfileKind) -> Option<Self> {
+        match kind {
+            ProfileKind::Rules => Some(Kind::Rules),
+            ProfileKind::Proxies => Some(Kind::Proxies),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Rules => "rules",
+            Kind::Proxies => "proxies",
+        }
+    }
+
+    /// 节点按名字比较：`delete` 中写名字，新增的同名条目替换原条目
+    fn named(self) -> bool {
+        self != Kind::Rules
+    }
+
+    /// 原有条目与 `delete` 中的条目比较用的键
+    fn item_key(self, value: &Value) -> Option<String> {
+        match self {
+            Kind::Rules => rule_key(value),
+            Kind::Proxies => item_name(value).map(str::to_owned),
+        }
+    }
+}
+
+/// 新增和修改条目的表单
+enum Form {
+    Rule(Entity<RuleForm>),
+    Proxy(Entity<ProxyForm>),
+}
+
+impl Form {
+    /// 表单中的条目；节点可以一次添加多个
+    fn values(&self, cx: &App) -> Result<Vec<Value>, SharedString> {
+        match self {
+            Form::Rule(form) => form.read(cx).value(cx).map(|value| vec![value]),
+            Form::Proxy(form) => form.read(cx).values(cx),
+        }
+    }
+
+    fn load(&self, value: &Value, window: &mut Window, cx: &mut App) -> bool {
+        match self {
+            Form::Rule(form) => form.update(cx, |form, cx| form.load(value, window, cx)),
+            Form::Proxy(form) => form.update(cx, |form, cx| form.load(value, window, cx)),
+        }
+    }
+
+    fn reset(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Form::Rule(form) => form.update(cx, |form, cx| form.reset(window, cx)),
+            Form::Proxy(form) => form.update(cx, |form, cx| form.reset(window, cx)),
+        }
+    }
+
+    fn height(&self) -> f32 {
+        match self {
+            Form::Rule(_) => RULE_FORM_HEIGHT,
+            Form::Proxy(_) => proxy_form::HEIGHT,
+        }
+    }
+
+    fn element(&self) -> AnyElement {
+        match self {
+            Form::Rule(form) => form.clone().into_any_element(),
+            Form::Proxy(form) => form.clone().into_any_element(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,49 +226,71 @@ impl Render for DragPreview {
 struct Line {
     tag: SharedString,
     text: SharedString,
-    target: Option<SharedString>,
+    /// 规则的目标，节点的地址
+    detail: Option<SharedString>,
 }
 
 impl Line {
-    /// 认不出的规则整行显示
-    fn of(value: &Value) -> Self {
-        let rule = value.as_str().and_then(Rule::parse);
-        match rule {
-            Some(rule) => {
-                let mut text = rule.payload;
-                for param in &rule.params {
-                    text.push_str(&format!(" · {param}"));
-                }
-                Self { tag: rule.kind.into(), text: text.into(), target: Some(rule.target.into()) }
-            }
-            None => Self { tag: "?".into(), text: one_line(value).into(), target: None },
+    /// 认不出的条目整行显示
+    fn of(kind: Kind, value: &Value) -> Self {
+        let line = match kind {
+            Kind::Rules => Self::rule(value),
+            Kind::Proxies => Self::proxy(value),
+        };
+        line.unwrap_or_else(|| Self { tag: "?".into(), text: one_line(value).into(), detail: None })
+    }
+
+    fn rule(value: &Value) -> Option<Self> {
+        let rule = value.as_str().and_then(Rule::parse)?;
+        let mut text = rule.payload;
+        for param in &rule.params {
+            text.push_str(&format!(" · {param}"));
         }
+        Some(Self { tag: rule.kind.into(), text: text.into(), detail: Some(format!("→ {}", rule.target).into()) })
+    }
+
+    fn proxy(value: &Value) -> Option<Self> {
+        let name = value.get("name")?.as_str()?;
+        let kind = value.get("type").and_then(Value::as_str).unwrap_or("?");
+        let detail = value.get("server").map(|server| {
+            let server = one_line(server);
+            let server = if server.contains(':') { format!("[{server}]") } else { server };
+            match value.get("port") {
+                Some(port) => format!("{server}:{}", one_line(port)),
+                None => server,
+            }
+        });
+        Some(Self { tag: kind.to_owned().into(), text: name.to_owned().into(), detail: detail.map(Into::into) })
     }
 
     fn matches(&self, query: &str) -> bool {
         let contains = |s: &str| s.to_lowercase().contains(query);
-        contains(&self.tag) || contains(&self.text) || self.target.as_deref().is_some_and(contains)
+        contains(&self.tag) || contains(&self.text) || self.detail.as_deref().is_some_and(contains)
     }
 }
 
 fn one_line(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
         other => serde_yaml_ng::to_string(other).unwrap_or_default().trim().replace('\n', " "),
     }
 }
 
 struct SeqEditor {
     uid: Uid,
+    kind: Kind,
     hint: SharedString,
     /// 打开时的文件内容；没有修改时“编辑文本”用它，保留注释
     text: String,
     patch: SeqPatch,
     original: Vec<Line>,
-    /// 原有规则与 `delete` 中的条目比较用的键
+    /// 原有条目与 `delete` 中的条目比较用的键
     original_keys: Vec<Option<String>>,
     deleted: HashSet<String>,
-    form: Entity<RuleForm>,
+    /// 前置和后置中节点的名字，同名的原有节点会被替换
+    added_names: HashSet<String>,
+    form: Form,
     search: Entity<InputState>,
     rows: Rc<Vec<Row>>,
     sizes: Rc<Vec<Size<Pixels>>>,
@@ -197,32 +307,39 @@ struct SeqEditor {
 impl SeqEditor {
     fn new(
         uid: Uid,
+        kind: Kind,
         hint: SharedString,
         patch: SeqPatch,
         context: SeqContext,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let form = cx.new(|cx| RuleForm::new(Rc::new(context.names), window, cx));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("seq.search")));
-        let subscriptions = vec![
-            cx.subscribe_in(&form, window, |this, _, _: &Submit, window, cx| {
-                let section = this.editing.map_or(Section::Prepend, |(s, _)| s);
-                this.submit(section, window, cx);
-            }),
-            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-                if let InputEvent::Change = event {
-                    this.rebuild(cx);
-                }
-            }),
-        ];
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!(format!("seq.{}.search", kind.key()))));
+        let mut subscriptions = vec![cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                this.rebuild(cx);
+            }
+        })];
+        let form = match kind {
+            Kind::Rules => {
+                let form = cx.new(|cx| RuleForm::new(Rc::new(context.names), window, cx));
+                subscriptions.push(cx.subscribe_in(&form, window, |this, _, _: &Submit, window, cx| {
+                    let section = this.editing.map_or(Section::Prepend, |(s, _)| s);
+                    this.submit(section, window, cx);
+                }));
+                Form::Rule(form)
+            }
+            Kind::Proxies => Form::Proxy(cx.new(|cx| ProxyForm::new(window, cx))),
+        };
         let mut this = Self {
             uid,
+            kind,
             hint,
             text: context.text,
-            original: context.original.iter().map(Line::of).collect(),
-            original_keys: context.original.iter().map(rule_key).collect(),
+            original: context.original.iter().map(|v| Line::of(kind, v)).collect(),
+            original_keys: context.original.iter().map(|v| kind.item_key(v)).collect(),
             deleted: HashSet::new(),
+            added_names: HashSet::new(),
             patch,
             form,
             search,
@@ -265,14 +382,22 @@ impl SeqEditor {
     }
 
     fn sync_deleted(&mut self) {
-        self.deleted = self.patch.delete.iter().filter_map(rule_key).collect();
+        self.deleted = self.patch.delete.iter().filter_map(|v| self.kind.item_key(v)).collect();
     }
 
     fn is_deleted(&self, ix: usize) -> bool {
         self.original_keys[ix].as_ref().is_some_and(|k| self.deleted.contains(k))
     }
 
+    fn is_replaced(&self, ix: usize) -> bool {
+        self.kind.named() && self.original_keys[ix].as_ref().is_some_and(|k| self.added_names.contains(k))
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        if self.kind.named() {
+            let added = self.patch.prepend.iter().chain(&self.patch.append);
+            self.added_names = added.filter_map(item_name).map(str::to_owned).collect();
+        }
         let query = self.search.read(cx).value().trim().to_lowercase();
         let mut rows = Vec::new();
         for section in SECTIONS {
@@ -282,7 +407,7 @@ impl SeqEditor {
                 let matched = query.is_empty()
                     || match section {
                         Section::Original => self.original[ix].matches(&query),
-                        _ => Line::of(&self.list(section)[ix]).matches(&query),
+                        _ => Line::of(self.kind, &self.list(section)[ix]).matches(&query),
                     };
                 if matched {
                     rows.push(Row::Item(section, ix));
@@ -311,41 +436,65 @@ impl SeqEditor {
         }
     }
 
-    /// 新增到前置的开头或后置的末尾；正在修改时替换原条目
+    /// 新增到前置的开头或后置的末尾，一次添加多个时保持顺序；正在修改时替换原条目
     fn submit(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
-        let value = match self.form.read(cx).value(cx) {
-            Ok(value) => value,
+        let values = self.form.values(cx).and_then(|values| self.check(&values).map(|_| values));
+        let values = match values {
+            Ok(values) => values,
             Err(e) => {
                 self.form_error = Some(e);
                 cx.notify();
                 return;
             }
         };
-        let (section, ix) = match self.editing.take() {
-            Some((section, ix)) => {
-                self.list_mut(section).expect("editing an added entry")[ix] = value;
-                (section, ix)
-            }
+        let (section, range) = match self.editing.take() {
+            Some((section, ix)) => (section, ix..ix + 1),
             None => {
-                let list = self.list_mut(section).expect("adding to prepend or append");
-                let ix = if section == Section::Prepend { 0 } else { list.len() };
-                list.insert(ix, value);
-                (section, ix)
+                let at = if section == Section::Prepend { 0 } else { self.len(section) };
+                (section, at..at)
             }
         };
+        let ix = range.start;
+        self.list_mut(section).expect("adding to prepend or append").splice(range, values);
         self.form_error = None;
-        self.form.update(cx, |form, cx| form.reset(window, cx));
+        self.form.reset(window, cx);
         self.changed(cx);
         self.scroll_to(section, ix);
     }
 
+    /// 修改时只能写一项；节点的名字不能与其他新增的条目重复
+    fn check(&self, values: &[Value]) -> Result<(), SharedString> {
+        if self.editing.is_some() && values.len() != 1 {
+            return Err(t!("seq.one_only").into());
+        }
+        if !self.kind.named() {
+            return Ok(());
+        }
+        let mut names = HashSet::new();
+        for section in [Section::Prepend, Section::Append] {
+            for (ix, value) in self.list(section).iter().enumerate() {
+                if self.editing != Some((section, ix))
+                    && let Some(name) = item_name(value)
+                {
+                    names.insert(name);
+                }
+            }
+        }
+        for name in values.iter().filter_map(item_name) {
+            if !names.insert(name) {
+                return Err(t!("seq.duplicate_name", name = name).into());
+            }
+        }
+        Ok(())
+    }
+
     fn edit(&mut self, section: Section, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.list(section)[ix].clone();
-        if self.form.update(cx, |form, cx| form.load(&value, window, cx)) {
+        if self.form.load(&value, window, cx) {
             self.editing = Some((section, ix));
             self.form_error = None;
         } else {
-            self.form_error = Some(t!("seq.cannot_edit").into());
+            self.form_error = Some(t!(format!("seq.{}.cannot_edit", self.kind.key())).into());
         }
         cx.notify();
     }
@@ -353,7 +502,7 @@ impl SeqEditor {
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = None;
         self.form_error = None;
-        self.form.update(cx, |form, cx| form.reset(window, cx));
+        self.form.reset(window, cx);
         cx.notify();
     }
 
@@ -365,11 +514,12 @@ impl SeqEditor {
         self.changed(cx);
     }
 
-    /// 标记删除或恢复原有规则。恢复时去掉 `delete` 中所有相同的条目。
+    /// 标记删除或恢复原有条目。删除时写规则或节点的名字，恢复时去掉 `delete` 中所有相同的条目。
     fn toggle_delete(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(key) = self.original_keys[ix].clone() else { return };
         if self.deleted.contains(&key) {
-            self.patch.delete.retain(|v| rule_key(v).as_ref() != Some(&key));
+            let kind = self.kind;
+            self.patch.delete.retain(|v| kind.item_key(v).as_ref() != Some(&key));
         } else {
             self.patch.delete.push(Value::from(key));
         }
@@ -458,7 +608,12 @@ impl SeqEditor {
         let title = match section {
             Section::Original => {
                 let deleted = (0..n).filter(|ix| self.is_deleted(*ix)).count();
-                t!("seq.section_original", n = n, deleted = deleted)
+                let replaced = (0..n).filter(|ix| self.is_replaced(*ix)).count();
+                let mut title = t!("seq.section_original", n = n, deleted = deleted).into_owned();
+                if replaced > 0 {
+                    title.push_str(&t!("seq.section_replaced", n = replaced));
+                }
+                title.into()
             }
             _ => t!(format!("seq.section_{}", section.key()), n = n),
         };
@@ -478,9 +633,9 @@ impl SeqEditor {
     fn render_empty(&self, row_ix: usize, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = !self.search.read(cx).value().trim().is_empty();
         let key = match section {
-            _ if searching => "seq.no_match",
-            Section::Original => "seq.empty_original",
-            _ => "seq.empty_added",
+            _ if searching => "no_match",
+            Section::Original => "empty_original",
+            _ => "empty_added",
         };
         let row = h_flex()
             .id(("seq-empty", row_ix))
@@ -488,12 +643,14 @@ impl SeqEditor {
             .px_3()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(SharedString::from(t!(key)));
+            .child(SharedString::from(t!(format!("seq.{}.{key}", self.kind.key()))));
         drop_target(row, section, 0, cx)
     }
 
     fn render_original(&self, row_ix: usize, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let deleted = self.is_deleted(ix);
+        let replaced = self.is_replaced(ix);
+        let muted = cx.theme().muted_foreground;
         let (icon, tooltip) = if deleted { (Lucide::Undo2, "seq.restore") } else { (Lucide::Trash, "seq.delete") };
         let action = Button::new(("seq-toggle", row_ix))
             .xsmall()
@@ -502,14 +659,18 @@ impl SeqEditor {
             .tooltip(SharedString::from(t!(tooltip)))
             .disabled(self.original_keys[ix].is_none())
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_delete(ix, cx)));
-        line_row(row_ix, ix, &self.original[ix], deleted, false, cx).child(action)
+        line_row(row_ix, ix, &self.original[ix], deleted, false, cx)
+            .when(replaced, |this| {
+                this.text_color(muted).child(Tag::warning().xsmall().child(SharedString::from(t!("seq.replaced"))))
+            })
+            .child(action)
     }
 
     fn render_added(&self, row_ix: usize, section: Section, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let line = Line::of(&self.list(section)[ix]);
+        let line = Line::of(self.kind, &self.list(section)[ix]);
         let editing = self.editing == Some((section, ix));
-        let dragged = Dragged { section, ix, text: one_line(&self.list(section)[ix]).into() };
+        let dragged = Dragged { section, ix, text: format!("{} {}", line.tag, line.text).into() };
         let row = line_row(row_ix, ix, &line, false, true, cx)
             .when(editing, |this| this.bg(theme.accent))
             .child(
@@ -534,8 +695,11 @@ impl SeqEditor {
     }
 
     fn render_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // 多行的表单把按钮竖着排在右边
+        let multiline = !matches!(self.form, Form::Rule(_));
+        let buttons = if multiline { v_flex().items_stretch() } else { h_flex() };
         let buttons = match self.editing {
-            Some((section, _)) => h_flex()
+            Some((section, _)) => buttons
                 .gap_2()
                 .child(
                     Button::new("seq-update")
@@ -551,7 +715,7 @@ impl SeqEditor {
                         .label(SharedString::from(t!("common.cancel")))
                         .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
                 ),
-            None => h_flex()
+            None => buttons
                 .gap_2()
                 .child(
                     Button::new("seq-add-prepend")
@@ -570,7 +734,13 @@ impl SeqEditor {
         };
         v_flex()
             .gap_1()
-            .child(h_flex().gap_2().child(div().flex_1().min_w_0().child(self.form.clone())).child(buttons))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when(multiline, |this| this.items_start())
+                    .child(div().flex_1().min_w_0().child(self.form.element()))
+                    .child(buttons),
+            )
             .when_some(self.form_error.clone(), |this, error| {
                 this.child(div().text_sm().text_color(cx.theme().danger).child(error))
             })
@@ -580,7 +750,7 @@ impl SeqEditor {
 impl Render for SeqEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport: f32 = window.viewport_size().height.into();
-        let height = (viewport - CHROME).clamp(LIST_HEIGHT.0, LIST_HEIGHT.1);
+        let height = (viewport - CHROME - self.form.height()).clamp(LIST_HEIGHT.0, LIST_HEIGHT.1);
         let saving = self.saving.is_some();
         let footer = DialogFooter::new()
             .child(
@@ -621,7 +791,7 @@ impl Render for SeqEditor {
     }
 }
 
-/// 一行：序号、类型、内容、目标，后面由调用方加按钮。可以拖动的行在序号前显示手柄。
+/// 一行：序号、类型、内容、目标或地址，后面由调用方加按钮。可以拖动的行在序号前显示手柄。
 fn line_row(
     row_ix: usize,
     ix: usize,
@@ -653,8 +823,8 @@ fn line_row(
         )
         .child(Tag::secondary().xsmall().child(line.tag.clone()))
         .child(div().flex_1().min_w_0().truncate().font_family(theme.mono_font_family.clone()).child(line.text.clone()))
-        .when_some(line.target.clone(), |this, target| {
-            this.child(div().max_w(px(220.)).flex_none().truncate().text_color(muted).child(format!("→ {target}")))
+        .when_some(line.detail.clone(), |this, detail| {
+            this.child(div().max_w(px(260.)).flex_none().truncate().text_color(muted).child(detail))
         })
 }
 
@@ -670,4 +840,24 @@ fn drop_target(
     }
     row.drag_over::<Dragged>(|style, _, _, cx| style.bg(cx.theme().drop_target))
         .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| this.drop_at(dragged, section, at, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_for_each_kind() {
+        for kind in [Kind::Rules, Kind::Proxies] {
+            for key in ["hint", "search", "empty_added", "empty_original", "no_match", "cannot_edit"] {
+                let key = format!("seq.{}.{key}", kind.key());
+                assert!(!t!(&key).ends_with(&key), "{key}");
+            }
+        }
+        for key in ["groups", "proxies", "builtin", "sub_rules", "other"] {
+            let key = format!("seq.target_group.{key}");
+            assert!(!t!(&key).ends_with(&key), "{key}");
+        }
+        assert!(t!("seq.nothing").ends_with("seq.nothing"));
+    }
 }

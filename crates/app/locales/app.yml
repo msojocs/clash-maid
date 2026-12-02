@@ -474,33 +474,62 @@ editor:
     zh-CN: 查看结果
 
 seq:
-  hint_rules:
-    en: "Applies to “%{name}”: prepended rules come before the original rules of the profile, appended rules after them. Drag to reorder added rules."
-    zh-CN: "对“%{name}”生效：前置规则排在订阅原有规则之前，后置规则排在之后。添加的规则可以拖动排序。"
+  rules:
+    hint:
+      en: "Applies to “%{name}”: prepended rules come before the original rules of the profile, appended rules after them. Drag to reorder added rules."
+      zh-CN: "对“%{name}”生效：前置规则排在订阅原有规则之前，后置规则排在之后。添加的规则可以拖动排序。"
+    search:
+      en: Search rules
+      zh-CN: 搜索规则
+    empty_added:
+      en: None yet, drop rules here
+      zh-CN: 暂无，可以把规则拖到这里
+    empty_original:
+      en: The profile has no rules
+      zh-CN: 订阅中没有规则
+    no_match:
+      en: No matching rules
+      zh-CN: 没有匹配的规则
+    cannot_edit:
+      en: This rule cannot be edited in the form, use Edit Text instead
+      zh-CN: 这条规则无法用表单修改，请使用“编辑文本”
+  proxies:
+    hint:
+      en: "Applies to “%{name}”: prepended proxies come before the original proxies of the profile, appended ones after them. An added proxy replaces the original one with the same name; new proxies also join the first select group, and deleted ones are removed from all groups."
+      zh-CN: "对“%{name}”生效：前置节点排在订阅原有节点之前，后置节点排在之后。添加的节点与原有节点同名时替换原节点；新节点还会加入第一个 select 组，删除的节点会从各组中去掉。"
+    search:
+      en: Search proxies
+      zh-CN: 搜索节点
+    empty_added:
+      en: None yet, drop proxies here
+      zh-CN: 暂无，可以把节点拖到这里
+    empty_original:
+      en: The profile has no proxies
+      zh-CN: 订阅中没有节点
+    no_match:
+      en: No matching proxies
+      zh-CN: 没有匹配的节点
+    cannot_edit:
+      en: This entry is not a proxy, use Edit Text instead
+      zh-CN: 这一项不是节点，请使用“编辑文本”
   invalid_file:
     en: "The file cannot be edited visually, opened as text: %{error}"
     zh-CN: "文件无法可视化编辑，已按文本打开：%{error}"
-  search:
-    en: Search rules
-    zh-CN: 搜索规则
   section_prepend:
     en: "Prepend · %{n}"
     zh-CN: "前置 · %{n}"
   section_original:
     en: "Original · %{n}, %{deleted} deleted"
     zh-CN: "原有 · %{n}，已删除 %{deleted}"
+  section_replaced:
+    en: ", %{n} replaced"
+    zh-CN: "，已替换 %{n}"
   section_append:
     en: "Append · %{n}"
     zh-CN: "后置 · %{n}"
-  empty_added:
-    en: None yet, drop rules here
-    zh-CN: 暂无，可以把规则拖到这里
-  empty_original:
-    en: The profile has no rules
-    zh-CN: 订阅中没有规则
-  no_match:
-    en: No matching rules
-    zh-CN: 没有匹配的规则
+  replaced:
+    en: Replaced
+    zh-CN: 已替换
   add_prepend:
     en: Prepend
     zh-CN: 添加到前置
@@ -519,9 +548,12 @@ seq:
   restore:
     en: Restore
     zh-CN: 恢复
-  cannot_edit:
-    en: This rule cannot be edited in the form, use Edit Text instead
-    zh-CN: 这条规则无法用表单修改，请使用“编辑文本”
+  one_only:
+    en: Write exactly one entry when updating
+    zh-CN: 修改时只能写一项
+  duplicate_name:
+    en: "“%{name}” has already been added"
+    zh-CN: "“%{name}”已经添加过了"
   edit_text:
     en: Edit Text
     zh-CN: 编辑文本
@@ -540,21 +572,22 @@ seq:
   target_required:
     en: Choose a target
     zh-CN: 请选择目标
-  groups:
-    en: Proxy groups
-    zh-CN: 代理组
-  proxies:
-    en: Proxies
-    zh-CN: 节点
-  builtin:
-    en: Built-in
-    zh-CN: 内置策略
-  sub_rules:
-    en: Sub-rules
-    zh-CN: 子规则
-  other:
-    en: Not in the config
-    zh-CN: 不在配置中
+  target_group:
+    groups:
+      en: Proxy groups
+      zh-CN: 代理组
+    proxies:
+      en: Proxies
+      zh-CN: 节点
+    builtin:
+      en: Built-in
+      zh-CN: 内置策略
+    sub_rules:
+      en: Sub-rules
+      zh-CN: 子规则
+    other:
+      en: Not in the config
+      zh-CN: 不在配置中
   rule_error:
     empty:
       en: The content is empty
@@ -583,6 +616,38 @@ seq:
     logic:
       en: "Expected sub-rules in balanced parentheses, such as ((DOMAIN,a.com),(NETWORK,udp))"
       zh-CN: 应为括号配对的子规则，例如 ((DOMAIN,a.com),(NETWORK,udp))
+  proxy:
+    placeholder:
+      en: "Paste share links, one per line, or write proxies in YAML: a single proxy, a list, or a snippet with “proxies:”"
+      zh-CN: 粘贴分享链接（每行一个），或者用 YAML 写节点：单个节点、节点列表，或者带“proxies:”的配置片段
+    empty:
+      en: Paste share links or write a proxy first
+      zh-CN: 请先粘贴分享链接或填写节点
+    yaml_error:
+      en: "Invalid YAML: %{error}"
+      zh-CN: YAML 格式错误：%{error}
+    not_proxy:
+      en: "Entry %{n} is not a proxy, it needs a name and a type"
+      zh-CN: 第 %{n} 项不是节点，需要 name 和 type
+    link_error:
+      en: "Line %{line}: %{error}"
+      zh-CN: 第 %{line} 行：%{error}
+    link:
+      scheme:
+        en: "unsupported link type “%{scheme}”"
+        zh-CN: 不支持的链接类型“%{scheme}”
+      not_link:
+        en: not a share link
+        zh-CN: 不是分享链接
+      missing:
+        en: "missing %{what}"
+        zh-CN: 缺少 %{what}
+      port:
+        en: "invalid port “%{port}”"
+        zh-CN: 端口“%{port}”无效
+      invalid:
+        en: "invalid %{what}"
+        zh-CN: "%{what} 无效"
 
 logs:
   debug:

@@ -179,15 +179,19 @@ fn targets(names: &ConfigNames, sub_rule: bool, keep: Option<&SharedString>) -> 
         SelectGroup::new(SharedString::from(t!(key))).items(items.iter().map(|n| SharedString::from(n.clone())))
     };
     let mut groups = if sub_rule {
-        vec![group("seq.sub_rules", &names.sub_rules)]
+        vec![group("seq.target_group.sub_rules", &names.sub_rules)]
     } else {
         let builtin = BUILTIN_TARGETS.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        vec![group("seq.groups", &names.groups), group("seq.proxies", &names.proxies), group("seq.builtin", &builtin)]
+        vec![
+            group("seq.target_group.groups", &names.groups),
+            group("seq.target_group.proxies", &names.proxies),
+            group("seq.target_group.builtin", &builtin),
+        ]
     };
     if let Some(keep) = keep
         && !groups.iter().any(|g| g.items.contains(keep))
     {
-        groups.push(SelectGroup::new(SharedString::from(t!("seq.other"))).item(keep.clone()));
+        groups.push(SelectGroup::new(SharedString::from(t!("seq.target_group.other"))).item(keep.clone()));
     }
     groups.retain(|g| !g.items.is_empty());
     groups

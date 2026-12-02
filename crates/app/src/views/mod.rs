@@ -8,6 +8,7 @@ mod profile_editor;
 mod profiles;
 mod providers;
 mod proxies;
+mod proxy_form;
 mod rule_form;
 mod rules;
 mod seq_editor;
