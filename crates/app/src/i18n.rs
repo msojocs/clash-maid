@@ -65,7 +65,7 @@ mod tests {
         assert!(missing.is_empty(), "{missing:#?}");
     }
 
-    /// 代码里直接写出的文本键和错误类别的键都有翻译；拼出来的键检查不到
+    /// 代码里直接写出的文本键、错误类别和下载方式的键都有翻译；拼出来的键检查不到
     #[test]
     fn used_keys_exist() {
         fn keys(path: &str, value: &serde_yaml_ng::Value, out: &mut BTreeSet<String>) {
@@ -105,8 +105,13 @@ mod tests {
         let errors = include_str!("../../core/src/error.rs");
         let error_keys = errors.split("=> \"").skip(1).filter_map(|s| s.split('"').next());
         used.extend(error_keys.filter(|key| key.starts_with("error.")).map(str::to_owned));
+        // Strategy::i18n_key
+        let strategies = include_str!("../../core/src/profiles/download.rs");
+        let strategy_keys = strategies.split("=> \"").skip(1).filter_map(|s| s.split('"').next());
+        used.extend(strategy_keys.filter(|key| key.starts_with("profiles.strategy.")).map(str::to_owned));
 
-        assert!(used.len() > 100 && used.iter().any(|k| k.starts_with("error.")), "{used:?}");
+        let found = |prefix: &str| used.iter().filter(|k| k.starts_with(prefix)).count();
+        assert!(used.len() > 100 && found("error.") > 5 && found("profiles.strategy.") == 3, "{used:?}");
         let missing: Vec<_> = used.difference(&known).collect();
         assert!(missing.is_empty(), "{missing:#?}");
     }

@@ -1,5 +1,5 @@
 //! 订阅页：导入、切换、更新、删除订阅，编辑订阅和增强项文件（docs/06-ui.md §4）。
-//! 本地文件可以从文件对话框选择，也可以拖到页面上。
+//! 本地文件可以从文件对话框选择，也可以拖到页面上；订阅卡片可以拖动排序，右键打开菜单。
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -7,12 +7,13 @@ use std::time::{Duration, SystemTime};
 use cg_config::Uid;
 use cg_config::enhance::ChainLog;
 use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
+use cg_core::profiles::download::Strategy;
 use cg_core::profiles::{ImportOptions, TaskStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -23,15 +24,24 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, ElementId, Entity, ExternalPaths, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div,
+    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, ExternalPaths,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 
-use super::{profile_editor, seq_editor};
+use super::common::opens_dialog;
+use super::seq_editor::DragPreview;
+use super::{profile_editor, profile_info, seq_editor};
 use crate::app::{self, notify};
 use crate::fmt;
+
+/// 拖动中的订阅卡片
+#[derive(Clone)]
+struct DraggedProfile {
+    uid: Uid,
+    name: SharedString,
+}
 
 pub struct ProfilesPage {
     url: Entity<InputState>,
@@ -393,6 +403,7 @@ fn render_card(
         })
         .child(profile_menu(ix, item));
 
+    let dragged = DraggedProfile { uid: uid.clone(), name: item.name.clone().into() };
     v_flex()
         .id(("profile", ix))
         .p_3()
@@ -408,6 +419,12 @@ fn render_card(
                 .hover(|style| style.bg(theme.list_hover))
                 .on_click(move |_, _, cx| app::use_profile(uid.clone(), cx))
         })
+        .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| DragPreview(dragged.name.clone())))
+        .drag_over::<DraggedProfile>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+        .on_drop({
+            let uid = uid.clone();
+            move |dragged: &DraggedProfile, _, cx| drop_profile(&dragged.uid, &uid, cx)
+        })
         .child(title)
         .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(source.unwrap_or_default()))
         .when_some(usage, |this, usage| this.child(div().text_xs().text_color(theme.muted_foreground).child(usage)))
@@ -421,6 +438,110 @@ fn render_card(
                 // 按钮的点击不算点击卡片
                 .child(div().id(("actions", ix)).on_click(|_, _, cx| cx.stop_propagation()).child(actions)),
         )
+        .context_menu(card_menu(item, current, running))
+}
+
+/// 卡片的右键菜单
+fn card_menu(
+    item: &ProfileItem,
+    current: bool,
+    running: bool,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let (uid, name, file) = (item.uid.clone(), item.name.clone(), item.file.clone());
+    let remote = item.kind == ProfileKind::Remote;
+    let url = item.url.clone().filter(|_| remote);
+    // 订阅响应头给出的网址，只打开 http(s)
+    let home = item.home.clone().filter(|home| profile_info::is_http_url(home));
+    move |menu, _, cx| {
+        let core_running = app::models(cx).run.read(cx).get().core.is_running();
+        let uid = uid.clone();
+        let mut menu = menu
+            .item(menu_item(t!("profiles.use"), Lucide::Check).disabled(current).on_click({
+                let uid = uid.clone();
+                move |_, _, cx| app::use_profile(uid.clone(), cx)
+            }))
+            .separator()
+            .item(menu_item(t!("profiles.edit_info"), Lucide::Pencil).on_click({
+                let uid = uid.clone();
+                opens_dialog(move |window, cx| profile_info::open(uid.clone(), window, cx))
+            }))
+            .item(menu_item(t!("profiles.edit_file"), Lucide::FilePen).on_click({
+                let uid = uid.clone();
+                opens_dialog(move |window, cx| profile_editor::edit_file(uid.clone(), window, cx))
+            }))
+            .item(menu_item(t!("profiles.reveal"), Lucide::FolderOpen).on_click({
+                let file = file.clone();
+                move |_, _, cx| cx.reveal_path(&app::core(cx).paths().profile_file(&file))
+            }));
+        if remote {
+            menu = menu
+                .separator()
+                .item(menu_item(t!("profiles.update"), Lucide::RefreshCw).disabled(running).on_click({
+                    let uid = uid.clone();
+                    move |_, _, cx| app::update_profile(uid.clone(), cx)
+                }))
+                .item(
+                    menu_item(t!("profiles.update_via_core"), Lucide::RefreshCw)
+                        .disabled(running || !core_running)
+                        .on_click({
+                            let uid = uid.clone();
+                            move |_, _, cx| app::update_profile_via(uid.clone(), Some(Strategy::CoreProxy), cx)
+                        }),
+                );
+        }
+        if let Some(url) = url.clone() {
+            menu = menu.item(menu_item(t!("profiles.copy_link"), Lucide::Copy).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                notify::success(t!("profiles.link_copied"), cx);
+            }));
+        }
+        if let Some(home) = home.clone() {
+            menu = menu
+                .item(menu_item(t!("profiles.open_home"), Lucide::Globe).on_click(move |_, _, cx| cx.open_url(&home)));
+        }
+        let name = name.clone();
+        menu.separator().item(
+            menu_item(t!("profiles.delete"), Lucide::Trash)
+                .danger()
+                // 当前订阅不能删除
+                .disabled(current || running)
+                .on_click(opens_dialog(move |window, cx| confirm_delete(uid.clone(), name.clone(), window, cx))),
+        )
+    }
+}
+
+fn menu_item(label: std::borrow::Cow<'static, str>, icon: Lucide) -> PopupMenuItem {
+    PopupMenuItem::new(SharedString::from(label)).icon(Icon::from(icon))
+}
+
+/// 把拖动的订阅放到目标的位置
+fn drop_profile(from: &Uid, to: &Uid, cx: &mut App) {
+    let core = app::core(cx);
+    let profiles = core.profiles().get();
+    let uids: Vec<Uid> = profiles.items.iter().filter(|p| p.kind.is_profile()).map(|p| p.uid.clone()).collect();
+    let Some(order) = moved(&uids, from, to) else {
+        return;
+    };
+    let task = core.profiles().reorder(order);
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            cx.update(|cx| notify::core_error(&e, cx));
+        }
+    })
+    .detach();
+}
+
+/// 把 `from` 移到 `to` 所在的位置；没有变化时返回 None
+fn moved(uids: &[Uid], from: &Uid, to: &Uid) -> Option<Vec<Uid>> {
+    let from = uids.iter().position(|uid| uid == from)?;
+    let to = uids.iter().position(|uid| uid == to)?;
+    if from == to {
+        return None;
+    }
+    let mut order = uids.to_vec();
+    let uid = order.remove(from);
+    order.insert(to, uid);
+    Some(order)
 }
 
 /// 编辑订阅文件和绑定的增强项，打开文件
@@ -440,24 +561,29 @@ fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
         .ghost()
         .icon(Icon::from(Lucide::EllipsisVertical))
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let uid = uid.clone();
-            let mut menu = menu.item(
-                PopupMenuItem::new(SharedString::from(t!("profiles.edit_file")))
-                    .icon(Icon::from(Lucide::FilePen))
-                    .on_click(move |_, window, cx| profile_editor::edit_file(uid.clone(), window, cx)),
-            );
+            let mut menu = menu
+                .item(menu_item(t!("profiles.edit_info"), Lucide::Pencil).on_click({
+                    let uid = uid.clone();
+                    opens_dialog(move |window, cx| profile_info::open(uid.clone(), window, cx))
+                }))
+                .item(menu_item(t!("profiles.edit_file"), Lucide::FilePen).on_click({
+                    let uid = uid.clone();
+                    opens_dialog(move |window, cx| profile_editor::edit_file(uid.clone(), window, cx))
+                }));
             if !chain.is_empty() {
                 menu = menu.separator().label(SharedString::from(t!("profiles.enhancements")));
             }
             for (label, icon, kind, uid) in chain.iter().cloned() {
-                menu = menu.item(PopupMenuItem::new(label).icon(Icon::from(icon)).on_click(move |_, window, cx| {
-                    // 规则、节点和代理组有可视化编辑，里面可以切换到文本
-                    if seq_editor::supports(&kind) {
-                        seq_editor::open(uid.clone(), window, cx);
-                    } else {
-                        profile_editor::edit_file(uid.clone(), window, cx);
-                    }
-                }));
+                menu = menu.item(PopupMenuItem::new(label).icon(Icon::from(icon)).on_click(opens_dialog(
+                    move |window, cx| {
+                        // 规则、节点和代理组有可视化编辑，里面可以切换到文本
+                        if seq_editor::supports(&kind) {
+                            seq_editor::open(uid.clone(), window, cx);
+                        } else {
+                            profile_editor::edit_file(uid.clone(), window, cx);
+                        }
+                    },
+                )));
             }
             let file = file.clone();
             menu.separator().item(
@@ -563,4 +689,22 @@ fn confirm_delete(uid: Uid, name: String, window: &mut Window, cx: &mut App) {
                 true
             })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moves_profiles() {
+        let uids: Vec<Uid> = ["a", "b", "c"].into_iter().map(Uid::from).collect();
+        let order = |from: &str, to: &str| {
+            moved(&uids, &from.into(), &to.into()).map(|order| order.iter().map(|u| u.to_string()).collect::<String>())
+        };
+        assert_eq!(order("a", "c").as_deref(), Some("bca"));
+        assert_eq!(order("c", "a").as_deref(), Some("cab"));
+        assert_eq!(order("b", "a").as_deref(), Some("bac"));
+        assert_eq!(order("b", "b"), None);
+        assert_eq!(order("x", "a"), None);
+    }
 }

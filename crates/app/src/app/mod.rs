@@ -22,6 +22,7 @@ use std::time::Duration;
 use cg_config::settings::{EnvType, Page};
 use cg_config::{AppSettings, ClashBase, Uid};
 use cg_core::events::CoreEvent;
+use cg_core::profiles::download::Strategy;
 use cg_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
 use cg_core::settings::Timing;
 use cg_core::{AppCore, CoreTask};
@@ -326,9 +327,14 @@ pub fn use_profile(uid: Uid, cx: &mut App) {
 }
 
 pub fn update_profile(uid: Uid, cx: &mut App) {
+    update_profile_via(uid, None, cx);
+}
+
+/// `strategy` 为 None 时按订阅的选项下载
+pub fn update_profile_via(uid: Uid, strategy: Option<Strategy>, cx: &mut App) {
     let core = core(cx);
     let name = core.profiles().get().find(uid.as_str()).map(|p| p.name.clone()).unwrap_or_default();
-    let task = core.profiles().update(uid, UpdateOptions::default());
+    let task = core.profiles().update(uid, UpdateOptions { strategy, ..Default::default() });
     spawn_result(cx, async move { task.await.map(|_| Some(t!("profiles.updated", name = name).into_owned())) });
 }
 

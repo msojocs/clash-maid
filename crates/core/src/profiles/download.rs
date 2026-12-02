@@ -33,9 +33,9 @@ impl Strategy {
 
     pub fn i18n_key(self) -> &'static str {
         match self {
-            Self::Direct => "profile.strategy.direct",
-            Self::CoreProxy => "profile.strategy.core_proxy",
-            Self::SystemProxy => "profile.strategy.system_proxy",
+            Self::Direct => "profiles.strategy.direct",
+            Self::CoreProxy => "profiles.strategy.core_proxy",
+            Self::SystemProxy => "profiles.strategy.system_proxy",
         }
     }
 }

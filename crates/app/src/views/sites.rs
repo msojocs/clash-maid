@@ -28,7 +28,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use url::Url;
 
-use super::common::{auto_columns, centered, delay_badge, icon_media};
+use super::common::{auto_columns, centered, delay_badge, icon_media, opens_dialog};
 use crate::{app, models};
 
 const CARD_MIN_WIDTH: f32 = 260.;
@@ -204,7 +204,7 @@ fn render_site(ix: usize, site: &TestSite, cx: &App) -> impl IntoElement {
                         menu.item(
                             PopupMenuItem::new(SharedString::from(t!("common.edit")))
                                 .icon(Icon::from(Lucide::SquarePen))
-                                .on_click(move |_, window, cx| open_dialog(Some(edit.clone()), window, cx)),
+                                .on_click(opens_dialog(move |window, cx| open_dialog(Some(edit.clone()), window, cx))),
                         )
                         .item(
                             PopupMenuItem::new(SharedString::from(t!("common.delete")))

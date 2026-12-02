@@ -1,5 +1,7 @@
 //! 几个页面共用的小部件
 
+use std::rc::Rc;
+
 use cg_core::core::manager::CoreState;
 use cg_core::proxies::DelayState;
 use gpui_kit::assets::IconName as Lucide;
@@ -12,8 +14,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use rust_i18n::t;
 
@@ -88,6 +90,18 @@ pub fn not_running(core: &CoreState) -> impl IntoElement {
                 ),
             ),
     )
+}
+
+/// 菜单项打开对话框：等到下一帧，菜单（包括下拉菜单的弹层）关闭、焦点回到原处后再打开，
+/// 对话框关闭时才能把焦点还回去
+pub fn opens_dialog(
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let open = Rc::new(open);
+    move |_, window, _| {
+        let open = open.clone();
+        window.on_next_frame(move |window, cx| open(window, cx));
+    }
 }
 
 /// 按窗口宽度放得下的卡片列数，每列至少 `min_width`

@@ -7,6 +7,7 @@ mod group_form;
 mod home;
 mod logs;
 mod profile_editor;
+mod profile_info;
 mod profiles;
 mod providers;
 mod proxies;

@@ -457,6 +457,86 @@ profiles:
   logs_title:
     en: "Enhancement logs · %{name}"
     zh-CN: "增强日志 · %{name}"
+  use:
+    en: Use
+    zh-CN: 使用
+  edit_info:
+    en: Edit Info
+    zh-CN: 编辑信息
+  update_via_core:
+    en: Update via Core Proxy
+    zh-CN: 经内核代理更新
+  copy_link:
+    en: Copy Link
+    zh-CN: 复制链接
+  link_copied:
+    en: Link copied
+    zh-CN: 已复制链接
+  open_home:
+    en: Open Provider Website
+    zh-CN: 打开订阅官网
+  reveal:
+    en: Show in File Manager
+    zh-CN: 在文件管理器中显示
+  strategy:
+    direct:
+      en: Direct
+      zh-CN: 直连
+    core_proxy:
+      en: Via core proxy
+      zh-CN: 经内核代理
+    system_proxy:
+      en: Via system proxy
+      zh-CN: 经系统代理
+  info:
+    title:
+      en: Edit Profile Info
+      zh-CN: 编辑订阅信息
+    name:
+      en: Name
+      zh-CN: 名称
+    desc:
+      en: Description
+      zh-CN: 描述
+    url:
+      en: Subscription URL
+      zh-CN: 订阅链接
+    interval:
+      en: Update interval (minutes)
+      zh-CN: 更新间隔（分钟）
+    interval_desc:
+      en: 0 turns off scheduled updates; empty uses the interval the subscription suggests
+      zh-CN: 0 表示不定时更新；留空则采用订阅给出的间隔
+    interval_placeholder:
+      en: From subscription
+      zh-CN: 跟随订阅
+    timeout:
+      en: Download timeout (seconds)
+      zh-CN: 下载超时（秒）
+    strategy:
+      en: Download first
+      zh-CN: 优先的下载方式
+    strategy_desc:
+      en: If it fails, the other ways are tried in turn
+      zh-CN: 失败时依次尝试其余方式
+    auto_update:
+      en: Update automatically
+      zh-CN: 自动更新
+    insecure:
+      en: Skip certificate verification
+      zh-CN: 跳过证书校验
+    insecure_desc:
+      en: Only for servers with a self-signed certificate. The subscription can then be read or altered by others on the network.
+      zh-CN: 仅用于使用自签名证书的服务器。开启后，网络上的其他人可以读取或篡改订阅内容。
+    name_required:
+      en: The name cannot be empty
+      zh-CN: 名称不能为空
+    invalid_interval:
+      en: The update interval must be a whole number of minutes, 0 or more
+      zh-CN: 更新间隔须为不小于 0 的整数分钟
+    invalid_timeout:
+      en: The timeout must be a whole number of seconds, 1 or more
+      zh-CN: 超时须为不小于 1 的整数秒
 
 editor:
   merge:
