@@ -354,6 +354,7 @@ mod scm {
     /// 同名的两条入站规则，分别放行 stable 和 alpha 内核（docs/07-platform.md §3）
     const FIREWALL_RULE: &str = "clash-gpui-service-core";
     const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+    const ERROR_SERVICE_MARKED_FOR_DELETE: i32 = 1072;
     const ACCESS: ServiceAccess = ServiceAccess::QUERY_STATUS
         .union(ServiceAccess::START)
         .union(ServiceAccess::STOP)
@@ -423,7 +424,7 @@ mod scm {
         };
         let service = match existing {
             Some(service) => service.change_config(&info).map(|()| service),
-            None => manager.create_service(&info, ACCESS),
+            None => create(&manager, &info).await,
         }
         .map_err(|e| format!("cannot register the service: {e}"))?;
         configure(&service).map_err(|e| format!("cannot configure the service: {e}"))?;
@@ -487,6 +488,19 @@ mod scm {
             }
             Err(e) => Err(format!("cannot open the service: {e}")),
         }
+    }
+
+    /// 刚删除的服务在所有句柄关闭之前仍然待删除（repair 先卸载再安装），稍等再试
+    async fn create(manager: &ServiceManager, info: &ServiceInfo) -> windows_service::Result<Service> {
+        for _ in 0..20 {
+            match manager.create_service(info, ACCESS) {
+                Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(ERROR_SERVICE_MARKED_FOR_DELETE) => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                result => return result,
+            }
+        }
+        manager.create_service(info, ACCESS)
     }
 
     fn configure(service: &Service) -> windows_service::Result<()> {

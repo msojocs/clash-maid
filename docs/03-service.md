@@ -18,6 +18,7 @@ TUN 模式需要特权：Linux 上创建 tun 设备、改路由需要 `CAP_NET_A
 ```text
 clash-gpui-service run                     # 服务入口（由 SCM / systemd 调用）
 clash-gpui-service install   --allow <uid|SID> [--core <path> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
+clash-gpui-service repair    <与 install 相同的参数>   # 先 uninstall（清空全部状态），再 install
 clash-gpui-service uninstall
 clash-gpui-service allow-user <uid|SID> | deny-user <uid|SID>
 clash-gpui-service core install --channel <c> --from <path> --sha256 <hex>
@@ -209,7 +210,7 @@ sequenceDiagram
 
 **升级**：主程序版本升级后，如果握手返回 `ProtocolMismatch`，或者服务版本低于主程序内置的版本，就提示“更新服务”，再执行一遍 `install`。`install` 是幂等的：停止服务、替换文件、保留 `allowed_users`、重新启动。
 
-**修复**：设置页提供“修复服务”入口，依次执行卸载和安装。
+**修复**：设置页提供“修复服务”入口，执行 `repair`：在同一次提权里先卸载再安装，用户只需确认一次。授权名单也随状态一起清空，只剩当前用户。Windows 上刚删除的服务在句柄全部关闭前处于“待删除”状态，创建时遇到 `ERROR_SERVICE_MARKED_FOR_DELETE` 会稍等重试。
 
 ## 8. 服务内部结构
 

@@ -92,8 +92,12 @@ async fn execute(command: Command, layout: Layout, root: Option<&Path>) -> Resul
             let stop = daemon::stop_signal().map_err(|e| format!("cannot handle signals: {e}"))?;
             daemon::run(layout, daemon::ready, stop).await
         }
-        Command::Install { allow, core, geo } => {
-            install::install(&layout, &mut target()?, &install::Options { allow, core, geo }).await
+        Command::Install { allow, core, geo, reset } => {
+            let mut target = target()?;
+            if reset {
+                install::uninstall(&layout, &mut target).await?;
+            }
+            install::install(&layout, &mut target, &install::Options { allow, core, geo }).await
         }
         Command::Uninstall => install::uninstall(&layout, &mut target()?).await,
     }

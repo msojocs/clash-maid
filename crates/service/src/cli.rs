@@ -12,7 +12,8 @@ usage: clash-gpui-service <command> [options]
 commands:
   run                         run the service (started by the service manager)
   install --allow <user> [--core <file> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
-                              install or repair the service and allow <user> to use it
+                              install or update the service and allow <user> to use it
+  repair <install options>    remove the service and its state, then install it again
   uninstall                   stop and remove the service and its state
   allow-user <user>           allow another user to use the service
   deny-user <user>
@@ -36,7 +37,13 @@ pub struct Cli {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Run,
-    Install { allow: UserId, core: Option<CoreSource>, geo: Option<PathBuf> },
+    /// `reset`：先卸载，清掉全部状态（repair）
+    Install {
+        allow: UserId,
+        core: Option<CoreSource>,
+        geo: Option<PathBuf>,
+        reset: bool,
+    },
     Uninstall,
     AllowUser(UserId),
     DenyUser(UserId),
@@ -75,13 +82,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let command = match words.as_slice() {
         ["run"] => Command::Run,
-        ["install"] => {
-            let allow = user(&options.take("--allow").ok_or("install needs --allow <user>")?)?;
+        [verb @ ("install" | "repair")] => {
+            let allow = user(&options.take("--allow").ok_or_else(|| format!("{verb} needs --allow <user>"))?)?;
             let core = match options.take("--core") {
                 Some(from) => Some(core_source(&mut options, from)?),
                 None => None,
             };
-            Command::Install { allow, core, geo: options.take("--geo").map(PathBuf::from) }
+            Command::Install { allow, core, geo: options.take("--geo").map(PathBuf::from), reset: *verb == "repair" }
         }
         ["uninstall"] => Command::Uninstall,
         ["allow-user", id] => Command::AllowUser(user(id)?),
@@ -149,7 +156,12 @@ mod tests {
                 allow: UserId::parse(id).unwrap(),
                 core: Some(CoreSource { channel: CoreChannel::Alpha, from: "/c".into(), sha256: "ab".repeat(32) }),
                 geo: Some("/g".into()),
+                reset: false,
             }
+        );
+        assert_eq!(
+            run(&format!("repair --allow {id}")).unwrap().command,
+            Command::Install { allow: UserId::parse(id).unwrap(), core: None, geo: None, reset: true }
         );
         assert_eq!(
             run(&format!("--root /r core install --sha256 {sha} --from /c")).unwrap(),
@@ -175,6 +187,7 @@ mod tests {
             ("run --root", "needs a value"),
             ("run --geo /g", "cannot be used here"),
             ("install", "needs --allow"),
+            ("repair --geo /g", "repair needs --allow"),
             ("allow-user ../x", "invalid user"),
             ("core install --from /c --sha256 12", "64 hexadecimal"),
             ("uninstall --keep-package-files", "unknown option"),
