@@ -4,11 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use cg_service_ipc::ControllerAddr;
-use sha2::{Digest, Sha256};
 
 use crate::users::UserId;
 
 pub const SERVICE_NAME: &str = "clash-gpui-service";
+// install 接入之前还没有调用方
+#[allow(dead_code)]
 pub const BINARY_NAME: &str = if cfg!(windows) { "clash-gpui-service.exe" } else { "clash-gpui-service" };
 
 #[derive(Clone, Debug)]
@@ -17,7 +18,8 @@ pub struct Layout {
     pub state: PathBuf,
     /// 可信内核目录
     pub cores: PathBuf,
-    /// Linux：IPC socket 与各所有者的控制器 socket
+    /// IPC socket 与各所有者的控制器 socket
+    #[cfg(unix)]
     pub run: PathBuf,
     pub logs: PathBuf,
     pub endpoint: String,
@@ -45,20 +47,34 @@ impl Layout {
         Self {
             cores: program_dir().join("cores"),
             logs: state.join("logs"),
-            run: state.join("run"),
             state,
             endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
             dev: false,
         }
     }
 
+    #[cfg(unix)]
     pub fn dev(root: &Path) -> Self {
         let run = root.join("run");
-        #[cfg(unix)]
-        let endpoint = run.join("service.sock").to_string_lossy().into_owned();
-        #[cfg(windows)]
-        let endpoint = format!(r"\\.\pipe\{SERVICE_NAME}-dev-{}", short_hash(root.to_string_lossy().as_bytes()));
-        Self { state: root.join("state"), cores: root.join("cores"), run, logs: root.join("logs"), endpoint, dev: true }
+        Self {
+            state: root.join("state"),
+            cores: root.join("cores"),
+            endpoint: run.join("service.sock").to_string_lossy().into_owned(),
+            run,
+            logs: root.join("logs"),
+            dev: true,
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn dev(root: &Path) -> Self {
+        Self {
+            state: root.join("state"),
+            cores: root.join("cores"),
+            logs: root.join("logs"),
+            endpoint: format!(r"\\.\pipe\{SERVICE_NAME}-dev-{}", short_hash(root.to_string_lossy().as_bytes())),
+            dev: true,
+        }
     }
 
     pub fn manifest(&self) -> PathBuf {
@@ -79,7 +95,8 @@ impl Layout {
         self.state.join("owners").join(user.as_str())
     }
 
-    /// Linux：放控制器 socket 的目录，只有所有者能进入（§5）
+    /// 放控制器 socket 的目录，只有所有者能进入（§5）
+    #[cfg(unix)]
     pub fn owner_run(&self, user: &UserId) -> PathBuf {
         self.run.join("owners").join(user.as_str())
     }
@@ -112,7 +129,9 @@ fn known_dir(var: &str, fallback: &str) -> PathBuf {
 }
 
 /// sha256 的前 8 位十六进制
+#[cfg(any(windows, test))]
 pub fn short_hash(data: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
     hex::encode(&Sha256::digest(data)[..4])
 }
 
@@ -120,6 +139,7 @@ pub fn short_hash(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn dev_layout_stays_under_root() {
         let layout = Layout::dev(Path::new("/tmp/x"));
@@ -127,8 +147,11 @@ mod tests {
         for path in [&layout.state, &layout.cores, &layout.run, &layout.logs, &layout.owner_home(&user)] {
             assert!(path.starts_with("/tmp/x"), "{}", path.display());
         }
-        #[cfg(unix)]
         assert_eq!(layout.controller(&user), ControllerAddr::Unix("/tmp/x/run/owners/1000/mihomo.sock".into()));
+    }
+
+    #[test]
+    fn hashes_briefly() {
         assert_eq!(short_hash(b"abc"), "ba7816bf");
     }
 }

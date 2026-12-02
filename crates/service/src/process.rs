@@ -120,11 +120,13 @@ impl CoreProcess {
 
     /// 等待进程退出（意外退出或被停止）
     pub async fn exited(&mut self) -> Exit {
-        match self.exit.wait_for(Option::is_some).await {
-            Ok(exit) => exit.clone().expect("checked by wait_for"),
-            // 监视任务没有发送就结束了：只可能是运行时正在关闭
-            Err(_) => Exit { requested: true, code: None, description: "monitor task ended".into() },
-        }
+        wait_exit(&mut self.exit).await
+    }
+
+    /// 进程退出时完成；不借用 self，可以交给别的任务等待
+    pub fn exit_signal(&self) -> impl Future<Output = Exit> + Send + 'static {
+        let mut exit = self.exit.clone();
+        async move { wait_exit(&mut exit).await }
     }
 
     /// 停止进程并等待退出
@@ -141,6 +143,14 @@ impl Drop for CoreProcess {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+    }
+}
+
+async fn wait_exit(exit: &mut watch::Receiver<Option<Exit>>) -> Exit {
+    match exit.wait_for(Option::is_some).await {
+        Ok(exit) => exit.clone().expect("checked by wait_for"),
+        // 监视任务没有发送就结束了：只可能是运行时正在关闭
+        Err(_) => Exit { requested: true, code: None, description: "monitor task ended".into() },
     }
 }
 

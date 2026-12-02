@@ -87,12 +87,10 @@ async fn open(endpoint: &str) -> io::Result<Stream> {
 async fn open(endpoint: &str) -> io::Result<Stream> {
     use std::time::{Duration, Instant};
 
-    use tokio::net::windows::named_pipe::ClientOptions;
-
     const ERROR_PIPE_BUSY: i32 = 231;
     let deadline = Instant::now() + Duration::from_secs(1);
     let pipe = loop {
-        match ClientOptions::new().open(endpoint) {
+        match open_pipe(endpoint) {
             Ok(pipe) => break pipe,
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -100,12 +98,48 @@ async fn open(endpoint: &str) -> io::Result<Stream> {
             Err(e) => return Err(e),
         }
     };
-    verify_server(&pipe)?;
+    if endpoint == DEFAULT_ENDPOINT {
+        verify_server(&pipe)?;
+    }
     Ok(pipe)
 }
 
+/// 只申请 `GENERIC_READ | FILE_WRITE_DATA`。`GENERIC_WRITE` 包含 `FILE_APPEND_DATA`，对管道而言它就是
+/// `FILE_CREATE_PIPE_INSTANCE`：服务的管道不把这项权限给普通用户，否则他们可以给同一个管道名再开一个
+/// 服务端实例来冒充服务。身份级别设为 Identification，服务只能查询调用方的身份，不能以其身份行事
+#[cfg(windows)]
+fn open_pipe(endpoint: &str) -> io::Result<Stream> {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    use windows_sys::Win32::Foundation::{GENERIC_READ, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_WRITE_DATA, OPEN_EXISTING, SECURITY_IDENTIFICATION,
+        SECURITY_SQOS_PRESENT,
+    };
+
+    let name: Vec<u16> = std::ffi::OsStr::new(endpoint).encode_wide().chain(Some(0)).collect();
+    // SAFETY: name 以 NUL 结尾；其余参数为空指针或常量
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_READ | FILE_WRITE_DATA,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: 句柄是刚以重叠模式打开的管道客户端，所有权交给 Stream
+    unsafe { Stream::from_raw_handle(handle) }
+}
+
 /// 普通用户也能抢先创建同名管道，冒充服务收走配置（里面有节点密码）。服务以 LocalSystem 运行，
-/// 它创建的管道属于 SYSTEM 或 Administrators，普通用户无法把对象的所有者设成这两者
+/// 它创建的管道属于 SYSTEM 或 Administrators，普通用户无法把对象的所有者设成这两者。
+/// 只检查正式的管道名；开发时指定的其他入口由普通用户运行的服务创建
 #[cfg(windows)]
 fn verify_server(pipe: &Stream) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle as _;
@@ -118,10 +152,6 @@ fn verify_server(pipe: &Stream) -> io::Result<()> {
         WinLocalSystemSid,
     };
 
-    if std::env::var_os(ENDPOINT_ENV).is_some() {
-        // 开发时服务以普通用户身份运行
-        return Ok(());
-    }
     let mut owner: PSID = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: 句柄在 pipe 的生命周期内有效；descriptor 由系统分配，用完以 LocalFree 释放，owner 指向它内部

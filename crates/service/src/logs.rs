@@ -80,6 +80,11 @@ impl CoreLogs {
         inner.lines.iter().skip(inner.lines.len().saturating_sub(n)).map(|l| l.line.clone()).collect()
     }
 
+    /// 换了所有者时清空，上一个用户内核的输出不给下一个用户看；序号继续递增
+    pub fn clear(&self) {
+        self.0.lock().unwrap().lines.clear();
+    }
+
     pub fn next_seq(&self) -> u64 {
         self.0.lock().unwrap().next_seq
     }

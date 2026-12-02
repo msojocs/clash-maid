@@ -1,16 +1,19 @@
 //! clash-gpui-service：以 root / LocalSystem 运行 mihomo 的特权服务（docs/03-service.md）
 
-// 服务主循环接入之前，部分模块还没有调用方
-#![allow(dead_code)]
-
 mod check;
 mod cli;
+mod controller;
+mod daemon;
 mod fsutil;
 mod home;
 mod layout;
 mod logs;
 mod manifest;
 mod process;
+mod server;
+mod supervisor;
+#[cfg(all(test, unix))]
+mod testutil;
 mod users;
 
 use std::process::ExitCode;
@@ -20,7 +23,7 @@ use cli::Command;
 use layout::Layout;
 use users::AllowedUsers;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
     let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
@@ -31,10 +34,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .with_writer(std::io::stderr)
-        .init();
+    #[cfg(windows)]
+    if cli.command == Command::Run && cli.root.is_none() {
+        return daemon::windows::dispatch();
+    }
+    tracing_subscriber::fmt().with_env_filter(log_filter()).with_writer(std::io::stderr).init();
     let layout = cli.root.as_deref().map_or_else(Layout::system, Layout::dev);
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -64,8 +68,17 @@ async fn execute(command: Command, layout: Layout) -> Result<(), String> {
             Ok(())
         }
         Command::Status => status(&layout).await,
-        Command::Run | Command::Install { .. } | Command::Uninstall { .. } => Err("not implemented yet".into()),
+        Command::Run => {
+            let stop = daemon::stop_signal().map_err(|e| format!("cannot handle signals: {e}"))?;
+            daemon::run(layout, daemon::ready, stop).await
+        }
+        Command::Install { .. } | Command::Uninstall { .. } => Err("not implemented yet".into()),
     }
+}
+
+/// `RUST_LOG` 未设置时为 info
+fn log_filter() -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())
 }
 
 fn edit_users(layout: &Layout, edit: impl FnOnce(&mut AllowedUsers) -> bool) -> Result<(), String> {
