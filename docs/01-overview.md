@@ -145,10 +145,10 @@ clash-gpui/
 │   ├── platform/               # cg-platform：sysproxy / autostart / single_instance / scheme / tray / hotkey / elevation / paths
 │   ├── service/                # [bin] clash-gpui-service
 │   └── service-ipc/            # cg-service-ipc：协议类型 + 客户端
-├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC
+├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC、第三方许可证清单
 ├── resources/                  # 打包时放入：mihomo / mihomo-alpha、geo 数据（xtask 下载，不入库）
 ├── packaging/                  # NSIS/Inno 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
-├── xtask/                      # cargo xtask：fetch-core、fetch-geo、bundle、release-manifest
+├── xtask/                      # cargo xtask：golden、licenses、fetch-core、fetch-geo、bundle、release-manifest
 └── docs/
 ```
 

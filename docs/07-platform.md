@@ -597,5 +597,6 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 | 命令 | 作用 |
 | --- | --- |
 | `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据到 `resources/`，并校验 hash |
-| `cargo xtask bundle --target <triple> --format nsis\|zip\|deb\|rpm\|appimage\|tar` | 生成安装包，写入 `install-kind` 和 `.portable` 标记；附带本项目和 mihomo 的 `LICENSE`，以及 `cargo about` 生成的第三方许可证清单 |
+| `cargo xtask bundle --target <triple> --format nsis\|zip\|deb\|rpm\|appimage\|tar` | 生成安装包，写入 `install-kind` 和 `.portable` 标记；附带本项目和 mihomo 的 `LICENSE`，以及第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` |
+| `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |

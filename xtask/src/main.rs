@@ -4,16 +4,21 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+mod licenses;
+
 const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
-  golden [--bless]   run the enhance pipeline golden tests; --bless rewrites the expected files";
+  golden [--bless]   run the enhance pipeline golden tests; --bless rewrites the expected files
+  licenses [--check] write assets/THIRD-PARTY-LICENSES.txt; --check fails if it is out of date";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["golden"] => golden(false),
         ["golden", "--bless"] => golden(true),
+        ["licenses"] => licenses::run(false),
+        ["licenses", "--check"] => licenses::run(true),
         _ => {
             eprintln!("{USAGE}");
             bail!("unknown command: {}", args.join(" "))

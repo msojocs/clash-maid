@@ -1515,10 +1515,21 @@ fn about_page(cx: &App) -> SettingPage {
             SettingItem::new("GPUI Kit", text_field(env!("GPUI_KIT_VERSION").into())),
             SettingItem::new(t!("settings.about.license").into_owned(), text_field("GPL-3.0-only".into()))
                 .description(t!("settings.about.license_desc").into_owned()),
+            SettingItem::new(
+                t!("settings.about.third_party").into_owned(),
+                button_field("third-party-licenses", Lucide::Scale, "common.view", view_third_party_licenses),
+            )
+            .description(t!("settings.about.third_party_desc").into_owned()),
             SettingItem::new(t!("settings.about.source").into_owned(), source)
                 .description(env!("CARGO_PKG_REPOSITORY")),
         ]),
     )
+}
+
+/// 由 `cargo xtask licenses` 生成
+fn view_third_party_licenses(window: &mut Window, cx: &mut App) {
+    const LICENSES: &str = include_str!("../../../../assets/THIRD-PARTY-LICENSES.txt");
+    TextDialog::new(t!("settings.about.third_party"), LICENSES.to_owned()).large().readonly().open(window, cx);
 }
 
 /// 应用设置里的开关

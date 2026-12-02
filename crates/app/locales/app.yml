@@ -69,6 +69,9 @@ common:
   open:
     en: Open
     zh-CN: 打开
+  view:
+    en: View
+    zh-CN: 查看
   copy:
     en: Copy
     zh-CN: 复制
@@ -1894,6 +1897,12 @@ settings:
     license_desc:
       en: Free software, distributed WITHOUT ANY WARRANTY under the GNU GPL v3
       zh-CN: 自由软件，按 GNU GPL v3 发布，不提供任何担保
+    third_party:
+      en: Third-party licenses
+      zh-CN: 第三方许可证
+    third_party_desc:
+      en: Licenses of the open-source libraries built into this program
+      zh-CN: 程序中使用的开源库及其许可证
     source:
       en: Source code
       zh-CN: 源代码
