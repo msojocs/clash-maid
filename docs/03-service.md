@@ -67,6 +67,13 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
 5. **单一所有者**
    - 同一时刻只有一个所有者的内核在运行。
    - 另一个被授权的用户发起 `StartCore` 时，返回 `OwnerBusy`；对方选择“接管”（`force = true`）后，服务先停止旧所有者的内核，再启动新的。
+6. **mihomo 自身的特权面**：所有者能完全控制配置和控制器 API，所以 mihomo 里会读写文件或改动系统的功能都要逐个收口。
+   - **控制器地址**：`external-controller-unix` 不受 `SAFE_PATHS` 限制，mihomo 会先删除该路径，再在那里绑定 socket。服务始终用命令行参数覆盖它：Linux 传 `-ext-ctl-unix`；Windows 除了 `-ext-ctl-pipe`，也传一个工作目录内的 `-ext-ctl-unix`，因为 Windows 同样支持 unix socket。`PUT /configs` 不会重建控制器，`POST /restart` 会带着同样的参数重新启动，参数不会失效。
+   - **内核自升级**：`POST /upgrade` 会从 GitHub 下载官方发行包，用它替换正在运行的内核文件。下载只信任系统根证书，所以换不成任意程序，但可信内核会因此与 manifest 不一致。为此：Linux 的 unit 用 `ReadOnlyPaths=` 把 `cores/` 设为只读；Windows 上服务在内核运行期间持有内核文件的句柄，且不与其他句柄共享写入和删除权限，改名和覆盖都会失败。
+   - **系统时间**：`ntp.write-to-system` 会修改系统时间。Linux 的 unit 从能力集中去掉 `CAP_SYS_TIME`；Windows 服务启动时从自己的令牌中移除 `SeSystemtimePrivilege`，内核继承同样的令牌。
+   - **环境变量**：`CLASH_POST_UP`、`CLASH_OVERRIDE_*` 这类环境变量会改变 mihomo 的行为，服务启动内核前清空全部环境变量。
+   - **子进程**：Windows 上每个内核放进单独的 `KILL_ON_JOB_CLOSE` 作业对象。内核退出后关闭作业句柄，`POST /restart` 留下的新进程也随之结束，不会出现服务管不到的内核。
+   - **有意保留的能力**：TUN、路由、`auto-redirect` 的 nftables 规则、绑定 1024 以下的端口、`find-process-mode` 查看其他用户的进程，这些都是 TUN 模式本身需要的，由管理员在安装服务时一并授权。
 
 ## 5. 控制器通道
 

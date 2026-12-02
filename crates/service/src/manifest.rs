@@ -30,11 +30,13 @@ pub struct Entry {
     pub version: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct TrustedCore {
     pub path: PathBuf,
-    pub channel: CoreChannel,
     pub version: String,
+    /// 计算 hash 时打开的文件，内核运行期间一直持有。Windows 上打开时不允许别人写入、删除或改名，
+    /// mihomo 自带的 `POST /upgrade` 因此无法替换可信内核；Linux 上由 unit 的 `ReadOnlyPaths=` 保证
+    pub pin: File,
 }
 
 impl Manifest {
@@ -71,11 +73,15 @@ impl Manifest {
                 check_protected(p).map_err(|e| format!("{}: {e}", p.display()))?;
             }
         }
-        let actual = sha256_file(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let read = || {
+            let mut pin = open_pinned(&path)?;
+            sha256_reader(&mut pin).map(|hash| (pin, hash))
+        };
+        let (pin, actual) = read().map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         if !actual.eq_ignore_ascii_case(&entry.sha256) {
             return Err(format!("{} does not match the hash in the manifest", path.display()));
         }
-        Ok(TrustedCore { path, channel, version: entry.version.clone() })
+        Ok(TrustedCore { path, version: entry.version.clone(), pin })
     }
 }
 
@@ -133,7 +139,10 @@ fn parse_version(output: &str) -> Option<String> {
 }
 
 pub fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
+    sha256_reader(&mut File::open(path)?)
+}
+
+fn sha256_reader(file: &mut File) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0; 1 << 16];
     loop {
@@ -144,6 +153,18 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
         hasher.update(&buf[..n]);
     }
     Ok(hex::encode(hasher.finalize()))
+}
+
+/// Windows 上只与读者共享（启动进程时映像文件按读和执行打开，不受影响）
+fn open_pinned(path: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    options.open(path)
 }
 
 fn is_plain_name(name: &str) -> bool {

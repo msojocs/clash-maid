@@ -6,16 +6,19 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WIN32_ERROR,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LUID,
+    LocalFree, WIN32_ERROR,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
     SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, IsWellKnownSid,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+    IsWellKnownSid, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_PRIVILEGE_REMOVED, SECURITY_ATTRIBUTES,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenElevation,
+    WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -89,6 +92,39 @@ pub fn is_elevated() -> bool {
         CloseHandle(token);
         ok != 0 && elevation.TokenIsElevated != 0
     }
+}
+
+/// 从本进程的令牌中永久移除特权（令牌里本来没有的跳过）。之后创建的子进程继承同样的令牌
+pub fn remove_privileges(names: &[&str]) -> io::Result<()> {
+    let mut token: HANDLE = null_mut();
+    // SAFETY: 句柄由 Handle 负责关闭
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let token = Handle(token);
+    for name in names {
+        let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let mut luid = LUID { LowPart: 0, HighPart: 0 };
+        // SAFETY: name 以 NUL 结尾；privileges 只含一项，与 PrivilegeCount 一致
+        unsafe {
+            if LookupPrivilegeValueW(null(), name.as_ptr(), &mut luid) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let privileges = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_REMOVED }],
+            };
+            if AdjustTokenPrivileges(token.0, 0, &privileges, 0, null_mut(), null_mut()) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // 调用成功时也要看 GetLastError：令牌里没有这个特权时为 ERROR_NOT_ALL_ASSIGNED
+            let error = GetLastError();
+            if error != 0 && error != ERROR_NOT_ALL_ASSIGNED {
+                return Err(io::Error::from_raw_os_error(error as i32));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 创建只有 SYSTEM 和 Administrators 能访问的目录（上级目录必须存在）。目录已存在时，

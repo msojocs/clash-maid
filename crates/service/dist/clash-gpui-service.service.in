@@ -23,6 +23,10 @@ LogsDirectoryMode=0700
 ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes
+# mihomo runs with the owner's configuration and API: keep its built-in core upgrade from replacing
+# the trusted cores, and keep `ntp.write-to-system` from changing the system clock.
+ReadOnlyPaths=-/var/lib/clash-gpui-service/cores
+CapabilityBoundingSet=~CAP_SYS_TIME CAP_WAKE_ALARM
 
 [Install]
 WantedBy=multi-user.target

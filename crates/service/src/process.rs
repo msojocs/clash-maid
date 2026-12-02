@@ -70,14 +70,21 @@ impl CoreProcess {
                 cmd.arg("-ext-ctl-pipe")
                     .arg(name)
                     .env("LISTEN_NAMEDPIPE_SDDL", format!("D:PAI(A;;GA;;;{})(A;;GA;;;SY)", spec.owner));
+                // Windows 也支持 unix socket，而 mihomo 不检查配置里的 external-controller-unix 是否在 SAFE_PATHS 内，
+                // 会以 SYSTEM 身份删除并绑定该路径。用参数把它固定在工作目录里（docs/03-service.md §4 第 6 条）
+                cmd.arg("-ext-ctl-unix").arg(spec.home.join("unused-controller.sock"));
             }
         }
 
         let mut child = spawn(&mut cmd).await?;
         #[cfg(windows)]
-        if let Err(e) = assign_to_kill_on_exit_job(&child) {
-            tracing::warn!("cannot assign the core to a job object: {e}");
-        }
+        let job = match kill_on_close_job(&child) {
+            Ok(job) => Some(job),
+            Err(e) => {
+                tracing::warn!("cannot assign the core to a job object: {e}");
+                None
+            }
+        };
         let pid = child.id().unwrap_or_default();
         tracing::info!(pid, owner = %spec.owner, binary = %spec.binary.display(), "core started");
         if let Some(stdout) = child.stdout.take() {
@@ -91,6 +98,9 @@ impl CoreProcess {
         let (exit_tx, exit_rx) = watch::channel(None);
         tokio::spawn(async move {
             let exit = monitor(child, stop_rx).await;
+            // 关闭作业句柄，同时结束内核留下的子进程（例如 POST /restart 启动的新进程）
+            #[cfg(windows)]
+            drop(job);
             tracing::info!(pid, requested = exit.requested, "core exited: {}", exit.description);
             exit_tx.send_replace(Some(exit));
         });
@@ -159,7 +169,7 @@ async fn wait_exit(exit: &mut watch::Receiver<Option<Exit>>) -> Exit {
 /// - 清空环境变量，只保留运行所需的最少部分；`SAFE_PATHS` 因此不存在，配置只能引用工作目录内的文件（§4 第 3 条）。
 /// - Linux：umask 077、新会话、`PR_SET_PDEATHSIG`（服务意外退出时内核随之结束）。PDEATHSIG 绑定的是
 ///   调用 fork 的线程，必须在 tokio 工作线程上 spawn，不能在 `spawn_blocking` 的线程上。
-/// - Windows：`CREATE_NO_WINDOW`；spawn 之后还要放进 [`assign_to_kill_on_exit_job`] 的作业对象。
+/// - Windows：`CREATE_NO_WINDOW`；spawn 之后还要放进 [`kill_on_close_job`] 的作业对象。
 pub fn harden(cmd: &mut Command) {
     cmd.env_clear();
     #[cfg(unix)]
@@ -224,58 +234,57 @@ pub async fn spawn(cmd: &mut Command) -> io::Result<Child> {
     cmd.spawn()
 }
 
-/// 把子进程放进一个设置了 `KILL_ON_JOB_CLOSE` 的作业对象。作业句柄在服务进程退出时由系统关闭，
-/// 内核随之被结束
+/// 设置了 `KILL_ON_JOB_CLOSE` 的作业对象，每个内核一个。句柄关闭时（内核退出后，或者服务进程退出时由系统关闭）
+/// 作业里剩下的进程都会被结束
 #[cfg(windows)]
-fn assign_to_kill_on_exit_job(child: &Child) -> io::Result<()> {
-    use std::sync::OnceLock;
+struct Job(windows_sys::Win32::Foundation::HANDLE);
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+// SAFETY: 作业句柄是内核对象句柄，可以在线程间转移
+#[cfg(windows)]
+unsafe impl Send for Job {}
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: 由 CreateJobObjectW 创建，只在这里关闭
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// 把子进程放进新的作业对象
+#[cfg(windows)]
+fn kill_on_close_job(child: &Child) -> io::Result<Job> {
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
 
-    struct Job(HANDLE);
-    // SAFETY: 作业句柄是内核对象句柄，可以在线程间共享；它在进程生命周期内不会被关闭
-    unsafe impl Send for Job {}
-    unsafe impl Sync for Job {}
-
-    static JOB: OnceLock<Result<Job, i32>> = OnceLock::new();
-
-    let job = JOB.get_or_init(|| {
-        let last_error = || io::Error::last_os_error().raw_os_error().unwrap_or_default();
-        // SAFETY: 参数为空表示默认安全属性、匿名作业
-        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() {
-            return Err(last_error());
-        }
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: info 的类型与信息类别相符，长度正确
-        let ok = unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if ok == 0 {
-            let e = last_error();
-            // SAFETY: job 是刚创建、尚未共享的句柄
-            unsafe { CloseHandle(job) };
-            return Err(e);
-        }
-        Ok(Job(job))
-    });
-    let job = job.as_ref().map_err(|e| io::Error::from_raw_os_error(*e))?;
+    // SAFETY: 参数为空表示默认安全属性、匿名作业
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let job = Job(handle);
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // SAFETY: info 的类型与信息类别相符，长度正确
+    let ok = unsafe {
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&raw const info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
     let process = child.raw_handle().ok_or_else(|| io::Error::other("the child process has already exited"))?;
     // SAFETY: 两个句柄都有效
     if unsafe { AssignProcessToJobObject(job.0, process) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(())
+    Ok(job)
 }
 
 async fn probe(controller: &ControllerAddr) -> bool {

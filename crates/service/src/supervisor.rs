@@ -164,6 +164,8 @@ struct Active {
     home: PathBuf,
     controller: ControllerAddr,
     process: Option<CoreProcess>,
+    /// 当前进程所用的可信内核文件，见 [`TrustedCore::pin`]
+    pin: Option<std::fs::File>,
     since: u64,
     /// 当前进程（或者等待中的重启）的标识，过期的退出和重启消息据此忽略
     token: u64,
@@ -253,11 +255,12 @@ impl Actor {
             home,
             controller: controller.clone(),
             process: None,
+            pin: None,
             since: 0,
             token: 0,
             restarts: VecDeque::new(),
         };
-        let pid = self.spawn(&mut active, &core, &config).await.map_err(|e| (ErrorCode::SpawnFailed, e))?;
+        let pid = self.spawn(&mut active, core, &config).await.map_err(|e| (ErrorCode::SpawnFailed, e))?;
         let version = active.version.clone();
         self.active = Some(active);
         self.publish();
@@ -304,12 +307,7 @@ impl Actor {
     }
 
     /// 启动进程并等控制器就绪；失败时附上内核最后几行输出
-    async fn spawn(
-        &mut self,
-        active: &mut Active,
-        core: &TrustedCore,
-        config: &std::path::Path,
-    ) -> Result<u32, String> {
+    async fn spawn(&mut self, active: &mut Active, core: TrustedCore, config: &std::path::Path) -> Result<u32, String> {
         let first_line = self.logs.next_seq();
         let spec = Spec {
             binary: &core.path,
@@ -337,8 +335,9 @@ impl Actor {
             }
         });
         let pid = process.pid();
-        active.version = core.version.clone();
+        active.version = core.version;
         active.process = Some(process);
+        active.pin = Some(core.pin);
         active.since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         active.token = token;
         Ok(pid)
@@ -384,7 +383,7 @@ impl Actor {
         }
         let config = active.home.join(home::CONFIG);
         let result = match self.trusted(active.channel) {
-            Ok(core) => self.spawn(&mut active, &core, &config).await,
+            Ok(core) => self.spawn(&mut active, core, &config).await,
             Err((_, e)) => Err(e),
         };
         let owner = active.owner.clone();

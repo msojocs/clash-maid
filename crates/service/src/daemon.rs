@@ -126,6 +126,10 @@ pub mod windows {
     fn service_main(_arguments: Vec<OsString>) {
         let layout = Layout::system();
         init_log(&layout);
+        // 内核继承服务的令牌；mihomo 的 `ntp.write-to-system` 不能让普通用户借服务修改系统时间
+        if let Err(e) = crate::winsec::remove_privileges(&["SeSystemtimePrivilege"]) {
+            tracing::warn!("cannot remove privileges from the service token: {e}");
+        }
         if let Err(e) = run_service(layout) {
             tracing::error!("{e}");
         }

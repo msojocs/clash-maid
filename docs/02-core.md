@@ -298,7 +298,9 @@ impl StreamHub {
    .old 保留到下次升级
 5. Service 模式：发起提权（UAC / pkexec）运行
    `clash-gpui-service core install --channel <c> --from <staged> --sha256 <hash>`，
-   由管理员确认后，服务把内核复制进受保护目录
+   由管理员确认后，服务把内核复制进受保护目录，之后重启内核。
+   Windows 上服务在内核运行期间锁定内核文件（03-service.md §4 第 6 条），所以先停止正在用该通道的内核；
+   Linux 上可以直接替换
 ```
 
 Geo 数据更新直接调用 `POST /configs/geo`，由 mihomo 下载到它自己的工作目录。服务模式下，这个目录在服务的所有者目录中。另提供“启动时自动更新 Geo 数据”选项（默认关闭，`geo-auto-update` 交给 mihomo 自己处理）。
