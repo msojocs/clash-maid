@@ -1146,6 +1146,18 @@ settings:
     autostart:
       en: Launch at login
       zh-CN: 开机自启
+    start_page:
+      en: Start page
+      zh-CN: 起始页
+    start_page_desc:
+      en: The page shown when the window opens
+      zh-CN: 打开窗口时显示的页面
+    env_type:
+      en: Terminal proxy command
+      zh-CN: 终端代理命令
+    env_type_desc:
+      en: The shell syntax used by "Copy proxy env"
+      zh-CN: “复制终端代理命令”使用的命令格式
   sysproxy:
     title:
       en: System Proxy
@@ -1487,9 +1499,28 @@ settings:
     confirm:
       en: Override
       zh-CN: 确认覆写
-  latency:
+  appearance:
     title:
-      en: Latency Test
+      en: Appearance
+      zh-CN: 外观
+    proxy_columns:
+      en: Proxy cards per row
+      zh-CN: 代理页每行卡片数
+    proxy_columns_auto:
+      en: Auto
+      zh-CN: 自动
+    traffic_graph:
+      en: Traffic graph
+      zh-CN: 流量图
+    traffic_graph_desc:
+      en: Show the last 10 minutes of traffic on the home page
+      zh-CN: 在主页显示最近 10 分钟的流量曲线
+  advanced:
+    title:
+      en: Advanced
+      zh-CN: 高级
+    group_latency:
+      en: Latency test
       zh-CN: 延迟测试
     test_url:
       en: Test URL
@@ -1497,6 +1528,69 @@ settings:
     timeout:
       en: Timeout (ms)
       zh-CN: 超时（毫秒）
+    concurrency:
+      en: Concurrency
+      zh-CN: 并发数
+    concurrency_desc:
+      en: How many nodes are tested at the same time
+      zh-CN: 同时测试的节点数
+    auto_detect:
+      en: Auto test
+      zh-CN: 自动测速
+    auto_detect_desc:
+      en: Test all proxy groups periodically while the core is running
+      zh-CN: 内核运行时定时测试所有代理组
+    auto_detect_interval:
+      en: Auto test interval (minutes)
+      zh-CN: 自动测速间隔（分钟）
+    group_behavior:
+      en: Behavior
+      zh-CN: 行为
+    close_connections:
+      en: Close connections after switching
+      zh-CN: 切换节点后断开旧连接
+    close_connections_desc:
+      en: Close the connections that went through the group, so they reconnect through the new node
+      zh-CN: 断开经过该组的连接，让它们通过新节点重新连接
+    builtin_enhance:
+      en: Built-in fixes
+      zh-CN: 内置修正
+    builtin_enhance_desc:
+      en: Fix common mistakes in profiles, such as hysteria alpn written as a string
+      zh-CN: 修正订阅中的常见问题，例如写成字符串的 hysteria alpn
+    group_app:
+      en: App
+      zh-CN: 应用
+    log_level:
+      en: App log level
+      zh-CN: 应用日志级别
+    data_dir:
+      en: Data directory
+      zh-CN: 数据目录
+    logs_dir:
+      en: Logs directory
+      zh-CN: 日志目录
+    reload:
+      en: Reload settings
+      zh-CN: 重新读取设置
+    reload_desc:
+      en: Read the settings files again after editing them by hand
+      zh-CN: 手动修改设置文件后重新读取
+    reload_button:
+      en: Reload
+      zh-CN: 重新读取
+    reset:
+      en: Reset settings
+      zh-CN: 重置设置
+    reset_title:
+      en: Reset all settings?
+      zh-CN: 重置所有设置？
+    reset_desc:
+      en: Restore the app settings to their defaults. Profiles, port numbers and the DNS override content are kept.
+      zh-CN: 把应用设置恢复为默认值。订阅、端口号和 DNS 覆写的内容不受影响。
+    reset_button:
+      en: Reset
+      zh-CN: 重置
   about:
     title:
       en: About
@@ -1504,18 +1598,15 @@ settings:
     version:
       en: Version
       zh-CN: 版本
-    data_dir:
-      en: Data directory
-      zh-CN: 数据目录
-    logs_dir:
-      en: Logs directory
-      zh-CN: 日志目录
-    log_level:
-      en: App log level
-      zh-CN: 应用日志级别
     license:
       en: License
       zh-CN: 许可证
+    license_desc:
+      en: Free software, distributed WITHOUT ANY WARRANTY under the GNU GPL v3
+      zh-CN: 自由软件，按 GNU GPL v3 发布，不提供任何担保
+    source:
+      en: Source code
+      zh-CN: 源代码
 
 toast:
   copied_env:

@@ -46,6 +46,8 @@ gpui_kit::assets::icon_assets!(
         Code,
         Dices,
         EthernetPort,
+        Wrench,
+        RotateCcw,
     ]
 );
 

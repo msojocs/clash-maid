@@ -33,7 +33,7 @@ use crate::models;
 /// 自动列数时每张节点卡片的最小宽度
 const NODE_MIN_WIDTH: f32 = 200.0;
 /// 列数的上限，也用来给每行的卡片分配元素 id
-const MAX_COLUMNS: u16 = 6;
+pub(super) const MAX_COLUMNS: u16 = 6;
 
 // 行高。虚拟列表要事先知道每一行的高度。
 const HEADER_H: f32 = 44.0;

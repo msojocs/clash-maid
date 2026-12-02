@@ -113,7 +113,7 @@ impl<T: Persist> ConfigStore<T> {
 
 - **原子写入**：先写 `<file>.tmp`，`fsync` 后 `rename` 覆盖原文件。Windows 上使用 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`。每次写入成功后，把上一份文件保留为 `<file>.bak`。
 - **加载失败的处理**：依次尝试 `<file>` 和 `<file>.bak`。如果两者都无法解析，就把坏文件改名为 `<file>.broken-<时间戳>`，改用默认值启动，并在 UI 上提示用户。绝不能因为配置文件损坏而无法启动。
-- **不监听文件变化**：文件只由应用自己写。如果用户手工编辑了配置文件，可以在设置页点击“重新加载配置”。
+- **不监听文件变化**：文件只由应用自己写。如果用户手工编辑了配置文件，可以在设置页“高级”中点击“重新读取设置”。
 
 ## 5. 变更副作用（Effects）
 
