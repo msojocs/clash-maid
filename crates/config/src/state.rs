@@ -1,5 +1,7 @@
 //! state.yaml：应用自己记录的运行状态，不是用户设置。
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Mapping;
 
@@ -19,6 +21,8 @@ pub struct AppState {
     pub sysproxy: Option<SysProxyRecord>,
     /// 用户选择跳过的应用版本
     pub skipped_version: Option<String>,
+    /// 表格的列宽和隐藏的列，按表格（`connections`、`rules`）
+    pub tables: BTreeMap<String, TableLayout>,
     #[serde(flatten)]
     pub unknown: Mapping,
 }
@@ -32,6 +36,7 @@ impl Default for AppState {
             pac_port: None,
             sysproxy: None,
             skipped_version: None,
+            tables: BTreeMap::new(),
             unknown: Mapping::new(),
         }
     }
@@ -50,6 +55,15 @@ pub struct WindowState {
     pub y: f32,
     #[serde(default)]
     pub maximized: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct TableLayout {
+    /// 拖动调整过的列宽，按列的 key；没有调整过的列用默认宽度
+    pub widths: BTreeMap<String, f32>,
+    /// 隐藏的列
+    pub hidden: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,5 +98,17 @@ mod tests {
         let state: AppState = serde_yaml_ng::from_str("running: false\nfuture-key: 1\n").unwrap();
         assert!(!state.running);
         assert_eq!(state.unknown.len(), 1);
+    }
+
+    #[test]
+    fn table_layouts_round_trip() {
+        let text = "tables:\n  connections:\n    widths:\n      host: 320.0\n    hidden: [process]\n  rules: {}\n";
+        let state: AppState = serde_yaml_ng::from_str(text).unwrap();
+        let connections = &state.tables["connections"];
+        assert_eq!(connections.widths["host"], 320.);
+        assert!(connections.hidden.contains("process"));
+        assert_eq!(state.tables["rules"], TableLayout::default());
+        let again: AppState = serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&state).unwrap()).unwrap();
+        assert_eq!(again, state);
     }
 }

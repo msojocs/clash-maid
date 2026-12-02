@@ -1,14 +1,15 @@
 //! 规则页的数据（docs/06-ui.md §4）：当前配置的规则和规则集，以及标签页、搜索、列宽这些界面状态。
 //! 进入页面时拉取；页面开着时，内核启动、重启或重载完成后重新拉取。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use cg_core::core::manager::{CoreState, RunState};
 use cg_core::{AppCore, ErrorKind};
 use cg_mihomo::{Rule, RuleProvider};
-use gpui_kit::{App, AppContext as _, Context, Entity, Pixels, SharedString, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
+use super::columns::TableColumns;
 use crate::app::notify;
 use crate::models::Live;
 
@@ -28,8 +29,7 @@ pub struct RulesModel {
     query: String,
     /// 筛选之后的规则在 `rules` 里的位置
     rows: Vec<usize>,
-    /// 拖动调整过的列宽，按列的 key
-    widths: HashMap<SharedString, Pixels>,
+    columns: TableColumns,
     /// 至少拉取成功过一次
     loaded: bool,
     /// 每次拉取的编号，只接受最新一次的结果
@@ -56,7 +56,7 @@ impl RulesModel {
                 tab: Tab::default(),
                 query: String::new(),
                 rows: Vec::new(),
-                widths: HashMap::new(),
+                columns: TableColumns::load(core, "rules"),
                 loaded: false,
                 fetch_id: 0,
                 fetching: false,
@@ -123,12 +123,14 @@ impl RulesModel {
         self.rearrange(cx);
     }
 
-    pub fn width(&self, key: &str) -> Option<Pixels> {
-        self.widths.get(key).copied()
+    pub fn columns(&self) -> &TableColumns {
+        &self.columns
     }
 
-    pub fn set_widths(&mut self, widths: impl IntoIterator<Item = (SharedString, Pixels)>) {
-        self.widths.extend(widths);
+    /// 修改列宽，之后通知页面
+    pub fn update_columns(&mut self, f: impl FnOnce(&mut TableColumns), cx: &mut Context<Self>) {
+        f(&mut self.columns);
+        cx.notify();
     }
 
     /// 页面打开时调用，与 [`Self::release`] 成对

@@ -10,18 +10,21 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
+    Anchor, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, px,
 };
 use rust_i18n::t;
 
 use super::common::{empty, not_running};
+use crate::app::columns::TableColumns;
 use crate::app::connections::{self, ConnectionsModel, Sort, SortKey, Tab};
 use crate::app::{self};
 use crate::command::Command;
@@ -84,6 +87,11 @@ fn columns(tab: Tab) -> &'static [Col] {
     }
 }
 
+/// 标签页的列去掉隐藏的
+fn visible_columns(tab: Tab, layout: &TableColumns) -> Vec<Col> {
+    columns(tab).iter().copied().filter(|col| !col.can_hide() || !layout.is_hidden(col.key())).collect()
+}
+
 impl Col {
     fn key(self) -> &'static str {
         match self {
@@ -118,6 +126,11 @@ impl Col {
             Col::Destination => 130.,
             Col::Close => 44.,
         }
+    }
+
+    /// 主机和关闭按钮总是显示
+    fn can_hide(self) -> bool {
+        !matches!(self, Col::Host | Col::Close)
     }
 
     fn sort_key(self) -> Option<SortKey> {
@@ -196,15 +209,15 @@ fn local_time(time: DateTime<Utc>, format: &str) -> String {
 struct ConnectionsTable {
     model: Entity<ConnectionsModel>,
     page: WeakEntity<ConnectionsPage>,
-    /// 当前的列跟着这个标签页
-    tab: Tab,
+    /// 当前标签页显示的列
+    cols: Vec<Col>,
     /// 详情里打开的连接
     selected: Option<String>,
 }
 
 impl ConnectionsTable {
-    fn cols(&self) -> &'static [Col] {
-        columns(self.tab)
+    fn cols(&self) -> &[Col] {
+        &self.cols
     }
 
     fn entry(&self, row_ix: usize, cx: &App) -> Option<Arc<ConnectionEntry>> {
@@ -224,7 +237,7 @@ impl TableDelegate for ConnectionsTable {
     fn column(&self, col_ix: usize, cx: &App) -> Column {
         let col = self.cols()[col_ix];
         let model = self.model.read(cx);
-        let width = model.width(col.key()).unwrap_or(px(col.width()));
+        let width = model.columns().width(col.key()).unwrap_or(px(col.width()));
         let column = Column::new(col.key(), col.title()).width(width).movable(false);
         let column = match col.sort_key() {
             Some(key) => match model.sort() {
@@ -317,11 +330,11 @@ impl ConnectionsPage {
         model.update(cx, |model, cx| model.acquire(cx));
         cx.on_release(|this, cx| this.model.update(cx, |model, _| model.release())).detach();
 
-        let (tab, query) = {
+        let (cols, query) = {
             let model = model.read(cx);
-            (model.tab(), model.query().to_owned())
+            (visible_columns(model.tab(), model.columns()), model.query().to_owned())
         };
-        let delegate = ConnectionsTable { model: model.clone(), page: cx.weak_entity(), tab, selected: None };
+        let delegate = ConnectionsTable { model: model.clone(), page: cx.weak_entity(), cols, selected: None };
         let table = cx.new(|cx| TableState::new(delegate, window, cx).col_movable(false).row_selectable(false));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("connections.search")).default_value(query));
@@ -332,8 +345,8 @@ impl ConnectionsPage {
                 if let TableEvent::ColumnWidthsChanged(widths) = event {
                     let cols = table.read(cx).delegate().cols();
                     let widths: Vec<_> =
-                        cols.iter().zip(widths).map(|(col, width)| (SharedString::from(col.key()), *width)).collect();
-                    this.model.update(cx, |model, _| model.set_widths(widths));
+                        cols.iter().zip(widths).map(|(col, width)| (col.key(), *width, px(col.width()))).collect();
+                    this.model.update(cx, |model, cx| model.update_columns(|columns| columns.set_widths(widths), cx));
                 }
             }),
             cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
@@ -346,17 +359,72 @@ impl ConnectionsPage {
         Self { model, table, search, _subscriptions: subscriptions }
     }
 
-    /// 连接每秒更新一次；换了标签页时换一套列
+    /// 连接每秒更新一次
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let tab = self.model.read(cx).tab();
+        self.sync_columns(false, cx);
+        cx.notify();
+    }
+
+    /// 换了标签页、显示或隐藏了列时换一套列；`force` 用于列宽变了的时候
+    fn sync_columns(&mut self, force: bool, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let cols = visible_columns(model.tab(), model.columns());
         self.table.update(cx, |table, cx| {
-            if table.delegate().tab != tab {
-                table.delegate_mut().tab = tab;
+            if force || table.delegate().cols != cols {
+                table.delegate_mut().cols = cols;
                 table.refresh(cx);
             }
             cx.notify();
         });
-        cx.notify();
+    }
+
+    fn toggle_column(&mut self, col: Col, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            let hide = !model.columns().is_hidden(col.key());
+            // 排序的列藏起来就看不出是按什么排的了
+            if hide && col.sort_key().is_some_and(|key| model.sort().is_some_and(|sort| sort.key == key)) {
+                model.set_sort(None, cx);
+            }
+            model.update_columns(|columns| columns.set_hidden(col.key(), hide), cx);
+        });
+        self.sync_columns(false, cx);
+    }
+
+    fn reset_columns(&mut self, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| model.update_columns(TableColumns::reset, cx));
+        self.sync_columns(true, cx);
+    }
+
+    /// 选择显示哪些列，恢复默认的列宽
+    fn columns_menu(&self, tab: Tab, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.weak_entity();
+        let model = self.model.clone();
+        Button::new("columns")
+            .small()
+            .ghost()
+            .icon(Icon::from(Lucide::Columns3Cog))
+            .tooltip(SharedString::from(t!("connections.columns")))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                let layout = model.read(cx).columns();
+                let is_default = layout.is_default();
+                let menu = columns(tab).iter().filter(|col| col.can_hide()).fold(menu, |menu, &col| {
+                    let page = page.clone();
+                    menu.item(PopupMenuItem::new(col.title()).checked(!layout.is_hidden(col.key())).on_click(
+                        move |_, _, cx| {
+                            let _ = page.update(cx, |page, cx| page.toggle_column(col, cx));
+                        },
+                    ))
+                });
+                let page = page.clone();
+                menu.separator().item(
+                    PopupMenuItem::new(SharedString::from(t!("connections.reset_columns")))
+                        .icon(Icon::from(Lucide::RotateCcw))
+                        .disabled(is_default)
+                        .on_click(move |_, _, cx| {
+                            let _ = page.update(cx, |page, cx| page.reset_columns(cx));
+                        }),
+                )
+            })
     }
 
     fn open_detail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -431,6 +499,7 @@ impl ConnectionsPage {
             )
             .child(div().flex_1())
             .children(totals)
+            .child(self.columns_menu(tab, cx))
             .when(tab == Tab::Active, |this| {
                 this.child(
                     Button::new("close-all")

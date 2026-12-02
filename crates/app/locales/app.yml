@@ -860,6 +860,12 @@ connections:
   no_match:
     en: No matching connections
     zh-CN: 没有匹配的连接
+  columns:
+    en: Columns
+    zh-CN: 列
+  reset_columns:
+    en: Reset columns
+    zh-CN: 恢复默认的列
   col:
     host:
       en: Host

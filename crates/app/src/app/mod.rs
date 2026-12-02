@@ -1,5 +1,6 @@
 //! 应用层：全局状态、启动流程、命令的执行（docs/06-ui.md §1、§6）
 
+pub mod columns;
 pub mod connections;
 pub mod cvr_import;
 pub mod effects;

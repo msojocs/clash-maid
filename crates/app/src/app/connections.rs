@@ -2,13 +2,14 @@
 //! 放在全局，切换页面后还在；只在有页面查看时订阅。
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use cg_core::AppCore;
 use cg_core::streams::{ConnectionEntry, ConnectionsView};
 use chrono::{DateTime, Utc};
-use gpui_kit::{App, AppContext as _, Context, Entity, Pixels, SharedString, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+
+use super::columns::TableColumns;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -44,8 +45,7 @@ pub struct ConnectionsModel {
     sort: Option<Sort>,
     /// 当前标签页筛选、排序之后的连接
     rows: Vec<Arc<ConnectionEntry>>,
-    /// 拖动调整过的列宽，按列的 key
-    widths: HashMap<SharedString, Pixels>,
+    columns: TableColumns,
     viewers: usize,
     /// 持有连接订阅，drop 时释放
     pump: Option<Task<()>>,
@@ -60,7 +60,7 @@ impl ConnectionsModel {
             query: String::new(),
             sort: None,
             rows: Vec::new(),
-            widths: HashMap::new(),
+            columns: TableColumns::load(core, "connections"),
             viewers: 0,
             pump: None,
         })
@@ -112,12 +112,14 @@ impl ConnectionsModel {
         self.rearrange(cx);
     }
 
-    pub fn width(&self, key: &str) -> Option<Pixels> {
-        self.widths.get(key).copied()
+    pub fn columns(&self) -> &TableColumns {
+        &self.columns
     }
 
-    pub fn set_widths(&mut self, widths: impl IntoIterator<Item = (SharedString, Pixels)>) {
-        self.widths.extend(widths);
+    /// 修改列宽或列的显隐，之后通知页面
+    pub fn update_columns(&mut self, f: impl FnOnce(&mut TableColumns), cx: &mut Context<Self>) {
+        f(&mut self.columns);
+        cx.notify();
     }
 
     /// 页面打开时调用，与 [`Self::release`] 成对

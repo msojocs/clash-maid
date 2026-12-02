@@ -112,7 +112,7 @@ impl TableDelegate for RulesTable {
 
     fn column(&self, col_ix: usize, cx: &App) -> Column {
         let col = COLS[col_ix];
-        let width = self.model.read(cx).width(col.key()).unwrap_or(px(col.width()));
+        let width = self.model.read(cx).columns().width(col.key()).unwrap_or(px(col.width()));
         let column = Column::new(col.key(), col.title()).width(width).movable(false);
         match col {
             Col::Enabled => column.resizable(false).text_center(),
@@ -190,9 +190,8 @@ impl RulesPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.subscribe(&table, |this, _, event: &TableEvent, cx| {
                 if let TableEvent::ColumnWidthsChanged(widths) = event {
-                    let widths: Vec<_> =
-                        COLS.iter().zip(widths).map(|(col, width)| (SharedString::from(col.key()), *width)).collect();
-                    this.model.update(cx, |model, _| model.set_widths(widths));
+                    let widths = COLS.iter().zip(widths).map(|(col, width)| (col.key(), *width, px(col.width())));
+                    this.model.update(cx, |model, cx| model.update_columns(|columns| columns.set_widths(widths), cx));
                 }
             }),
             cx.subscribe(&search, |this, search, event: &InputEvent, cx| {

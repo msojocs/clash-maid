@@ -49,6 +49,7 @@ gpui_kit::assets::icon_assets!(
         Wrench,
         RotateCcw,
         Keyboard,
+        Columns3Cog,
     ]
 );
 
@@ -68,5 +69,48 @@ impl AssetSource for AppAssets {
         paths.sort();
         paths.dedup();
         Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use gpui_kit::assets::IconName;
+
+    use super::*;
+
+    fn sources(dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    /// 代码里用到的图标都打包了，否则运行时显示空白
+    #[test]
+    fn used_icons_are_bundled() {
+        let mut texts = Vec::new();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut texts);
+        let mut missing = Vec::new();
+        for text in &texts {
+            for part in text.split("Lucide::").skip(1) {
+                let name: String = part.chars().take_while(char::is_ascii_alphanumeric).collect();
+                // 这里的字符串本身
+                if name.is_empty() {
+                    continue;
+                }
+                let icon = IconName::ALL.iter().find(|icon| format!("{icon:?}") == name);
+                let bundled = icon.is_some_and(|icon| AppAssets.load(&icon.path()).ok().flatten().is_some());
+                if !bundled && !missing.contains(&name) {
+                    missing.push(name);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }
