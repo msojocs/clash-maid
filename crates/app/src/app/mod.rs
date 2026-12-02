@@ -5,14 +5,15 @@ pub mod notify;
 pub mod tray_ctl;
 pub mod window;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use cg_config::settings::{EnvType, Page};
 use cg_config::{AppSettings, ClashBase, Uid};
-use cg_core::AppCore;
 use cg_core::events::CoreEvent;
-use cg_core::profiles::{ImportOptions, UpdateOptions};
+use cg_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
 use cg_core::settings::Timing;
+use cg_core::{AppCore, CoreTask};
 use cg_mihomo::TunnelMode;
 use cg_platform::install::Install;
 use gpui_kit::component::WindowExt as _;
@@ -283,6 +284,16 @@ pub fn update_all_profiles(cx: &mut App) {
 /// 导入订阅链接，返回的任务在导入结束（无论成败）时完成
 pub fn import_url(url: String, name: Option<String>, cx: &mut App) -> Task<()> {
     let task = core(cx).profiles().import_url(url, ImportOptions { name, ..Default::default() });
+    report_import(task, cx)
+}
+
+/// 复制本地文件导入为本地订阅，返回的任务在导入结束（无论成败）时完成
+pub fn import_file(path: PathBuf, cx: &mut App) -> Task<()> {
+    let task = core(cx).profiles().import_file(path, ImportOptions::default());
+    report_import(task, cx)
+}
+
+fn report_import(task: CoreTask<ImportOutcome>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| match result {

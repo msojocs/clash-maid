@@ -1,5 +1,7 @@
-//! 订阅页：导入、切换、更新、删除订阅（docs/06-ui.md §4.3）
+//! 订阅页：导入、切换、更新、删除订阅（docs/06-ui.md §4.3）。
+//! 本地文件可以从文件对话框选择，也可以拖到页面上。
 
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use cg_config::Uid;
@@ -19,8 +21,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 
@@ -29,7 +32,7 @@ use crate::fmt;
 
 pub struct ProfilesPage {
     url: Entity<InputState>,
-    /// 正在进行的导入，完成前导入按钮显示加载状态
+    /// 正在进行的导入（链接或文件），完成前导入按钮显示加载状态
     importing: Option<Task<()>>,
     creating: bool,
     _subscriptions: Vec<Subscription>,
@@ -75,6 +78,53 @@ impl ProfilesPage {
         cx.notify();
     }
 
+    /// 只在用户点击时读取剪贴板
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        self.url.update(cx, |input, cx| {
+            input.set_value(text.trim().to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t!("profiles.import").into()),
+        });
+        cx.spawn(async move |this, cx| match picked.await {
+            Ok(Ok(Some(paths))) => {
+                let _ = this.update(cx, |this, cx| this.import_files(paths, cx));
+            }
+            // Linux 上没有可用的文件选择门户时会失败
+            Ok(Err(e)) => {
+                tracing::warn!("file dialog failed: {e:#}");
+                cx.update(|cx| notify::warning(t!("profiles.file_dialog_failed"), cx));
+            }
+            _ => {}
+        })
+        .detach();
+    }
+
+    fn import_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.importing.is_some() || paths.is_empty() {
+            return;
+        }
+        let tasks: Vec<Task<()>> = paths.into_iter().map(|path| app::import_file(path, cx)).collect();
+        self.importing = Some(cx.spawn(async move |this, cx| {
+            futures::future::join_all(tasks).await;
+            let _ = this.update(cx, |this, cx| {
+                this.importing = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn create_local(&mut self, cx: &mut Context<Self>) {
         if self.creating {
             return;
@@ -105,10 +155,20 @@ impl ProfilesPage {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.url).small().prefix(Icon::from(Lucide::Link).small()).cleanable(true)),
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.url)
+                        .small()
+                        .prefix(Icon::from(Lucide::Link).small())
+                        .suffix(
+                            Button::new("paste")
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::from(Lucide::ClipboardPaste))
+                                .tooltip(SharedString::from(t!("profiles.paste")))
+                                .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
+                        )
+                        .cleanable(true),
+                ),
             )
             .child(
                 Button::new("import")
@@ -119,6 +179,15 @@ impl ProfilesPage {
                     .loading(importing)
                     .disabled(importing)
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+            )
+            .child(
+                Button::new("import-file")
+                    .small()
+                    .ghost()
+                    .icon(Icon::from(Lucide::FileUp))
+                    .label(SharedString::from(t!("profiles.import_file")))
+                    .disabled(importing)
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
             )
             .child(
                 Button::new("new-local")
@@ -185,7 +254,19 @@ impl Render for ProfilesPage {
                 .into_any_element()
         };
 
-        v_flex().size_full().child(self.render_header(cx)).child(div().flex_1().min_h_0().child(body))
+        v_flex()
+            .id("profiles-page")
+            .size_full()
+            .child(self.render_header(cx))
+            .child(div().flex_1().min_h_0().child(body))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let paths = paths.paths().iter().filter(|p| is_yaml(p)).cloned().collect::<Vec<_>>();
+                if paths.is_empty() {
+                    notify::warning(t!("profiles.drop_yaml_only"), cx);
+                }
+                this.import_files(paths, cx);
+            }))
     }
 }
 
@@ -310,6 +391,12 @@ fn render_card(
         .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(source.unwrap_or_default()))
         .when_some(usage, |this, usage| this.child(div().text_xs().text_color(theme.muted_foreground).child(usage)))
         .child(h_flex().justify_between().text_xs().text_color(theme.muted_foreground).child(state).child(actions))
+}
+
+fn is_yaml(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("yaml") || e.eq_ignore_ascii_case("yml"))
 }
 
 fn confirm_delete(uid: Uid, name: String, window: &mut Window, cx: &mut App) {

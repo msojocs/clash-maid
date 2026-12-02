@@ -144,7 +144,7 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 | 入口 | 行为 |
 | --- | --- |
 | 订阅页的 URL 输入框 | 粘贴后回车导入。提供“从剪贴板粘贴”按钮，但**不会在后台自动读取剪贴板** |
-| 文件 | 通过 `rfd` 打开文件对话框，也可以把 `.yaml` / `.yml` 文件拖到窗口上（GPUI 的 `on_drop::<ExternalPaths>`）。都作为 local 项导入 |
+| 文件 | 通过 GPUI 的 `prompt_for_paths` 打开文件对话框（可多选），也可以把 `.yaml` / `.yml` 文件拖到窗口上（GPUI 的 `on_drop::<ExternalPaths>`）。都作为 local 项导入 |
 | deep link | `clash://install-config?url=<编码后的 URL>&name=<名称>`，以及等价的 `clash-gpui://install-config?...` |
 | 托盘 / 主页 | “更新当前订阅”“更新全部订阅” |
 

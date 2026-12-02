@@ -260,6 +260,18 @@ profiles:
   import:
     en: Import
     zh-CN: 导入
+  paste:
+    en: Paste from clipboard
+    zh-CN: 从剪贴板粘贴
+  import_file:
+    en: Import File
+    zh-CN: 导入文件
+  file_dialog_failed:
+    en: Cannot open the file dialog. Drag the file onto this page instead.
+    zh-CN: 无法打开文件对话框，可以把文件拖到此页面导入。
+  drop_yaml_only:
+    en: Only .yaml and .yml files can be imported
+    zh-CN: 只能导入 .yaml 或 .yml 文件
   new_local:
     en: New Local
     zh-CN: 新建本地
@@ -297,8 +309,8 @@ profiles:
     en: No profiles yet
     zh-CN: 还没有订阅
   empty_desc:
-    en: Paste a subscription URL above to import one.
-    zh-CN: 在上方粘贴订阅链接导入。
+    en: Paste a subscription URL above, or drop a .yaml file here.
+    zh-CN: 在上方粘贴订阅链接，或者把 .yaml 文件拖到这里。
   updated_ago:
     en: "Updated %{ago}"
     zh-CN: "%{ago}更新"

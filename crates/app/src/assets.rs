@@ -25,6 +25,8 @@ gpui_kit::assets::icon_assets!(
         LocateFixed,
         Package,
         HeartPulse,
+        FileUp,
+        ClipboardPaste,
     ]
 );
 

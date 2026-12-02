@@ -83,7 +83,7 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 | 托盘 | Windows：`tray-icon`（含 muda 菜单）；Linux：`ksni`（StatusNotifierItem over D-Bus） | Linux 不引入 GTK，见 [07-platform.md](07-platform.md#1-托盘) |
 | 全局快捷键 | `global-hotkey` | Windows 与 Linux X11 可用；Wayland 后续走 xdg-desktop-portal GlobalShortcuts（`ashpd`） |
 | 单实例 | 标准库文件锁 + tokio | 本地 socket / 命名管道，见 [07-platform.md](07-platform.md#62-主实例选举与通信) |
-| 文件对话框 | `rfd`（Linux 开 `xdg-portal` 特性） | |
+| 文件对话框 | GPUI 内置 `cx.prompt_for_paths` | Linux 走 xdg-desktop-portal，Windows 是系统对话框；不再引入 `rfd` |
 | 系统通知 | GPUI 内置 `cx.show_system_notification` | Windows 需要先 `cx.set_app_identity` |
 | 特权服务 | `windows-service`（SCM）、systemd unit | 见 [03-service.md](03-service.md) |
 | 凭据 | `keyring`（Windows Credential Manager / Secret Service） | 存 WebDAV 密码等；不可用时退回到 AES-GCM 加密文件 |
