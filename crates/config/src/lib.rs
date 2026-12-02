@@ -14,6 +14,7 @@ pub mod paths;
 pub mod profile;
 pub mod rule;
 pub mod settings;
+pub mod share_uri;
 pub mod state;
 pub mod store;
 pub mod subscription;

@@ -207,7 +207,19 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 
 ### 7.3 分享链接解析
 
-在 `cg-config::share_uri` 中实现，依据各协议的分享链接格式和 mihomo 的节点字段文档自行编写。支持 `ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`（`hy2`）、`tuic`、`wireguard`、`anytls`、`socks5`、`http(s)`，输出 mihomo 的 proxy Mapping。测试用例同样自行编写（[08-roadmap.md](08-roadmap.md#21-单元测试)）。
+在 `cg-config::share_uri` 中实现，依据各协议的分享链接格式和 mihomo 的节点字段文档自行编写。支持 `ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`（`hy2`）、`tuic`、`wireguard`（`wg`）、`anytls`、`socks5`（`socks`）、`http(s)`，输出 mihomo 的 proxy Mapping。测试用例同样自行编写（[08-roadmap.md](08-roadmap.md#21-单元测试)）。
+
+- `parse` 解析一条，`parse_lines` 每行一条；`is_link` 用来区分粘贴的是链接还是 YAML。
+- 字段顺序固定为 `name`、`type`、`server`、`port`，然后是各协议的字段。没有名字时用 `地址:端口`。
+- 参数值做百分号解码，但不把 `+` 当作空格，因为密码和密钥中常有 `+`。base64 接受标准和 URL 安全两种字母表，填充可有可无。
+- 各协议的要点：
+  - `ss`：方法和密码可以是 base64 或明文（2022 系列常用明文），也支持整体 base64 的旧格式；`plugin` 参数转换为 obfs、v2ray-plugin、shadow-tls 的 `plugin-opts`。
+  - `vmess`：常见的是 base64 的 JSON，字段可能是字符串也可能是数字；也支持与 vless 相同的 URL 写法。开启 TLS 而没有写 `sni` 时，用伪装域名作为 `servername`。
+  - `vless` / `trojan` / `vmess`：传输层支持 ws、httpupgrade、h2（xray 的 `type=http`）、grpc，以及 tcp 的 http 伪装；`pbk`、`sid` 转换为 `reality-opts`。
+  - `hysteria2`：端口可以是 `443,20000-30000` 这样的范围，写入 `ports`；省略端口时为 443。
+  - `tuic`：`uuid:password` 是 v5，只有一段时作为 v4 的 `token`。
+  - `wireguard`：`address` 中的 IPv4 和 IPv6 去掉前缀长度后分别写入 `ip`、`ipv6`；`reserved` 都是数字时写成列表。
+- 不认识的参数忽略。字段取值是否合法交给内核校验；mihomo 不支持的传输层原样写入，由内核报错。
 
 ## 8. 订阅卡片展示
 
