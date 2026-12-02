@@ -1258,8 +1258,8 @@ settings:
       en: Follow system
       zh-CN: 跟随系统
     theme:
-      en: Theme
-      zh-CN: 主题
+      en: Color mode
+      zh-CN: 主题模式
     theme_system:
       en: Follow system
       zh-CN: 跟随系统
@@ -1718,6 +1718,39 @@ settings:
     title:
       en: Appearance
       zh-CN: 外观
+    light_theme:
+      en: Light theme
+      zh-CN: 浅色主题
+    dark_theme:
+      en: Dark theme
+      zh-CN: 深色主题
+    theme_builtin:
+      en: Built-in
+      zh-CN: 内置
+    accent:
+      en: Accent color
+      zh-CN: 强调色
+    accent_desc:
+      en: Replaces the theme's primary color on buttons, switches, selections and focus rings
+      zh-CN: 替换主题的主色，用在按钮、开关、选中项和焦点框上
+    accent_theme:
+      en: From theme
+      zh-CN: 跟随主题
+    accent_reset:
+      en: Use the theme's color
+      zh-CN: 恢复主题的颜色
+    themes_dir:
+      en: Custom themes
+      zh-CN: 自定义主题
+    themes_dir_desc:
+      en: Put theme files in GPUI Kit's JSON format in this folder; changes are loaded automatically
+      zh-CN: 把 GPUI Kit 格式的主题 JSON 文件放进这个目录，修改后自动加载
+    open_themes_dir:
+      en: Open folder
+      zh-CN: 打开目录
+    themes_failed:
+      en: "Could not load: %{files}"
+      zh-CN: 无法加载：%{files}
     proxy_columns:
       en: Proxy cards per row
       zh-CN: 代理页每行卡片数

@@ -57,6 +57,7 @@ impl AppPaths {
             &self.mihomo_home(),
             &self.cores_dir(),
             &self.icons_dir(),
+            &self.themes_dir(),
             &self.logs_dir(),
             &self.backups_dir(),
         ] {
@@ -126,6 +127,11 @@ impl AppPaths {
 
     pub fn icons_dir(&self) -> PathBuf {
         self.data.join("icons")
+    }
+
+    /// 自定义主题，GPUI Kit 的主题 JSON
+    pub fn themes_dir(&self) -> PathBuf {
+        self.data.join("themes")
     }
 
     pub fn logs_dir(&self) -> PathBuf {

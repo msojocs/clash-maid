@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use cg_config::base::LINUX_ONLY_PORTS;
 use cg_config::enhance::DnsOverrideState;
 use cg_config::settings::{
-    CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, LogLevel, Page, PortSwitches,
-    Theme, TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
+    CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, GeneralSettings, LogLevel,
+    Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
 };
 use cg_config::{AppSettings, ClashBase, DnsConfig};
 use cg_core::core::manager::CoreState;
@@ -21,6 +21,7 @@ use cg_core::sysproxy::PORT_PLACEHOLDER;
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::progress::Progress;
@@ -28,9 +29,11 @@ use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
 };
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, ThemeMode, ThemeRegistry, WindowExt as _, h_flex,
+};
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    App, AppContext as _, ClipboardItem, Context, Entity, Hsla, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
@@ -41,7 +44,7 @@ use super::text_dialog::TextDialog;
 use crate::app::hotkeys::{self, Hotkeys, Unavailable};
 use crate::app::{self, notify};
 use crate::command::Command;
-use crate::{fmt, i18n, models};
+use crate::{fmt, i18n, models, theme};
 
 const THEMES: &[(Theme, &str)] = &[
     (Theme::System, "settings.general.theme_system"),
@@ -143,6 +146,8 @@ pub struct SettingsPage {
     lan: Option<(Instant, Vec<Ipv4Addr>)>,
     /// 设置组件的状态，用来知道显示的是哪一页
     state: Entity<SettingsState>,
+    /// 强调色的取色器
+    accent: Entity<ColorPickerState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -150,8 +155,25 @@ impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
         let state = cx.new(|cx| SettingsState::new(window, cx));
+        let accent_color = theme::parse_accent(models::settings(cx).general.accent_color.as_deref());
+        let accent = cx.new(|cx| {
+            let state = ColorPickerState::new(window, cx);
+            match accent_color {
+                Some(color) => state.default_value(color),
+                None => state,
+            }
+        });
         let subscriptions = vec![
             cx.observe(&models.settings, |_, _, cx| cx.notify()),
+            cx.observe_in(&models.settings, window, |this, _, window, cx| this.sync_accent(window, cx)),
+            cx.subscribe(&accent, |_, _, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(color) = event;
+                let text = color.map(theme::accent_text);
+                // 拖动滑块时连续变化
+                models::update_settings(cx, Timing::Debounced, move |s| s.general.accent_color = text.clone());
+            }),
+            // 主题目录里的文件变了
+            cx.observe_global::<ThemeRegistry>(|_, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
             cx.observe(&models.dns, |_, _, cx| cx.notify()),
             cx.observe(&models.runtime, |_, _, cx| cx.notify()),
@@ -172,7 +194,20 @@ impl SettingsPage {
             }),
         ];
         cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
-        Self { geo: None, lan: None, state, _subscriptions: subscriptions }
+        Self { geo: None, lan: None, state, accent, _subscriptions: subscriptions }
+    }
+
+    /// 设置在别处改了（恢复主题的颜色、重置设置、导入）时更新取色器
+    fn sync_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = theme::parse_accent(models::settings(cx).general.accent_color.as_deref());
+        let shown = self.accent.read(cx).value();
+        if shown.map(theme::accent_text) == wanted.map(theme::accent_text) {
+            return;
+        }
+        self.accent.update(cx, |state, cx| match wanted {
+            Some(color) => state.set_value(color, window, cx),
+            None => state.clear_value(window, cx),
+        });
     }
 
     fn lan_addresses(&mut self, cx: &App) -> Vec<Ipv4Addr> {
@@ -219,7 +254,7 @@ impl Render for SettingsPage {
             network_page(&lan, cx),
             core_page(cx),
             dns_page(cx),
-            appearance_page(),
+            appearance_page(&self.accent, cx),
             tray_page(),
             hotkeys_page(cx),
             advanced_page(cx),
@@ -1129,7 +1164,7 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
     })
 }
 
-fn appearance_page() -> SettingPage {
+fn appearance_page(accent: &Entity<ColorPickerState>, cx: &App) -> SettingPage {
     let mut columns = vec![(SharedString::from("0"), SharedString::from(t!("settings.appearance.proxy_columns_auto")))];
     columns.extend(
         (1..=super::proxies::MAX_COLUMNS)
@@ -1144,12 +1179,35 @@ fn appearance_page() -> SettingPage {
             }
         },
     );
-    SettingPage::new(t!("settings.appearance.title").into_owned()).icon(Icon::from(Lucide::Palette)).group(
+    let mut themes_desc = t!("settings.appearance.themes_dir_desc").into_owned();
+    let failed: Vec<_> = ThemeRegistry::global(cx)
+        .failed_files()
+        .iter()
+        .filter_map(|f| f.path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    if !failed.is_empty() {
+        themes_desc.push('\n');
+        themes_desc.push_str(&t!("settings.appearance.themes_failed", files = failed.join(", ")));
+    }
+    SettingPage::new(t!("settings.appearance.title").into_owned()).icon(Icon::from(Lucide::Palette)).groups([
         SettingGroup::new().items([
             SettingItem::new(
                 t!("settings.general.theme").into_owned(),
                 choice(THEMES, |s| s.general.theme, |s, v| s.general.theme = v),
             ),
+            SettingItem::new(t!("settings.appearance.light_theme").into_owned(), theme_choice(ThemeMode::Light, cx)),
+            SettingItem::new(t!("settings.appearance.dark_theme").into_owned(), theme_choice(ThemeMode::Dark, cx)),
+            SettingItem::new(t!("settings.appearance.accent").into_owned(), accent_field(accent))
+                .description(t!("settings.appearance.accent_desc").into_owned()),
+            SettingItem::new(
+                t!("settings.appearance.themes_dir").into_owned(),
+                button_field("themes-dir", Lucide::FolderOpen, "settings.appearance.open_themes_dir", |_, cx| {
+                    open_dir(&app::core(cx).paths().themes_dir(), cx)
+                }),
+            )
+            .description(themes_desc),
+        ]),
+        SettingGroup::new().items([
             SettingItem::new(t!("settings.appearance.proxy_columns").into_owned(), proxy_columns),
             SettingItem::new(
                 t!("settings.appearance.traffic_graph").into_owned(),
@@ -1162,7 +1220,86 @@ fn appearance_page() -> SettingPage {
             )
             .description(t!("settings.appearance.show_memory_desc").into_owned()),
         ]),
+    ])
+}
+
+/// 浅色或深色模式用的主题，选项是主题目录里加载到的主题加上内置的
+fn theme_choice(mode: ThemeMode, cx: &App) -> SettingField<SharedString> {
+    fn slot(general: &mut GeneralSettings, mode: ThemeMode) -> &mut Option<String> {
+        if mode.is_dark() { &mut general.dark_theme } else { &mut general.light_theme }
+    }
+    let registry = ThemeRegistry::global(cx);
+    let builtin = theme::selected(registry, None, mode).name.clone();
+    let items = theme::choices(registry, mode)
+        .iter()
+        .map(|t| {
+            let label = if t.name == builtin {
+                SharedString::from(t!("settings.appearance.theme_builtin"))
+            } else {
+                t.name.clone()
+            };
+            (t.name.clone(), label)
+        })
+        .collect();
+    SettingField::dropdown(
+        items,
+        move |cx| {
+            let mut general = models::settings(cx).general.clone();
+            theme::selected(ThemeRegistry::global(cx), slot(&mut general, mode).as_deref(), mode).name.clone()
+        },
+        move |name, cx| {
+            let name = name.to_string();
+            models::update_settings(cx, Timing::Immediate, move |s| *slot(&mut s.general, mode) = Some(name.clone()));
+        },
     )
+}
+
+/// 取色器和“恢复主题的颜色”
+fn accent_field(state: &Entity<ColorPickerState>) -> SettingField<SharedString> {
+    let state = state.clone();
+    SettingField::render(move |options, _, cx| {
+        let custom = models::settings(cx).general.accent_color.is_some();
+        h_flex()
+            .gap_2()
+            .child(
+                ColorSelect::new(&state)
+                    .small()
+                    .w_32()
+                    .featured_colors(featured_accents())
+                    .placeholder(SharedString::from(t!("settings.appearance.accent_theme"))),
+            )
+            .child(
+                Button::new("accent-reset")
+                    .xsmall()
+                    .ghost()
+                    .icon(Icon::from(Lucide::RotateCcw))
+                    .tooltip(SharedString::from(t!("settings.appearance.accent_reset")))
+                    .disabled(!custom || options.is_disabled())
+                    .on_click(|_, _, cx| {
+                        models::update_settings(cx, Timing::Immediate, |s| s.general.accent_color = None)
+                    }),
+            )
+    })
+}
+
+fn featured_accents() -> Vec<Hsla> {
+    use gpui_kit::component::{
+        amber_500, blue_600, cyan_600, emerald_600, indigo_600, orange_500, pink_600, rose_600, sky_500, teal_600,
+        violet_600,
+    };
+    vec![
+        blue_600(),
+        sky_500(),
+        indigo_600(),
+        violet_600(),
+        pink_600(),
+        rose_600(),
+        orange_500(),
+        amber_500(),
+        emerald_600(),
+        teal_600(),
+        cyan_600(),
+    ]
 }
 
 fn advanced_page(cx: &App) -> SettingPage {

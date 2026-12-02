@@ -121,6 +121,11 @@ pub struct GeneralSettings {
     pub language: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub theme: Theme,
+    /// 浅色、深色模式各用的主题（GPUI Kit 主题的名字），`None` 或找不到时用内置主题
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+    /// 强调色 `#RRGGBB`，替换主题的主色
+    pub accent_color: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub start_page: Page,
     pub silent_start: bool,
@@ -140,6 +145,9 @@ impl Default for GeneralSettings {
         Self {
             language: None,
             theme: Theme::default(),
+            light_theme: None,
+            dark_theme: None,
+            accent_color: None,
             start_page: Page::default(),
             silent_start: false,
             autostart: false,
@@ -155,6 +163,9 @@ effects_table! {
     GeneralSettings {
         language => [LANGUAGE, TRAY],
         theme => [THEME],
+        light_theme => [THEME],
+        dark_theme => [THEME],
+        accent_color => [THEME],
         start_page => [],
         silent_start => [],
         autostart => [AUTOSTART],

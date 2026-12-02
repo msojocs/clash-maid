@@ -1,6 +1,7 @@
 //! 界面负责的设置副作用（docs/04-config.md §5）：开机自启、语言、主题、托盘
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use cg_config::settings::Theme as ThemeSetting;
@@ -9,11 +10,11 @@ use cg_core::settings::EffectHandler;
 use cg_core::{CoreError, ErrorKind};
 use futures::future::BoxFuture;
 use gpui_kit::App;
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use tokio::sync::watch;
 
 use super::tray_ctl;
-use crate::{i18n, models};
+use crate::{i18n, models, theme};
 
 struct UiEffects {
     settings: watch::Receiver<Arc<AppSettings>>,
@@ -57,6 +58,7 @@ pub fn init(cx: &mut App) {
 
     // 启动时按当前设置执行一次
     i18n::apply(models::settings(cx).general.language.as_deref());
+    watch_themes(cx);
     apply_theme(cx);
     let enabled = models::settings(cx).general.autostart;
     core.rt().spawn(async move {
@@ -87,15 +89,46 @@ fn apply(effect: Effects, cx: &mut App) {
     }
 }
 
+/// 自定义主题的目录，文件变化后重新加载
+fn watch_themes(cx: &mut App) {
+    // GPUI Kit 重新加载后按名字换回未叠加强调色的主题，这里再按设置应用一次
+    cx.observe_global::<ThemeRegistry>(apply_theme).detach();
+    let dir = super::core(cx).paths().themes_dir();
+    if let Err(e) = ThemeRegistry::watch_dir(dir, cx, apply_theme) {
+        tracing::warn!("cannot watch the themes directory: {e}");
+    }
+}
+
 /// 设置为跟随系统时，系统外观变化后也要调用
 pub fn apply_theme(cx: &mut App) {
-    let mode = match models::settings(cx).general.theme {
+    let general = models::settings(cx).general.clone();
+    let mode = match general.theme {
         ThemeSetting::Light => ThemeMode::Light,
         ThemeSetting::Dark => ThemeMode::Dark,
         ThemeSetting::System => cx.window_appearance().into(),
     };
-    if Theme::global(cx).mode != mode {
-        Theme::change(mode, None, cx);
-        cx.refresh_windows();
+    let accent = theme::parse_accent(general.accent_color.as_deref());
+    let registry = ThemeRegistry::global(cx);
+    let config = |name: Option<&str>, mode| {
+        let config = theme::selected(registry, name, mode);
+        match accent {
+            Some(accent) => Rc::new(theme::with_accent(&config, accent)),
+            None => config,
+        }
+    };
+    let light = config(general.light_theme.as_deref(), ThemeMode::Light);
+    let dark = config(general.dark_theme.as_deref(), ThemeMode::Dark);
+    let current = Theme::global(cx);
+    if current.mode == mode && same(&current.light_theme, &light) && same(&current.dark_theme, &dark) {
+        return;
     }
+    let current = Theme::global_mut(cx);
+    current.light_theme = light;
+    current.dark_theme = dark;
+    Theme::change(mode, None, cx);
+}
+
+/// 叠加强调色时每次都是新的 `Rc`，比较内容
+fn same(a: &Rc<ThemeConfig>, b: &Rc<ThemeConfig>) -> bool {
+    Rc::ptr_eq(a, b) || serde_json::to_value(&**a).ok() == serde_json::to_value(&**b).ok()
 }

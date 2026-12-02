@@ -9,6 +9,7 @@ mod command;
 mod fmt;
 mod i18n;
 mod models;
+mod theme;
 mod tray;
 mod views;
 
