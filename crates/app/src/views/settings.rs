@@ -13,7 +13,8 @@ use cg_config::settings::{
     Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
 };
 use cg_config::{AppSettings, ClashBase, DnsConfig};
-use cg_core::core::manager::CoreState;
+use cg_core::core::manager::{CoreState, ServiceHealth};
+use cg_core::core::service_admin::ServiceAction;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
@@ -43,7 +44,7 @@ use serde_yaml_ng::Value;
 use super::dns_dialog;
 use super::text_dialog::TextDialog;
 use crate::app::hotkeys::{self, Hotkeys, Unavailable};
-use crate::app::{self, notify};
+use crate::app::{self, notify, service};
 use crate::command::Command;
 use crate::{fmt, i18n, models, theme};
 
@@ -140,7 +141,7 @@ static PORTS: [InboundPort; 5] = [
 const LAN_REFRESH: Duration = Duration::from_secs(5);
 
 /// 快捷键页在 `render` 里的位置，离开这一页时结束录入
-const HOTKEYS_PAGE: usize = 7;
+const HOTKEYS_PAGE: usize = 8;
 
 pub struct SettingsPage {
     /// 正在更新 Geo 数据
@@ -192,6 +193,7 @@ impl SettingsPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
+            cx.observe(&models.service, |_, _, cx| cx.notify()),
             cx.observe_global::<Hotkeys>(|_, cx| cx.notify()),
             // 录入按键时离开快捷键页或者切到其他程序，就结束录入
             cx.observe(&state, |_, state, cx| {
@@ -272,7 +274,8 @@ impl Render for SettingsPage {
         Settings::new("settings").state(&self.state).pages([
             general_page(),
             sysproxy_page(cx),
-            network_page(&lan, cx),
+            network_page(&lan),
+            tun_page(cx),
             core_page(cx),
             dns_page(cx),
             appearance_page(self, cx),
@@ -459,8 +462,7 @@ fn button_field(
 }
 
 /// 入站端口和内核的网络选项
-fn network_page(lan: &[Ipv4Addr], cx: &App) -> SettingPage {
-    let run = app::models(cx).run.read(cx).get().clone();
+fn network_page(lan: &[Ipv4Addr]) -> SettingPage {
     let lan_desc = if lan.is_empty() {
         t!("settings.network.allow_lan_desc")
     } else {
@@ -477,8 +479,6 @@ fn network_page(lan: &[Ipv4Addr], cx: &App) -> SettingPage {
             });
         },
     );
-    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
-    let tun_desc = if run.tun_capable { t!("settings.network.tun_desc") } else { t!("core.tun_unavailable") };
     // redir / tproxy 只在 Linux 上可用
     let ports = PORTS.iter().filter(|p| !cfg!(windows) || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
         SettingItem::new(t!(port.title).into_owned(), port_field(port)).description(t!(port.desc).into_owned())
@@ -493,11 +493,103 @@ fn network_page(lan: &[Ipv4Addr], cx: &App) -> SettingPage {
             SettingItem::new(t!("settings.network.unified_delay").into_owned(), base_switch("unified-delay"))
                 .description(t!("settings.network.unified_delay_desc").into_owned()),
             SettingItem::new(t!("settings.network.log_level").into_owned(), log_level),
-            SettingItem::new(t!("settings.network.tun").into_owned(), tun)
-                .description(tun_desc.into_owned())
-                .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
         ]),
     ])
+}
+
+/// TUN 和它需要的服务（docs/03-service.md §7）
+fn tun_page(cx: &App) -> SettingPage {
+    let run = app::models(cx).run.read(cx).get().clone();
+    let available = app::models(cx).service.read(cx).available();
+    let installed = !matches!(run.service, ServiceHealth::NotInstalled | ServiceHealth::Unknown);
+    let status = if available {
+        service::health_text(&run.service, run.service_version.as_deref())
+    } else {
+        t!("settings.tun.service_not_bundled").into_owned()
+    };
+    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
+    let tun_desc = if run.tun_capable {
+        t!("settings.tun.enable_desc")
+    } else if available {
+        t!("settings.tun.needs_service")
+    } else {
+        t!("core.tun_unavailable")
+    };
+    // 需要服务时点开关会先提示安装
+    let tun_disabled = !run.tun_capable && !available && !models::settings(cx).tun.enable;
+    SettingPage::new(t!("settings.tun.title").into_owned()).icon(Icon::from(Lucide::Waypoints)).groups([
+        SettingGroup::new().title(t!("settings.tun.group_service").into_owned()).items([
+            SettingItem::new(t!("settings.tun.service").into_owned(), service_status_field())
+                .description(status)
+                .disabled(!available),
+            SettingItem::new(
+                t!("service.repair_title").into_owned(),
+                service_button("repair-service", ServiceAction::Repair, Lucide::Wrench, "service.repair"),
+            )
+            .description(t!("settings.tun.repair_desc").into_owned())
+            .disabled(!available || !installed),
+            SettingItem::new(
+                t!("service.uninstall_title").into_owned(),
+                service_button("uninstall-service", ServiceAction::Uninstall, Lucide::Trash, "service.uninstall"),
+            )
+            .description(t!("settings.tun.uninstall_desc").into_owned())
+            .disabled(!available || !installed),
+        ]),
+        SettingGroup::new().title(t!("settings.tun.group_tun").into_owned()).items([SettingItem::new(
+            t!("settings.tun.enable").into_owned(),
+            tun,
+        )
+        .description(tun_desc.into_owned())
+        .disabled(tun_disabled)]),
+    ])
+}
+
+/// 服务状态的主要操作（安装、更新、授权、修复）和重新检查
+fn service_status_field() -> SettingField<SharedString> {
+    SettingField::render(|options, _, cx| {
+        let run = app::models(cx).run.read(cx).get().clone();
+        let model = app::models(cx).service.clone();
+        let manager = model.read(cx);
+        let disabled = options.is_disabled() || manager.busy();
+        let (running, checking) = (manager.running(), manager.checking());
+        let primary = service::primary_action(&run).map(|(action, label)| {
+            Button::new("service-primary")
+                .small()
+                .primary()
+                .label(SharedString::from(t!(label)))
+                .loading(running == Some(action))
+                .disabled(disabled)
+                .on_click(move |_, _, cx| service::confirm(action, cx))
+        });
+        let check = Button::new("check-service")
+            .small()
+            .ghost()
+            .icon(Icon::from(Lucide::RefreshCw))
+            .tooltip(SharedString::from(t!("settings.tun.check_service")))
+            .loading(checking)
+            .disabled(disabled)
+            .on_click(move |_, _, cx| model.update(cx, |model, cx| model.check(false, cx)));
+        h_flex().gap_2().children(primary).child(check)
+    })
+}
+
+fn service_button(
+    id: &'static str,
+    action: ServiceAction,
+    icon: Lucide,
+    label: &'static str,
+) -> SettingField<SharedString> {
+    SettingField::render(move |options, _, cx| {
+        let manager = app::models(cx).service.read(cx);
+        Button::new(id)
+            .small()
+            .outline()
+            .icon(Icon::from(icon))
+            .label(SharedString::from(t!(label)))
+            .loading(manager.running() == Some(action))
+            .disabled(options.is_disabled() || manager.busy())
+            .on_click(move |_, _, cx| service::confirm(action, cx))
+    })
 }
 
 /// 端口号、随机端口按钮和开关。端口被占用时由 AppCore 在下发前发现，提示后恢复原值。

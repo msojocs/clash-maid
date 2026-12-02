@@ -12,6 +12,8 @@ pub enum Command {
     ToggleTun,
     /// 系统代理守护暂停后重新开始（系统通知上的按钮）
     ResumeSysproxyGuard,
+    /// 打开安装服务的确认对话框（TUN 不可用时通知上的按钮）
+    InstallService,
     ModeRule,
     ModeGlobal,
     ModeDirect,
@@ -25,7 +27,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 24] = [
+    pub const ALL: [Command; 25] = [
         Command::Quit,
         Command::ShowWindow,
         Command::ToggleWindow,
@@ -33,6 +35,7 @@ impl Command {
         Command::ToggleSystemProxy,
         Command::ToggleTun,
         Command::ResumeSysproxyGuard,
+        Command::InstallService,
         Command::ModeRule,
         Command::ModeGlobal,
         Command::ModeDirect,
@@ -62,6 +65,7 @@ impl Command {
             Command::ToggleSystemProxy => "toggle-system-proxy",
             Command::ToggleTun => "toggle-tun",
             Command::ResumeSysproxyGuard => "resume-sysproxy-guard",
+            Command::InstallService => "install-service",
             Command::ModeRule => "mode-rule",
             Command::ModeGlobal => "mode-global",
             Command::ModeDirect => "mode-direct",

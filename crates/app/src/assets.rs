@@ -52,6 +52,7 @@ gpui_kit::assets::icon_assets!(
         Columns3Cog,
         Scale,
         FileArchive,
+        Waypoints,
     ]
 );
 

@@ -586,7 +586,14 @@ fn network_card(cx: &App) -> AnyElement {
     };
     let sysproxy_warn = status.error.is_some() || status.no_port || (!status.honored && status.backend.is_some());
     let tun = settings.tun.enable;
-    let tun_desc = if run.tun_capable { t!("settings.network.tun_desc") } else { t!("core.tun_unavailable") };
+    let service_available = app::models(cx).service.read(cx).available();
+    let tun_desc = if run.tun_capable {
+        t!("settings.tun.enable_desc")
+    } else if service_available {
+        t!("settings.tun.needs_service")
+    } else {
+        t!("core.tun_unavailable")
+    };
 
     let row = |label: SharedString, desc: String, warn: bool, switch: Switch| {
         h_flex()
@@ -616,12 +623,13 @@ fn network_card(cx: &App) -> AnyElement {
                 .on_click(|&checked, _, cx| app::set_system_proxy(checked, cx)),
         ))
         .child(row(
-            t!("settings.network.tun").into(),
+            t!("settings.tun.enable").into(),
             tun_desc.into_owned(),
             !run.tun_capable,
             Switch::new("tun")
                 .checked(tun)
-                .disabled(!run.tun_capable && !tun)
+                // 需要服务时点开关会先提示安装
+                .disabled(!run.tun_capable && !service_available && !tun)
                 .on_click(|&checked, _, cx| app::set_tun(checked, cx)),
         ))
         .into_any_element()

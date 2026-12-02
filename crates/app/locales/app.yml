@@ -223,6 +223,115 @@ core:
     en: Core restarted
     zh-CN: 内核已重启
 
+service:
+  install:
+    en: Install
+    zh-CN: 安装
+  install_button:
+    en: Install service
+    zh-CN: 安装服务
+  update:
+    en: Update
+    zh-CN: 更新
+  authorize:
+    en: Authorize
+    zh-CN: 授权
+  repair:
+    en: Repair
+    zh-CN: 修复
+  uninstall:
+    en: Uninstall
+    zh-CN: 卸载
+  tun_title:
+    en: TUN mode needs the system service
+    zh-CN: TUN 模式需要安装服务
+  install_title:
+    en: Install the service
+    zh-CN: 安装服务
+  install_desc:
+    en: >-
+      TUN mode runs the core with elevated rights. This installs the clash-gpui-service system service, which only
+      starts and stops the core and only runs the core registered during installation.
+    zh-CN: TUN 模式需要以特权运行内核。将安装系统服务 clash-gpui-service，它只负责启动和停止内核，并且只运行安装时登记过的内核。
+  update_title:
+    en: Update the service
+    zh-CN: 更新服务
+  update_desc:
+    en: "The installed service is version %{service}, the app expects %{expected}. Updating replaces the service and its core and keeps the authorized users."
+    zh-CN: "已安装的服务是 %{service} 版，应用需要 %{expected} 版。更新会替换服务程序和内核，保留授权名单。"
+  authorize_title:
+    en: Authorize the current user
+    zh-CN: 授权当前用户
+  authorize_desc:
+    en: The service is installed, but the current user is not on its list of authorized users. Installing again adds the current user and keeps everything else.
+    zh-CN: 服务已经安装，但当前用户不在它的授权名单里。重新安装会把当前用户加入名单，其他内容不变。
+  repair_title:
+    en: Repair the service
+    zh-CN: 修复服务
+  repair_desc:
+    en: Uninstall and install the service again. Its state is cleared and only the current user stays authorized.
+    zh-CN: 先卸载再重新安装服务：服务的状态会被清空，授权名单只保留当前用户。
+  uninstall_title:
+    en: Uninstall the service
+    zh-CN: 卸载服务
+  uninstall_desc:
+    en: Stop and remove the system service and all of its state. TUN mode will be unavailable afterwards.
+    zh-CN: 停止并删除系统服务和它的全部状态，之后 TUN 模式不可用。
+  elevation_windows:
+    en: Windows will ask for administrator rights next. The program is not code-signed, so the publisher shows as "Unknown".
+    zh-CN: 接下来 Windows 会请求管理员权限。程序没有代码签名，用户账户控制中的发布者显示为“未知”。
+  elevation_linux:
+    en: The system will ask for an administrator password next.
+    zh-CN: 接下来系统会请求管理员密码。
+  ready:
+    en: The service is ready
+    zh-CN: 服务已就绪
+  repaired:
+    en: The service has been repaired
+    zh-CN: 服务已修复
+  uninstalled:
+    en: The service has been uninstalled
+    zh-CN: 服务已卸载
+  not_ready:
+    en: The service is not ready
+    zh-CN: 服务没有就绪
+  manual_title:
+    en: Finish in a terminal
+    zh-CN: 在终端中完成
+  manual_desc:
+    en: No graphical authentication agent (polkit) was found. Run this command in a terminal, then choose "Check again".
+    zh-CN: 没有找到图形认证程序（polkit 认证代理）。请在终端中运行下面的命令，完成后点“重新检查”。
+  command_copied:
+    en: Command copied
+    zh-CN: 命令已复制
+  check_again:
+    en: Check again
+    zh-CN: 重新检查
+  health_unknown:
+    en: Checking the service
+    zh-CN: 正在检查服务
+  health_not_installed:
+    en: Not installed
+    zh-CN: 未安装
+  health_ready:
+    en: Running
+    zh-CN: 正常运行
+  health_ready_version:
+    en: "Running, version %{version}"
+    zh-CN: "正常运行，版本 %{version}"
+  health_outdated:
+    en: "Running version %{service}; the app is %{expected}, an update is recommended"
+    zh-CN: "正常运行，版本 %{service}；应用是 %{expected}，建议更新"
+  health_unauthorized:
+    en: Installed, but the current user is not authorized
+    zh-CN: 已安装，但当前用户没有授权
+  health_mismatch:
+    en: "Version mismatch: the service is %{service}, the app expects %{expected}"
+    zh-CN: "版本不匹配：服务是 %{service}，应用需要 %{expected}"
+  health_unavailable:
+    en: "Unavailable: %{reason}"
+    zh-CN: "不可用：%{reason}"
+
 dns:
   confirm_title:
     en: Override the profile's DNS?
@@ -1569,12 +1678,40 @@ settings:
     log_level:
       en: Core log level
       zh-CN: 内核日志级别
-    tun:
+  tun:
+    title:
+      en: TUN
+      zh-CN: TUN
+    group_service:
+      en: System service
+      zh-CN: 系统服务
+    service:
+      en: Service status
+      zh-CN: 服务状态
+    service_not_bundled:
+      en: This build does not include the service program
+      zh-CN: 这个版本不包含服务程序
+    check_service:
+      en: Check again
+      zh-CN: 重新检查
+    repair_desc:
+      en: Reinstall the service from scratch; only the current user stays authorized
+      zh-CN: 卸载后重新安装，授权名单只保留当前用户
+    uninstall_desc:
+      en: Stop and remove the system service
+      zh-CN: 停止并删除系统服务
+    group_tun:
+      en: TUN
+      zh-CN: TUN
+    enable:
       en: TUN mode
       zh-CN: TUN 模式
-    tun_desc:
+    enable_desc:
       en: Take over all traffic with a virtual network adapter
       zh-CN: 通过虚拟网卡接管全部流量
+    needs_service:
+      en: Needs the system service, which you will be asked to install
+      zh-CN: 需要系统服务，打开时会提示安装
   tray:
     title:
       en: Tray

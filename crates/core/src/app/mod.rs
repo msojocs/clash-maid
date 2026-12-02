@@ -452,6 +452,11 @@ impl AppCore {
         CoreTask::spawn(&self.inner.rt, async move { Ok(core.check_service().await) })
     }
 
+    /// 这个构建带有服务程序，可以在应用里管理服务
+    pub fn can_manage_service(&self) -> bool {
+        self.inner.service_admin.as_ref().is_some_and(|admin| admin.program.is_file())
+    }
+
     /// 以管理员身份安装、修复或卸载服务（docs/03-service.md §7）。安装和修复时交给服务设置中所选通道的内核和
     /// 内置 geo 数据，之后等服务可用。用户取消认证时返回 [`ErrorKind::Cancelled`]
     pub fn manage_service(&self, action: ServiceAction) -> CoreTask<ServiceOutcome> {

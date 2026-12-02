@@ -232,7 +232,7 @@ TUN 本身由 mihomo 实现，客户端负责的是“谁来启动内核”（[0
 **两个平台通用**
 
 - TUN 和系统代理同时开启时不会出错，只是系统代理多余了。UI 给出一个可以关闭的提示，但不强制关闭系统代理。
-- `tun_capable` 为 false 时，TUN 开关灰显，点击后打开“安装服务”说明对话框（[03-service.md](03-service.md#7-安装升级卸载)）。
+- `tun_capable` 为 false 时，打开 TUN 开关（主页、设置页、快捷键）会先打开“安装服务”说明对话框（[03-service.md](03-service.md#7-安装升级卸载)），服务就绪后自动打开 TUN；这个构建没有服务程序时开关灰显，快捷键只提示。托盘菜单里的 TUN 项仍然灰显。
 
 ## 4. 全局快捷键
 
@@ -362,7 +362,7 @@ MimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;
 | 定时更新订阅失败 | `profile-<uid>` | 没有窗口时；同一个订阅重试时不重复发 | 打开订阅页 |
 | 定时更新之前失败过的订阅，这次成功 | `profile-<uid>` | 没有窗口时 | — |
 | 系统代理守护暂停（§2.5） | `sysproxy-guard` | 统一规则 | 重新启用（`resume-sysproxy-guard`，并立即检查一次） |
-| TUN 不可用，已自动关闭 | `tun-unavailable` | 统一规则 | 暂无；服务安装做好后加“安装服务” |
+| TUN 不可用，已自动关闭 | `tun-unavailable` | 统一规则；安装、修复服务期间不发 | 安装服务（`install-service`，打开确认对话框；这个构建没有服务程序时没有按钮） |
 | 发现新版本（§9） | `app-update` | 没有窗口时 | 查看 |
 | 通过快捷键或 `--action` 切换了系统代理、TUN、代理模式 | `hotkey-toggle` | `hotkeys.notify` 开启时；修改成功之后才发，内容是新状态 | — |
 

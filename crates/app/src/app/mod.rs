@@ -12,6 +12,7 @@ pub mod icons;
 pub mod logs;
 pub mod notify;
 pub mod rules;
+pub mod service;
 pub mod sites;
 pub mod tray_ctl;
 pub mod upgrade;
@@ -24,6 +25,7 @@ use std::time::Duration;
 
 use cg_config::settings::{EnvType, Page};
 use cg_config::{AppSettings, ClashBase, Uid};
+use cg_core::core::service_admin::ServiceAction;
 use cg_core::events::CoreEvent;
 use cg_core::profiles::download::Strategy;
 use cg_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
@@ -220,6 +222,7 @@ fn run_now(command: Command, shortcut: bool, cx: &mut App) {
             let state = if enable { t!("notify.tun_on") } else { t!("notify.tun_off") };
             set_tun_then(enable, announce(shortcut, state, cx), cx);
         }
+        Command::InstallService => service::confirm(ServiceAction::Install, cx),
         Command::ResumeSysproxyGuard => {
             let task = core.resume_sysproxy_guard();
             spawn_result(cx, async move { task.await.map(|()| Some(t!("notify.guard_resumed").into_owned())) });
@@ -287,7 +290,7 @@ pub fn set_tun(enable: bool, cx: &mut App) {
 
 fn set_tun_then(enable: bool, applied: Option<Applied>, cx: &mut App) {
     if enable && !models(cx).run.read(cx).get().tun_capable {
-        notify::warning(t!("core.tun_unavailable"), cx);
+        service::offer_for_tun(cx);
         return;
     }
     models::update_settings_then(cx, Timing::Immediate, move |s: &mut AppSettings| s.tun.enable = enable, applied);
@@ -490,7 +493,19 @@ fn on_event(event: CoreEvent, cx: &mut App) {
                 .show(cx);
         }
         CoreEvent::CoreRecovered => notify::success(t!("core.recovered"), cx),
-        CoreEvent::TunUnavailable => Alert::new("tun-unavailable", Level::Warning, t!("core.tun_unavailable")).show(cx),
+        CoreEvent::TunUnavailable => {
+            let service = models(cx).service.read(cx);
+            // 安装、修复服务期间内核暂时直接运行，服务就绪后 TUN 自己恢复
+            if service.busy() {
+                return;
+            }
+            let alert = Alert::new("tun-unavailable", Level::Warning, t!("core.tun_unavailable"));
+            if service.available() {
+                alert.action(Command::InstallService, t!("service.install_button")).show(cx);
+            } else {
+                alert.show(cx);
+            }
+        }
         CoreEvent::DnsOverrideNeedsConfirmation { uid, fingerprint, previously_confirmed } => {
             confirm_dns_override(uid, fingerprint, previously_confirmed, cx);
         }
