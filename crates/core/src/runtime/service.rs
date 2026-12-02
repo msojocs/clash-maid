@@ -375,11 +375,17 @@ pub fn random_port(base: &Mapping, taken: &[u16]) -> Option<u16> {
         .find(|port| !taken.contains(port) && TcpListener::bind((host, *port)).is_ok())
 }
 
+/// 配置中由内核监听的端口：入站和外部控制器
+pub(crate) fn held_ports(config: &Mapping) -> BTreeSet<u16> {
+    let mut held = ports(config);
+    held.extend(controller_listen(config).map(|(_, port)| port));
+    held
+}
+
 /// 先试着绑定新增的端口，旧配置的端口由内核占着，不检查。
 /// 外部控制器的监听地址写在它自己的设置里，与入站分开检查。
 fn check_ports(active: &Mapping, new: &Mapping) -> Result<()> {
-    let mut held = ports(active);
-    held.extend(controller_listen(active).map(|(_, port)| port));
+    let held = held_ports(active);
     let host = listen_host(new);
     for port in ports(new).difference(&held) {
         try_bind(host, *port)?;

@@ -1,4 +1,6 @@
+use cg_config::cvr;
 use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
+use cg_config::settings::Theme;
 use cg_config::{ProfileItem, ProfileKind, Uid};
 use tempfile::TempDir;
 
@@ -134,4 +136,87 @@ async fn running_flag_is_remembered() {
     app.set_mode(TunnelMode::Global).await.unwrap();
     assert_eq!(app.runtime_config().borrow().as_ref().unwrap().mode(), "global");
     app.shutdown().await.unwrap();
+}
+
+/// 目录下所有文件的内容（含子目录）
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            files.push((path.clone(), std::fs::read(&path).unwrap()));
+        }
+    }
+    files.sort();
+    files
+}
+
+#[tokio::test]
+async fn imports_from_clash_verge_rev() {
+    let (tmp, paths) = data_dir();
+    let cvr = tmp.path().join("cvr");
+    std::fs::create_dir_all(cvr.join("profiles")).unwrap();
+    std::fs::create_dir_all(cvr.join("icons")).unwrap();
+    std::fs::write(cvr.join("verge.yaml"), "theme_mode: dark\nhotkeys:\n  - clash_mode_rule,CmdOrCtrl+Alt+R\n")
+        .unwrap();
+    std::fs::write(cvr.join("config.yaml"), "mode: global\nallow-lan: true\n").unwrap();
+    std::fs::write(
+        cvr.join("profiles.yaml"),
+        "current: Lsample00001\nitems:\n  - { uid: Lsample00001, type: local, name: Sample, file: Lsample00001.yaml }\n",
+    )
+    .unwrap();
+    std::fs::write(cvr.join("profiles/Lsample00001.yaml"), "proxies: []\n").unwrap();
+    std::fs::write(cvr.join("icons/common.png"), b"png").unwrap();
+    let before = snapshot(&cvr);
+
+    let ours = add_current_profile(&paths, "proxies: []\n").await;
+    std::fs::write(paths.state_file(), "running: false\n").unwrap();
+    let (app, _) = start(&paths).await;
+    app.boot().await.unwrap();
+
+    let hotkey: HotkeyNormalizer = Arc::new(|k: &str| Some(k.to_ascii_lowercase().replace("cmdorctrl", "ctrl")));
+    let report = app.import_cvr(cvr.clone(), hotkey).await.unwrap();
+    assert_eq!(report.profiles, ["Sample"]);
+    assert!(report.base);
+    let backup = report
+        .notes
+        .iter()
+        .find_map(|n| match n {
+            cvr::Note::BackedUp(dir) => Some(dir.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(backup.starts_with(paths.backups_dir()));
+    assert!(backup.join("profiles.yaml").is_file());
+    let failed: Vec<_> = report.notes.iter().filter(|n| matches!(n, cvr::Note::Failed { .. })).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+
+    let profiles = app.profiles().get();
+    assert!(profiles.find(&ours).is_some(), "our profiles are kept");
+    assert_eq!(profiles.current.as_deref(), Some("Lsample00001"));
+    let item = profiles.find("Lsample00001").unwrap();
+    assert_eq!(std::fs::read_to_string(paths.profile_file(&item.file)).unwrap(), "proxies: []\n");
+    let runtime = app.runtime_config().borrow().clone().unwrap();
+    assert_eq!(runtime.profile_uid.as_deref(), Some("Lsample00001"));
+    assert_eq!(runtime.mode(), "global");
+
+    let settings = app.settings().borrow().clone();
+    assert_eq!(settings.general.theme, Theme::Dark);
+    assert_eq!(app.base().borrow().mode(), "global");
+    assert_eq!(std::fs::read(paths.icons_dir().join("common.png")).unwrap(), b"png");
+    assert_eq!(snapshot(&cvr), before, "the CVR directory is never modified");
+
+    // 再导入一次：同 uid 的订阅被替换，已有的图标不覆盖
+    std::fs::write(paths.icons_dir().join("common.png"), b"mine").unwrap();
+    let hotkey: HotkeyNormalizer = Arc::new(|_| None);
+    let report = app.import_cvr(cvr.clone(), hotkey).await.unwrap();
+    assert_eq!(report.replaced, ["Sample"]);
+    assert_eq!(std::fs::read(paths.icons_dir().join("common.png")).unwrap(), b"mine");
+    assert_eq!(app.profiles().get().items.len(), profiles.items.len());
+
+    // 不像 CVR 的目录：什么也不改
+    let err = app.import_cvr(tmp.path().join("missing"), Arc::new(|_| None)).await.unwrap_err();
+    assert!(!err.to_string().is_empty());
 }

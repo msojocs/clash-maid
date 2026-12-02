@@ -4,6 +4,7 @@
 //! [`AppCore::boot`] 生成运行时配置，并按上次退出时的状态启动内核。
 
 mod geo;
+mod import;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 
 pub use self::geo::{GEO_FILES, seed_geo_data};
+pub use self::import::HotkeyNormalizer;
 use crate::controller::Controller;
 use crate::core::locator::CoreLocator;
 use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState};

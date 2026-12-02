@@ -114,6 +114,8 @@ impl Shortcut {
             let token = token.trim().to_ascii_lowercase();
             match token.as_str() {
                 "ctrl" | "control" => shortcut.ctrl = true,
+                // Electron / Tauri 的写法（CVR 导入）；Windows 和 Linux 上都是 Ctrl
+                "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" => shortcut.ctrl = true,
                 "alt" | "option" => shortcut.alt = true,
                 "shift" => shortcut.shift = true,
                 "super" | "meta" | "win" | "cmd" | "command" => shortcut.logo = true,

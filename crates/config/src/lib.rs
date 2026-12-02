@@ -5,6 +5,7 @@
 mod error;
 
 pub mod base;
+pub mod cvr;
 pub mod dns;
 pub mod effects;
 pub mod enhance;
