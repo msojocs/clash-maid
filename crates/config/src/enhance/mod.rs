@@ -8,6 +8,7 @@ mod merge;
 mod normalize;
 mod script;
 mod seq;
+mod trial;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 pub use merge::merge_into;
 pub use script::{ScriptError, ScriptLimits, ScriptRun, check_pac, run_script};
+pub use trial::{Delta, KeyChange, ScriptTrial, Shape, try_script};
 
 use crate::base::CONTROLLER_KEYS;
 use crate::dns::{self, DnsConfig};
@@ -121,102 +123,148 @@ pub struct EnhanceOutput {
 }
 
 pub fn enhance(input: EnhanceInput<'_>) -> EnhanceOutput {
-    let EnhanceInput { profile, chain, global, base, settings, dns, controller, script_limits } = input;
-    let mut logs = ChainLogs::default();
-    let mut exists_keys = BTreeSet::new();
-    let mut warnings = Vec::new();
+    let (mut pipeline, steps) = Pipeline::prepare(input);
+    for step in &steps {
+        pipeline.run(step);
+    }
+    pipeline.finish()
+}
 
-    // 1. 载入
-    let (profile_uid, profile_name, mut config) = match profile {
-        Some(p) => (Some(p.uid), p.name, p.config),
-        None => (None, String::new(), Mapping::new()),
-    };
-    let dns_override = dns_override_state(settings, profile_uid.as_ref(), &config);
+/// 第 9、10 步中的一项
+struct Step {
+    item: ChainItem,
+    script: bool,
+}
 
-    // 2. 序列增强
-    for (item, target) in [
-        (&chain.rules, seq::Target::Rules),
-        (&chain.proxies, seq::Target::Proxies),
-        (&chain.groups, seq::Target::Groups),
-    ] {
-        let Some(item) = item else { continue };
-        match seq::SeqPatch::parse(&item.text) {
-            Ok(patch) => {
-                for warning in seq::apply(&mut config, target, &patch) {
-                    logs.push(&item.uid, ChainLogLevel::Warn, warning);
+/// 执行到第 8 步之后的状态，之后逐个执行增强项
+struct Pipeline {
+    config: Mapping,
+    profile_name: String,
+    logs: ChainLogs,
+    exists_keys: BTreeSet<String>,
+    warnings: Vec<String>,
+    dns_override: DnsOverrideState,
+    authority: Authority,
+    script_limits: ScriptLimits,
+}
+
+impl Pipeline {
+    /// 第 1–8 步，返回第 9、10 步要执行的增强项：全局增强，然后是订阅增强
+    fn prepare(input: EnhanceInput<'_>) -> (Self, Vec<Step>) {
+        let EnhanceInput { profile, chain, global, base, settings, dns, controller, script_limits } = input;
+        let mut logs = ChainLogs::default();
+
+        // 1. 载入
+        let (profile_uid, profile_name, mut config) = match profile {
+            Some(p) => (Some(p.uid), p.name, p.config),
+            None => (None, String::new(), Mapping::new()),
+        };
+        let dns_override = dns_override_state(settings, profile_uid.as_ref(), &config);
+
+        // 2. 序列增强
+        for (item, target) in [
+            (&chain.rules, seq::Target::Rules),
+            (&chain.proxies, seq::Target::Proxies),
+            (&chain.groups, seq::Target::Groups),
+        ] {
+            let Some(item) = item else { continue };
+            match seq::SeqPatch::parse(&item.text) {
+                Ok(patch) => {
+                    for warning in seq::apply(&mut config, target, &patch) {
+                        logs.push(&item.uid, ChainLogLevel::Warn, warning);
+                    }
                 }
+                Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
             }
-            Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
         }
+
+        // 3. 记录键
+        let exists_keys = config.keys().filter_map(Value::as_str).map(str::to_owned).collect();
+
+        // 4. 合入基础配置
+        merge_base(&mut config, base, settings, controller);
+
+        // 5. 内置脚本
+        if settings.behavior.builtin_enhance {
+            split_hysteria_alpn(&mut config);
+        }
+
+        // 6. TUN
+        use_tun(&mut config, settings.tun.enable);
+
+        // 7. DNS 覆写
+        let dns_paths =
+            if dns_override == DnsOverrideState::Applied { apply_dns_override(&mut config, dns) } else { Vec::new() };
+
+        // 8. 记录权威字段
+        let authority = Authority::capture(&config, authority::paths(base, dns_paths));
+
+        let steps = [(global.merge, false), (global.script, true), (chain.merge, false), (chain.script, true)];
+        let steps = steps.into_iter().filter_map(|(item, script)| Some(Step { item: item?, script })).collect();
+        let pipeline = Self {
+            config,
+            profile_name,
+            logs,
+            exists_keys,
+            warnings: Vec::new(),
+            dns_override,
+            authority,
+            script_limits,
+        };
+        (pipeline, steps)
     }
 
-    // 3. 记录键
-    exists_keys.extend(config.keys().filter_map(Value::as_str).map(str::to_owned));
-
-    // 4. 合入基础配置
-    merge_base(&mut config, base, settings, controller);
-
-    // 5. 内置脚本
-    if settings.behavior.builtin_enhance {
-        split_hysteria_alpn(&mut config);
-    }
-
-    // 6. TUN
-    use_tun(&mut config, settings.tun.enable);
-
-    // 7. DNS 覆写
-    let dns_paths =
-        if dns_override == DnsOverrideState::Applied { apply_dns_override(&mut config, dns) } else { Vec::new() };
-
-    // 8. 记录权威字段
-    let authority = Authority::capture(&config, authority::paths(base, dns_paths));
-
-    // 9、10. 全局增强，然后是订阅增强
-    let steps = [&global.merge, &global.script, &chain.merge, &chain.script];
-    for (i, item) in steps.into_iter().enumerate() {
-        let Some(item) = item else { continue };
-        let is_script = i % 2 == 1;
-        let before = authority.read(&config);
-        if is_script {
-            let run = script::run_script(&item.text, &config, &profile_name, &script_limits);
+    /// 第 9、10 步中的一项
+    fn run(&mut self, step: &Step) {
+        let item = &step.item;
+        let before = self.authority.read(&self.config);
+        if step.script {
+            let run = script::run_script(&item.text, &self.config, &self.profile_name, &self.script_limits);
             for log in run.logs {
-                logs.push(&item.uid, log.level, log.message);
+                self.logs.push(&item.uid, log.level, log.message);
             }
             match run.result {
                 Ok(result) => {
-                    exists_keys.extend(changed_keys(&config, &result));
-                    config = result;
+                    self.exists_keys.extend(changed_keys(&self.config, &result));
+                    self.config = result;
                 }
-                Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
+                Err(e) => self.logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
             }
         } else {
             match yaml::parse_mapping(&item.text) {
                 Ok(patch) => {
-                    let keys = merge_into(&mut config, patch);
-                    exists_keys.extend(keys);
+                    let keys = merge_into(&mut self.config, patch);
+                    self.exists_keys.extend(keys);
                 }
-                Err(e) => logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
+                Err(e) => self.logs.push(&item.uid, ChainLogLevel::Error, format!("skipped: {e}")),
             }
         }
-        for path in authority.changed(&before, &config) {
-            logs.push(
-                &item.uid,
-                ChainLogLevel::Warn,
-                format!("ignored change to `{path}`: controlled by app settings"),
-            );
+        for message in ignored_changes(&self.authority, &before, &self.config) {
+            self.logs.push(&item.uid, ChainLogLevel::Warn, message);
         }
     }
 
-    // 11. 强制权威字段
-    let discarded_keys = authority.enforce(&mut config);
+    /// 第 11、12 步
+    fn finish(self) -> EnhanceOutput {
+        let Self { mut config, logs, mut exists_keys, mut warnings, dns_override, authority, .. } = self;
 
-    // 12. 规范化
-    normalize::normalize(&mut config, &mut warnings);
+        // 11. 强制权威字段
+        let discarded_keys = authority.enforce(&mut config);
 
-    // 被脚本删掉或被设置移除的键在最终配置中没有对应的行，不必高亮
-    exists_keys.retain(|k| config.contains_key(k.as_str()));
+        // 12. 规范化
+        normalize::normalize(&mut config, &mut warnings);
 
-    EnhanceOutput { config, exists_keys, chain_logs: logs.0, discarded_keys, dns_override, warnings }
+        // 被脚本删掉或被设置移除的键在最终配置中没有对应的行，不必高亮
+        exists_keys.retain(|k| config.contains_key(k.as_str()));
+
+        EnhanceOutput { config, exists_keys, chain_logs: logs.0, discarded_keys, dns_override, warnings }
+    }
+}
+
+/// 增强项对权威字段的修改，之后会被改回
+fn ignored_changes(authority: &Authority, before: &[Option<Value>], config: &Mapping) -> Vec<String> {
+    let paths = authority.changed(before, config);
+    paths.into_iter().map(|path| format!("ignored change to `{path}`: controlled by app settings")).collect()
 }
 
 #[derive(Default)]

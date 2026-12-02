@@ -84,6 +84,9 @@ common:
   reset_default:
     en: Restore default
     zh-CN: 恢复默认
+  close:
+    en: Close
+    zh-CN: 关闭
 
 command:
   close_all_connections:
@@ -433,6 +436,42 @@ editor:
   saved_with_problems:
     en: Saved, but the enhancement reported problems
     zh-CN: 已保存，但增强项执行时有问题
+  try_run:
+    en: Try Run
+    zh-CN: 试运行
+  trial_title:
+    en: "Try Run: %{name}"
+    zh-CN: "试运行：%{name}"
+  trial_hint:
+    en: The input is the config right before this script runs. Nothing is saved or applied.
+    zh-CN: 输入是执行到这个脚本之前的配置。不会保存，也不会应用。
+  trial_error:
+    en: Error
+    zh-CN: 错误
+  trial_console:
+    en: Console
+    zh-CN: 控制台输出
+  trial_no_output:
+    en: No output
+    zh-CN: 没有输出
+  trial_changes:
+    en: "Top-level keys changed (%{n})"
+    zh-CN: "顶层键的变化（%{n}）"
+  trial_no_changes:
+    en: No changes
+    zh-CN: 没有变化
+  trial_items:
+    en: "%{n} items"
+    zh-CN: "%{n} 项"
+  trial_keys:
+    en: "%{n} keys"
+    zh-CN: "%{n} 个键"
+  trial_reordered:
+    en: order only
+    zh-CN: 仅顺序变化
+  trial_view_result:
+    en: View Result
+    zh-CN: 查看结果
 
 logs:
   debug:

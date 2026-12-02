@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use cg_config::fs::with_suffix;
-use cg_config::profile::GLOBAL_MERGE;
+use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
 use parking_lot::Mutex;
 use serde_yaml_ng::Value;
 
@@ -169,6 +169,38 @@ async fn edit_content_meta_and_selections() {
 
     profiles.reorder(vec![b.uid.clone()]).await.unwrap();
     assert_eq!(profiles.get().items[0].uid, b.uid);
+}
+
+#[tokio::test]
+async fn try_script_uses_the_owner_profile() {
+    let f = setup();
+    let globals = f.profiles.update(|p| drop(p.ensure_globals())).await.unwrap().new;
+    for item in &globals.items {
+        std::fs::write(f.paths.profile_file(&item.file), item.kind.template()).unwrap();
+    }
+    let profiles = service(&f);
+    let a = profiles.create_local(ImportOptions { name: Some("A".into()), ..Default::default() }).await.unwrap();
+    let b = profiles.create_local(ImportOptions { name: Some("B".into()), ..Default::default() }).await.unwrap();
+    profiles.save_content(b.uid.clone(), "b-key: 1\n".into()).await.unwrap();
+    let b_script = profiles.get().find(&b.uid).unwrap().option.script.clone().unwrap();
+
+    // 不是当前订阅的脚本：用它所属的订阅
+    let code = "function main(c, name) { console.log(name, c['b-key']); c.added = true; return c; }";
+    let trial = profiles.try_script(b_script.clone(), code.into()).await.unwrap();
+    assert_eq!(trial.logs[0].message, "B 1");
+    assert!(trial.result.unwrap().contains("added: true"));
+    assert_eq!(trial.changes.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["added"]);
+    // 不写文件，不切换订阅
+    assert_eq!(profiles.read_content(b_script).await.unwrap(), ProfileKind::Script.template());
+    assert_eq!(f.service.current().unwrap().profile_uid.as_ref(), Some(&a.uid));
+
+    // 全局脚本：用当前订阅
+    let trial = profiles.try_script(GLOBAL_SCRIPT.into(), "function main(c, name) { throw name; }".into()).await;
+    assert!(trial.unwrap().result.unwrap_err().to_string().starts_with("\"A\""));
+
+    let merge = profiles.get().find(&a.uid).unwrap().option.merge.clone().unwrap();
+    let e = profiles.try_script(merge, code.into()).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ProfileInvalid);
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use cg_config::enhance::{DnsOverrideState, LocalController};
+use cg_config::enhance::{DnsOverrideState, LocalController, ScriptTrial};
 use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -144,6 +144,11 @@ impl RuntimeService {
         Ok(config)
     }
 
+    /// 脚本试运行，不涉及内核，不用等锁
+    pub async fn try_script(&self, candidate: Candidate, uid: Uid) -> Result<Option<ScriptTrial>> {
+        self.inner.deps.generator.try_script(self.inner.input(candidate), uid).await
+    }
+
     /// 重新生成配置并重启内核：内核通道、控制器地址等只能通过重启生效
     pub async fn restart_core(&self) -> Result<ApplyReport> {
         let inner = &self.inner;
@@ -195,9 +200,9 @@ impl Inner {
         }
     }
 
-    async fn generate(&self, candidate: Candidate) -> Result<RuntimeConfig> {
+    fn input(&self, candidate: Candidate) -> GenerateInput {
         let deps = &self.deps;
-        let input = GenerateInput {
+        GenerateInput {
             settings: deps.settings.get(),
             base: deps.base.get(),
             dns: deps.dns.get(),
@@ -205,8 +210,11 @@ impl Inner {
             controller: deps.controller.clone(),
             tun_capable: deps.core.state().tun_capable,
             texts: candidate.texts,
-        };
-        deps.generator.generate(input).await
+        }
+    }
+
+    async fn generate(&self, candidate: Candidate) -> Result<RuntimeConfig> {
+        self.deps.generator.generate(self.input(candidate)).await
     }
 
     /// `strict` 为 false 时只有配置确实无效才算失败，找不到内核等情况跳过校验（启动内核时还会再校验）

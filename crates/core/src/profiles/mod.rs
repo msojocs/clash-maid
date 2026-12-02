@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use cg_config::enhance::ScriptTrial;
 use cg_config::fs::{remove_if_exists, with_suffix, write_atomic};
 use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, SubscriptionUsage};
 use cg_config::subscription::{self, MAX_BODY_BYTES};
@@ -236,6 +237,13 @@ impl ProfileService {
     pub fn save_content(&self, uid: Uid, text: String) -> CoreTask<Option<ApplyReport>> {
         let inner = self.inner.clone();
         CoreTask::spawn(&self.inner.rt, async move { inner.save_content(uid, text).await })
+    }
+
+    /// 脚本试运行（docs/05-profiles.md §7.1）：用绑定它的订阅生成、执行到这个脚本之前的配置运行 `code`，
+    /// 全局脚本用当前订阅。不写文件，不影响内核。
+    pub fn try_script(&self, uid: Uid, code: String) -> CoreTask<ScriptTrial> {
+        let inner = self.inner.clone();
+        CoreTask::spawn(&self.inner.rt, async move { inner.try_script(uid, code).await })
     }
 
     /// 记录用户在 Selector 组中的选择，记到内核正在用的订阅上。写盘有 1 秒防抖。
@@ -581,6 +589,31 @@ impl Inner {
         let commit = || async move { blocking(move || Ok(write_atomic(&path, text.as_bytes(), false)?)).await };
         let ((), report) = self.deps.runtime.save(candidate, |p| in_current_chain(p, &uid), commit).await?;
         Ok(report)
+    }
+
+    async fn try_script(&self, uid: Uid, code: String) -> Result<ScriptTrial> {
+        let item = self.item(&uid)?;
+        if item.kind != ProfileKind::Script {
+            return Err(CoreError::new(ErrorKind::ProfileInvalid, format!("{} is not a script", item.name)));
+        }
+        let mut profiles = self.deps.profiles.get();
+        if uid != GLOBAL_SCRIPT {
+            let owner = profiles
+                .items
+                .iter()
+                .find(|p| p.kind.is_profile() && p.option.script.as_ref() == Some(&uid))
+                .map(|p| p.uid.clone())
+                .ok_or_else(|| {
+                    CoreError::new(ErrorKind::ProfileNotFound, format!("{} is not used by any profile", item.name))
+                })?;
+            Arc::make_mut(&mut profiles).current = Some(owner);
+        }
+        let candidate = Candidate { profiles: Some(profiles), texts: HashMap::from([(uid.clone(), code)]) };
+        self.deps
+            .runtime
+            .try_script(candidate, uid)
+            .await?
+            .ok_or_else(|| CoreError::internal(format!("{} is not in the enhancement chain", item.name)))
     }
 }
 

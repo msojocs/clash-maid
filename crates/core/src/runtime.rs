@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use cg_config::enhance::{
     ChainItem, ChainLog, ChainLogLevel, DnsOverrideState, EnhanceInput, GlobalChain, LoadedProfile, LocalController,
-    ProfileChain, ScriptLimits,
+    ProfileChain, ScriptLimits, ScriptTrial,
 };
 use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
 use cg_config::{AppPaths, AppSettings, ClashBase, DnsConfig, ProfileKind, Profiles, Uid, enhance, yaml};
@@ -79,82 +79,116 @@ impl Generator {
         let paths = self.paths.clone();
         tokio::task::spawn_blocking(move || generate_blocking(&paths, &input)).await?
     }
+
+    /// 试运行当前订阅增强链中的脚本 `uid`，代码放在 `input.texts` 里。`uid` 不在增强链中时返回 None。
+    pub async fn try_script(&self, input: GenerateInput, uid: Uid) -> Result<Option<ScriptTrial>> {
+        let paths = self.paths.clone();
+        tokio::task::spawn_blocking(move || {
+            let loaded = Loaded::read(&paths, &input)?;
+            Ok(loaded.enhance_with(&input, |enhance_input| enhance::try_script(enhance_input, &uid)))
+        })
+        .await?
+    }
+}
+
+/// 读好的订阅和增强项
+struct Loaded {
+    profile: Option<LoadedProfile>,
+    chain: ProfileChain,
+    global: GlobalChain,
+    /// 读取增强项文件失败等，记在对应增强项的日志里
+    logs: BTreeMap<Uid, Vec<ChainLog>>,
+    /// 设置开启了 TUN、但没有权限时，关掉 TUN 的设置
+    settings: Option<AppSettings>,
+}
+
+impl Loaded {
+    fn read(paths: &AppPaths, input: &GenerateInput) -> Result<Self> {
+        let mut logs: BTreeMap<Uid, Vec<ChainLog>> = BTreeMap::new();
+        let mut read_item = |uid: &Uid, expected: &ProfileKind| -> Option<ChainItem> {
+            let mut fail = |message: String| {
+                logs.entry(uid.clone()).or_default().push(ChainLog { level: ChainLogLevel::Error, message });
+                None
+            };
+            let Some(item) = input.profiles.find(uid) else { return fail(format!("skipped: {uid} does not exist")) };
+            if item.kind != *expected {
+                return fail(format!(
+                    "skipped: {uid} is a {} item, expected {}",
+                    item.kind.as_str(),
+                    expected.as_str()
+                ));
+            }
+            match read_text(paths, input, uid, &item.file) {
+                Ok(text) => Some(ChainItem { uid: uid.clone(), text }),
+                Err(e) => fail(format!("skipped: cannot read {}: {e}", item.file)),
+            }
+        };
+
+        let mut profile = None;
+        let mut chain = ProfileChain::default();
+        if let Some(item) = input.profiles.current_item() {
+            let text = read_text(paths, input, &item.uid, &item.file).map_err(|e| {
+                CoreError::with_source(
+                    ErrorKind::ProfileInvalid,
+                    format!("cannot read profile {} ({}): {e}", item.name, item.file),
+                    e,
+                )
+            })?;
+            let config = yaml::parse_mapping(&text).map_err(|e| {
+                CoreError::new(ErrorKind::ProfileInvalid, format!("profile {} is not valid YAML: {e}", item.name))
+            })?;
+            profile = Some(LoadedProfile { uid: item.uid.clone(), name: item.name.clone(), config });
+            for (kind, uid) in item.option.chain() {
+                let loaded = read_item(uid, &kind);
+                let slot = match kind {
+                    ProfileKind::Merge => &mut chain.merge,
+                    ProfileKind::Script => &mut chain.script,
+                    ProfileKind::Rules => &mut chain.rules,
+                    ProfileKind::Proxies => &mut chain.proxies,
+                    ProfileKind::Groups => &mut chain.groups,
+                    _ => continue,
+                };
+                *slot = loaded;
+            }
+        }
+        let mut global = GlobalChain::default();
+        for (uid, kind, slot) in [
+            (GLOBAL_MERGE, ProfileKind::Merge, &mut global.merge),
+            (GLOBAL_SCRIPT, ProfileKind::Script, &mut global.script),
+        ] {
+            if input.profiles.find(uid).is_some() {
+                *slot = read_item(&Uid::from(uid), &kind);
+            }
+        }
+
+        let settings = (input.settings.tun.enable && !input.tun_capable).then(|| {
+            let mut s = AppSettings::clone(&input.settings);
+            s.tun.enable = false;
+            s
+        });
+        Ok(Self { profile, chain, global, logs, settings })
+    }
+
+    fn enhance_with<T>(self, input: &GenerateInput, f: impl FnOnce(EnhanceInput<'_>) -> T) -> T {
+        f(EnhanceInput {
+            profile: self.profile,
+            chain: self.chain,
+            global: self.global,
+            base: &input.base.0,
+            settings: self.settings.as_ref().unwrap_or(&input.settings),
+            dns: &input.dns,
+            controller: &input.controller,
+            script_limits: ScriptLimits::default(),
+        })
+    }
 }
 
 fn generate_blocking(paths: &AppPaths, input: &GenerateInput) -> Result<RuntimeConfig> {
-    let mut extra_logs: BTreeMap<Uid, Vec<ChainLog>> = BTreeMap::new();
-    let mut read_item = |uid: &Uid, expected: &ProfileKind| -> Option<ChainItem> {
-        let mut fail = |message: String| {
-            extra_logs.entry(uid.clone()).or_default().push(ChainLog { level: ChainLogLevel::Error, message });
-            None
-        };
-        let Some(item) = input.profiles.find(uid) else { return fail(format!("skipped: {uid} does not exist")) };
-        if item.kind != *expected {
-            return fail(format!("skipped: {uid} is a {} item, expected {}", item.kind.as_str(), expected.as_str()));
-        }
-        match read_text(paths, input, uid, &item.file) {
-            Ok(text) => Some(ChainItem { uid: uid.clone(), text }),
-            Err(e) => fail(format!("skipped: cannot read {}: {e}", item.file)),
-        }
-    };
-
-    let mut profile = None;
-    let mut chain = ProfileChain::default();
-    if let Some(item) = input.profiles.current_item() {
-        let text = read_text(paths, input, &item.uid, &item.file).map_err(|e| {
-            CoreError::with_source(
-                ErrorKind::ProfileInvalid,
-                format!("cannot read profile {} ({}): {e}", item.name, item.file),
-                e,
-            )
-        })?;
-        let config = yaml::parse_mapping(&text).map_err(|e| {
-            CoreError::new(ErrorKind::ProfileInvalid, format!("profile {} is not valid YAML: {e}", item.name))
-        })?;
-        profile = Some(LoadedProfile { uid: item.uid.clone(), name: item.name.clone(), config });
-        for (kind, uid) in item.option.chain() {
-            let loaded = read_item(uid, &kind);
-            let slot = match kind {
-                ProfileKind::Merge => &mut chain.merge,
-                ProfileKind::Script => &mut chain.script,
-                ProfileKind::Rules => &mut chain.rules,
-                ProfileKind::Proxies => &mut chain.proxies,
-                ProfileKind::Groups => &mut chain.groups,
-                _ => continue,
-            };
-            *slot = loaded;
-        }
-    }
-    let mut global = GlobalChain::default();
-    for (uid, kind, slot) in [
-        (GLOBAL_MERGE, ProfileKind::Merge, &mut global.merge),
-        (GLOBAL_SCRIPT, ProfileKind::Script, &mut global.script),
-    ] {
-        if input.profiles.find(uid).is_some() {
-            *slot = read_item(&Uid::from(uid), &kind);
-        }
-    }
-
-    let tun_forced_off = input.settings.tun.enable && !input.tun_capable;
-    let settings: std::borrow::Cow<'_, AppSettings> = if tun_forced_off {
-        let mut s = AppSettings::clone(&input.settings);
-        s.tun.enable = false;
-        std::borrow::Cow::Owned(s)
-    } else {
-        std::borrow::Cow::Borrowed(&input.settings)
-    };
-
-    let profile_uid = profile.as_ref().map(|p| p.uid.clone());
-    let out = enhance(EnhanceInput {
-        profile,
-        chain,
-        global,
-        base: &input.base.0,
-        settings: &settings,
-        dns: &input.dns,
-        controller: &input.controller,
-        script_limits: ScriptLimits::default(),
-    });
+    let mut loaded = Loaded::read(paths, input)?;
+    let extra_logs = std::mem::take(&mut loaded.logs);
+    let tun_forced_off = loaded.settings.is_some();
+    let profile_uid = loaded.profile.as_ref().map(|p| p.uid.clone());
+    let out = loaded.enhance_with(input, enhance);
 
     let mut chain_logs = out.chain_logs;
     for (uid, logs) in extra_logs {

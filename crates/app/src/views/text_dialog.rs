@@ -1,14 +1,16 @@
 //! 在对话框里编辑较长的文本（PAC 脚本、绕过列表、订阅和增强项文件等，docs/06-ui.md §5）。可以在保存前异步校验，
 //! 校验失败时对话框保持打开，错误显示在编辑框下面。超过 1 MiB 的文本先只读打开（docs/05-profiles.md §7.1）。
+//! 也可以只用来查看。
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use cg_core::CoreTask;
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -27,6 +29,7 @@ const READONLY_BYTES: usize = 1024 * 1024;
 
 type Validate = Box<dyn Fn(String, &App) -> CoreTask<()>>;
 type Apply = Box<dyn Fn(String, &mut App)>;
+type Action = Rc<dyn Fn(String, &mut Window, &mut App) -> Task<()>>;
 
 pub struct TextDialog {
     title: SharedString,
@@ -39,7 +42,9 @@ pub struct TextDialog {
     default: Option<String>,
     validate: Option<Validate>,
     apply: Option<Apply>,
+    action: Option<(SharedString, Lucide, Action)>,
     large: bool,
+    readonly: bool,
 }
 
 impl TextDialog {
@@ -52,7 +57,9 @@ impl TextDialog {
             default: None,
             validate: None,
             apply: None,
+            action: None,
             large: false,
+            readonly: false,
         }
     }
 
@@ -82,9 +89,26 @@ impl TextDialog {
         self
     }
 
+    /// 底部左侧的按钮，用编辑框当前的内容做别的事（例如脚本试运行）。返回的任务完成前按钮显示加载中。
+    pub fn action(
+        mut self,
+        label: impl Into<SharedString>,
+        icon: Lucide,
+        run: impl Fn(String, &mut Window, &mut App) -> Task<()> + 'static,
+    ) -> Self {
+        self.action = Some((label.into(), icon, Rc::new(run)));
+        self
+    }
+
     /// 编辑整个文件用的大对话框
     pub fn large(mut self) -> Self {
         self.large = true;
+        self
+    }
+
+    /// 只查看：没有保存，回车关闭
+    pub fn readonly(mut self) -> Self {
+        self.readonly = true;
         self
     }
 
@@ -118,16 +142,19 @@ struct DialogView {
     default: Option<SharedString>,
     validate: Option<Rc<Validate>>,
     apply: Option<Rc<Apply>>,
+    action: Option<(SharedString, Lucide, Action)>,
     saving: Option<Task<()>>,
+    running: Option<Task<()>>,
     error: Option<SharedString>,
     large: bool,
+    readonly: bool,
     /// 大文件只读，点击“仍要编辑”后解除
     locked: bool,
 }
 
 impl DialogView {
     fn new(options: TextDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locked = options.text.len() > READONLY_BYTES;
+        let locked = !options.readonly && options.text.len() > READONLY_BYTES;
         let editor = cx.new(|cx| {
             let state =
                 EditorState::new(window, cx).line_number(options.language.is_some()).default_value(options.text);
@@ -142,14 +169,21 @@ impl DialogView {
             default: options.default.map(SharedString::from),
             validate: options.validate.map(Rc::new),
             apply: options.apply.map(Rc::new),
+            action: options.action,
             saving: None,
+            running: None,
             error: None,
             large: options.large,
+            readonly: options.readonly,
             locked,
         }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.readonly {
+            window.close_dialog(cx);
+            return;
+        }
         if self.saving.is_some() || self.locked {
             return;
         }
@@ -183,6 +217,19 @@ impl DialogView {
         cx.notify();
     }
 
+    fn run_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, _, run)) = self.action.clone().filter(|_| self.running.is_none()) else { return };
+        let task = run(self.editor.read(cx).value().to_string(), window, cx);
+        self.running = Some(cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.running = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.default.clone().filter(|_| !self.locked) else { return };
         self.editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
@@ -203,7 +250,7 @@ impl Render for DialogView {
             EDITOR_HEIGHT
         };
         let footer = DialogFooter::new()
-            .when(self.default.is_some(), |this| {
+            .when(self.default.is_some() && !self.readonly, |this| {
                 this.child(
                     Button::new("reset")
                         .ghost()
@@ -211,21 +258,41 @@ impl Render for DialogView {
                         .disabled(saving || locked)
                         .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                 )
-                .child(div().flex_1())
             })
-            .child(
-                Button::new("cancel")
-                    .label(SharedString::from(t!("common.cancel")))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                Button::new("save")
-                    .primary()
-                    .label(SharedString::from(t!("common.save")))
-                    .loading(saving)
-                    .disabled(saving || locked)
-                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-            );
+            .when_some(self.action.clone(), |this, (label, icon, _)| {
+                this.child(
+                    Button::new("action")
+                        .ghost()
+                        .icon(Icon::from(icon))
+                        .label(label)
+                        .loading(self.running.is_some())
+                        .on_click(cx.listener(|this, _, window, cx| this.run_action(window, cx))),
+                )
+            })
+            .child(div().flex_1())
+            .when(self.readonly, |this| {
+                this.child(
+                    Button::new("close")
+                        .primary()
+                        .label(SharedString::from(t!("common.close")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+            })
+            .when(!self.readonly, |this| {
+                this.child(
+                    Button::new("cancel")
+                        .label(SharedString::from(t!("common.cancel")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new("save")
+                        .primary()
+                        .label(SharedString::from(t!("common.save")))
+                        .loading(saving)
+                        .disabled(saving || locked)
+                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                )
+            });
         v_flex()
             .gap_3()
             .when_some(self.hint.clone(), |this, hint| {
@@ -248,7 +315,7 @@ impl Render for DialogView {
                         ),
                 )
             })
-            .child(Editor::new(&self.editor).readonly(locked).h(px(height)))
+            .child(Editor::new(&self.editor).readonly(locked || self.readonly).h(px(height)))
             .when_some(self.error.clone(), |this, error| {
                 this.child(div().text_sm().text_color(theme.danger).child(error))
             })
