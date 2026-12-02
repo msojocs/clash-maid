@@ -1,5 +1,6 @@
-//! 首页（docs/06-ui.md §4）：可以选择显示哪些卡片的网格——当前订阅、当前节点、网络开关、流量、系统信息。
-//! 曲线的数据在 [`HomeModel`] 里，切换页面后保留；内存和连接数只在流量卡片显示时订阅。
+//! 首页（docs/06-ui.md §4）：可以选择显示哪些卡片的网格——当前订阅、当前节点、网络开关、流量、IP 信息、系统信息。
+//! 曲线的数据和 IP 信息在 [`HomeModel`] 里，切换页面后保留；内存和连接数只在流量卡片显示时订阅，
+//! IP 信息只在它的卡片显示时查询。
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -7,7 +8,9 @@ use std::time::{Duration, SystemTime};
 use cg_config::profile::{ProfileItem, ProfileKind};
 use cg_config::settings::{HomeCard, Page};
 use cg_config::{AppSettings, Profiles};
+use cg_core::CoreError;
 use cg_core::core::manager::{CoreState, RunMode, RunState};
+use cg_core::ipinfo::IpInfo;
 use cg_core::proxies::{ProxyView, test_url};
 use cg_core::settings::Timing;
 use cg_core::streams::ConnectionsView;
@@ -21,25 +24,22 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use rust_i18n::t;
 
 use super::common::{core_status, empty};
 use super::proxies::render_delay;
-use crate::app::home::Sample;
+use crate::app::home::{IpLookup, Sample};
 use crate::app::{self, notify, window};
 use crate::{fmt, models};
-
-/// 能在菜单里打开的卡片。IP 信息卡片还没有实现
-const CARDS: [HomeCard; 5] =
-    [HomeCard::Profile, HomeCard::CurrentProxy, HomeCard::Network, HomeCard::Traffic, HomeCard::System];
 
 const MODES: [TunnelMode; 3] = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
 
@@ -84,6 +84,18 @@ fn toggle_card(card: HomeCard, cx: &mut App) {
     });
 }
 
+/// IP 信息卡片显示着、内核在运行时，按需要查询出口 IP
+fn sync_ip(cx: &mut App) {
+    if !models::settings(cx).ui.home_cards.contains(&HomeCard::IpInfo) {
+        return;
+    }
+    let models = app::models(cx);
+    if let CoreState::Running { since, .. } = models.run.read(cx).get().core {
+        let home = models.home.clone();
+        home.update(cx, |home, cx| home.lookup_ip(since, false, cx));
+    }
+}
+
 fn os_name() -> SharedString {
     static NAME: OnceLock<SharedString> = OnceLock::new();
     NAME.get_or_init(|| cg_platform::os::name().into()).clone()
@@ -102,9 +114,13 @@ impl HomePage {
         let models = app::models(cx).clone();
         let subscriptions = vec![
             cx.observe(&models.home, |_, _, cx| cx.notify()),
-            cx.observe(&models.run, |_, _, cx| cx.notify()),
+            cx.observe(&models.run, |_, _, cx| {
+                sync_ip(cx);
+                cx.notify();
+            }),
             cx.observe(&models.settings, |this, _, cx| {
                 this.sync_streams(cx);
+                sync_ip(cx);
                 cx.notify();
             }),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
@@ -117,6 +133,7 @@ impl HomePage {
         ];
         let mut page = Self { memory: None, connections: None, streams: None, _subscriptions: subscriptions };
         page.sync_streams(cx);
+        sync_ip(cx);
         page
     }
 
@@ -179,7 +196,7 @@ impl HomePage {
                 .label(SharedString::from(t!("home.cards")))
                 .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, cx| {
                     let shown = models::settings(cx).ui.home_cards.clone();
-                    CARDS.into_iter().fold(menu, |menu, card| {
+                    HomeCard::ALL.into_iter().fold(menu, |menu, card| {
                         menu.item(
                             PopupMenuItem::new(card_title(card))
                                 .checked(shown.contains(&card))
@@ -190,17 +207,17 @@ impl HomePage {
         )
     }
 
-    fn render_card(&self, card: HomeCard, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_card(&self, card: HomeCard, cx: &mut Context<Self>) -> AnyElement {
         let (actions, body) = match card {
             HomeCard::Profile => profile_card(cx),
             HomeCard::CurrentProxy => proxy_card(cx),
             HomeCard::Network => (None, network_card(cx)),
             HomeCard::Traffic => (None, self.traffic_card(cx)),
+            HomeCard::IpInfo => ip_card(cx),
             HomeCard::System => system_card(cx),
-            HomeCard::IpInfo => return None,
         };
         let frame = frame(card, actions, cx).child(body);
-        Some(if card == HomeCard::Traffic { frame.col_span_full() } else { frame }.into_any_element())
+        if card == HomeCard::Traffic { frame.col_span_full() } else { frame }.into_any_element()
     }
 
     fn traffic_card(&self, cx: &App) -> AnyElement {
@@ -258,7 +275,7 @@ impl HomePage {
 impl Render for HomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cards: Vec<AnyElement> =
-            models::settings(cx).ui.home_cards.clone().into_iter().filter_map(|c| self.render_card(c, cx)).collect();
+            models::settings(cx).ui.home_cards.clone().into_iter().map(|c| self.render_card(c, cx)).collect();
         let body = if cards.is_empty() {
             empty(Lucide::LayoutGrid, t!("home.no_cards"), Some(t!("home.no_cards_desc").into())).into_any_element()
         } else {
@@ -633,8 +650,137 @@ fn traffic_chart(up: Hsla, down: Hsla, cx: &App) -> impl IntoElement {
         .appear(false)
 }
 
-fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+fn ip_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+    let models = app::models(cx);
+    let CoreState::Running { since, .. } = models.run.read(cx).get().core else {
+        return (None, hint(t!("core.not_running"), cx).into_any_element());
+    };
+    let home = models.home.read(cx);
+    let (lookup, hidden) = (home.ip(), home.ip_hidden());
+
+    let actions = h_flex()
+        .gap_1()
+        .child(
+            Button::new("toggle-ip")
+                .xsmall()
+                .ghost()
+                .icon(Icon::from(if hidden { Lucide::EyeOff } else { Lucide::Eye }))
+                .tooltip(SharedString::from(if hidden { t!("home.ip.show") } else { t!("home.ip.hide") }))
+                .on_click(move |_, _, cx| {
+                    let home = app::models(cx).home.clone();
+                    home.update(cx, |home, cx| home.set_ip_hidden(!hidden, cx));
+                }),
+        )
+        .child(
+            Button::new("refresh-ip")
+                .xsmall()
+                .ghost()
+                .icon(Icon::from(Lucide::RefreshCw))
+                .tooltip(SharedString::from(t!("common.refresh")))
+                .loading(lookup.is_loading())
+                .disabled(lookup.is_loading())
+                .on_click(move |_, _, cx| {
+                    let home = app::models(cx).home.clone();
+                    home.update(cx, |home, cx| home.lookup_ip(since, true, cx));
+                }),
+        )
+        .into_any_element();
+
+    let body = match (&lookup.info, &lookup.error) {
+        (Some(info), _) => ip_body(info, lookup, hidden, cx).into_any_element(),
+        (None, Some(e)) => error_line("ip-error", e, cx).text_sm().into_any_element(),
+        (None, None) => h_flex()
+            .gap_2()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(Spinner::new().xsmall())
+            .child(SharedString::from(t!("home.ip.looking_up")))
+            .into_any_element(),
+    };
+    (Some(actions), body)
+}
+
+fn ip_body(info: &IpInfo, lookup: &IpLookup, hidden: bool, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
+    let dash = || "—".to_owned();
+    let mut place: Vec<&str> = Vec::new();
+    for part in [&info.city, &info.region].into_iter().flatten() {
+        if !place.contains(&part.as_str()) {
+            place.push(part);
+        }
+    }
+    let asn = info.asn.map(|n| match info.as_name.as_ref().filter(|name| Some(*name) != info.isp.as_ref()) {
+        Some(name) => format!("AS{n} {name}"),
+        None => format!("AS{n}"),
+    });
+    let text = |value: Option<String>| div().min_w_0().truncate().child(value.unwrap_or_else(dash)).into_any_element();
+    let rows: [(SharedString, AnyElement); 5] = [
+        (t!("home.ip.country").into(), text(info.country.clone().or_else(|| info.country_code.clone()))),
+        (t!("home.ip.location").into(), text(Some(place.join(", ")).filter(|p| !p.is_empty()))),
+        (t!("home.ip.isp").into(), text(info.isp.clone())),
+        (t!("home.ip.asn").into(), text(asn)),
+        (t!("home.ip.timezone").into(), text(info.timezone.clone())),
+    ];
+    // 重新查询失败时显示错误，之前的结果还在
+    let footer = match &lookup.error {
+        Some(e) => error_line("ip-error", e, cx).into_any_element(),
+        None => div()
+            .truncate()
+            .text_color(theme.muted_foreground)
+            .when_some(lookup.updated, |this, updated| {
+                this.child(SharedString::from(t!(
+                    "home.ip.source",
+                    source = info.source,
+                    ago = fmt::ago(updated, SystemTime::now())
+                )))
+            })
+            .into_any_element(),
+    };
+
+    v_flex()
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .child(div().flex_1().min_w_0().truncate().text_lg().font_semibold().child(if hidden {
+                    "••••••••".to_owned()
+                } else {
+                    info.ip.to_string()
+                }))
+                .when_some(info.country_code.clone().filter(|_| info.country.is_some()), |this, code| {
+                    this.child(Tag::secondary().small().child(code))
+                }),
+        )
+        .child(info_rows(rows, cx))
+        .child(div().text_xs().child(footer))
+}
+
+/// 一行错误，完整的内容在提示里
+fn error_line(id: &'static str, error: &CoreError, cx: &App) -> Stateful<Div> {
+    let detail = format!("{}: {}", notify::error_title(error), error.detail);
+    div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .text_color(cx.theme().danger)
+        .child(detail.clone())
+        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+}
+
+/// 左边名称、右边值的几行
+fn info_rows(rows: impl IntoIterator<Item = (SharedString, AnyElement)>, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().gap_2().text_sm().children(rows.into_iter().map(|(label, value)| {
+        h_flex()
+            .gap_3()
+            .justify_between()
+            .child(div().flex_shrink_0().text_color(theme.muted_foreground).child(label))
+            .child(value)
+    }))
+}
+
+fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     let run: Arc<RunState> = app::models(cx).run.read(cx).get().clone();
     let (state, color) = core_status(&run.core, cx);
     let mode = match &run.core {
@@ -693,16 +839,5 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
         (t!("home.os").into(), div().min_w_0().truncate().child(os_name()).into_any_element()),
     ];
 
-    let body = v_flex()
-        .gap_2()
-        .text_sm()
-        .children(rows.into_iter().map(|(label, value)| {
-            h_flex()
-                .gap_3()
-                .justify_between()
-                .child(div().flex_shrink_0().text_color(theme.muted_foreground).child(label))
-                .child(value)
-        }))
-        .into_any_element();
-    (Some(action.into_any_element()), body)
+    (Some(action.into_any_element()), info_rows(rows, cx).into_any_element())
 }

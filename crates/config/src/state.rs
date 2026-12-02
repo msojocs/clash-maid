@@ -23,6 +23,8 @@ pub struct AppState {
     pub skipped_version: Option<String>,
     /// 表格的列宽和隐藏的列，按表格（`connections`、`rules`）
     pub tables: BTreeMap<String, TableLayout>,
+    /// 主页的 IP 信息卡片不显示 IP
+    pub hide_ip: bool,
     #[serde(flatten)]
     pub unknown: Mapping,
 }
@@ -37,6 +39,7 @@ impl Default for AppState {
             sysproxy: None,
             skipped_version: None,
             tables: BTreeMap::new(),
+            hide_ip: false,
             unknown: Mapping::new(),
         }
     }

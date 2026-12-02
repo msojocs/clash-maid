@@ -44,6 +44,8 @@ pub enum ErrorKind {
     PacInvalid,
     /// 全局快捷键无法注册，通常是被其他程序占用
     Hotkey,
+    /// 经内核的网络请求失败，例如查询 IP 信息
+    Network,
     Cancelled,
     Internal,
     Unsupported,
@@ -69,6 +71,7 @@ impl ErrorKind {
             Self::SystemProxy => "error.system_proxy",
             Self::PacInvalid => "error.pac_invalid",
             Self::Hotkey => "error.hotkey",
+            Self::Network => "error.network",
             Self::Cancelled => "error.cancelled",
             Self::Internal => "error.internal",
             Self::Unsupported => "error.unsupported",

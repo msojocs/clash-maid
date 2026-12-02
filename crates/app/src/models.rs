@@ -256,7 +256,7 @@ impl Models {
             runtime: Live::new(core.runtime_config(), cx),
             proxies: Live::new(core.proxies().subscribe(), cx),
             delays: Live::new(core.proxies().delays().subscribe(), cx),
-            home: HomeModel::new(&traffic, cx),
+            home: HomeModel::new(core, &traffic, cx),
             traffic,
             sysproxy: Live::new(core.sysproxy().status(), cx),
             upgrade: CoreUpgrade::new(core, cx),

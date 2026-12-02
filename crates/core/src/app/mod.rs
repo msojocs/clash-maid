@@ -34,6 +34,7 @@ use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDe
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::{CoreEvent, Notice, NoticeLevel};
+use crate::ipinfo::IpInfo;
 use crate::logging::{self, CORE_LOG, FileSink, Limits};
 use crate::profiles::scheduler::{SchedulerDeps, UpdateScheduler};
 use crate::profiles::{ProfileDeps, ProfileService};
@@ -469,6 +470,12 @@ impl AppCore {
     pub fn test_site(&self, url: String) -> CoreTask<DelayState> {
         let sites = self.inner.sites.clone();
         CoreTask::spawn(&self.inner.rt, async move { sites.test(&url).await })
+    }
+
+    /// 主页的 IP 信息：经内核的代理端口查询出口 IP 和它的位置
+    pub fn ip_info(&self) -> CoreTask<IpInfo> {
+        let sites = self.inner.sites.clone();
+        CoreTask::spawn(&self.inner.rt, async move { sites.ip_info().await })
     }
 
     /// 直接调用控制器 API（规则、provider、DNS 缓存等没有单独服务的功能）。内核不在运行时返回 `CoreNotRunning`。

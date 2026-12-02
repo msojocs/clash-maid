@@ -1,4 +1,5 @@
 //! “测试”页的网站测试（docs/06-ui.md §4）：经内核的代理端口请求网站，记下收到响应头用的时间。
+//! 主页的 IP 信息也经同一个客户端查询（[`crate::ipinfo`]）。
 //!
 //! 每次都新建连接，不跟随跳转。除了网关错误（内核连不上目标时对 http:// 地址返回 502），
 //! 任何 HTTP 状态都算连通。
@@ -13,6 +14,7 @@ use tokio::sync::watch;
 
 use crate::core::manager::RunState;
 use crate::error::{CoreError, ErrorKind, Result};
+use crate::ipinfo::{self, IpInfo};
 use crate::profiles::download::{CoreProxy, describe};
 use crate::proxies::DelayState;
 use crate::runtime::RuntimeConfig;
@@ -46,6 +48,12 @@ impl SiteTester {
         Ok(probe(&client, url, timeout).await)
     }
 
+    /// 查询出口 IP 和它的位置。内核没有运行时返回 `CoreNotRunning`。
+    pub async fn ip_info(&self) -> Result<IpInfo> {
+        let client = self.client()?;
+        ipinfo::lookup(&client, ipinfo::SERVICES).await
+    }
+
     fn client(&self) -> Result<reqwest::Client> {
         let deps = &self.inner.deps;
         if !deps.core.borrow().core.is_running() {
@@ -67,7 +75,7 @@ impl SiteTester {
     }
 }
 
-fn client(proxy: &CoreProxy) -> Result<reqwest::Client> {
+pub(crate) fn client(proxy: &CoreProxy) -> Result<reqwest::Client> {
     crate::ensure_crypto_provider();
     let mut p = reqwest::Proxy::all(proxy.url())
         .map_err(|e| CoreError::internal(format!("invalid core proxy address: {e}")))?;

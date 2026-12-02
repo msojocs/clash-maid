@@ -1,14 +1,17 @@
-//! 首页的数据（docs/06-ui.md §4）：最近十分钟的速率曲线，以及当前节点卡片选中的组。
+//! 首页的数据（docs/06-ui.md §4）：最近十分钟的速率曲线、当前节点卡片选中的组、IP 信息。
 //! 速率每推送一次取一个点（约每秒一次），首页没有打开时也在取，回到首页时曲线是连续的。
 //! 内核没有运行时没有推送，曲线停在原处。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
+use cg_core::ipinfo::IpInfo;
 use cg_core::proxies::{GroupView, ProxyView};
+use cg_core::{AppCore, CoreError};
 use cg_mihomo::Traffic;
 use chrono::Local;
-use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
 
 use crate::models::Live;
 
@@ -44,18 +47,57 @@ impl History {
     }
 }
 
+/// IP 信息查询过这么久后，再打开卡片时重新查询
+const IP_STALE: Duration = Duration::from_secs(10 * 60);
+
+/// IP 信息卡片的查询结果。内核重启后出口可能变了，清空重新查询。
+#[derive(Default)]
+pub struct IpLookup {
+    pub info: Option<IpInfo>,
+    /// 最近一次查询失败；之前查到的结果还保留
+    pub error: Option<CoreError>,
+    /// 最近一次查询完成的时刻
+    pub updated: Option<SystemTime>,
+    /// 查询时内核的启动时刻
+    core_since: Option<SystemTime>,
+    task: Option<Task<()>>,
+    loading: bool,
+}
+
+impl IpLookup {
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// 是否要（重新）查询：内核重启过、没有查过或结果过期、`force`；正在查询时不重复
+    fn wants(&self, since: SystemTime, force: bool, now: SystemTime) -> bool {
+        if self.core_since != Some(since) {
+            return true;
+        }
+        let stale = self.updated.is_none_or(|t| now.duration_since(t).is_ok_and(|d| d >= IP_STALE));
+        !self.loading && (force || stale)
+    }
+}
+
 pub struct HomeModel {
+    core: AppCore,
     history: History,
     /// 当前节点卡片上选的组
     group: Option<String>,
+    ip: IpLookup,
+    /// IP 信息卡片不显示 IP，记在 state.yaml
+    ip_hidden: bool,
     _sampler: Subscription,
 }
 
 impl HomeModel {
-    pub fn new(traffic: &Entity<Live<Traffic>>, cx: &mut App) -> Entity<Self> {
+    pub fn new(core: &AppCore, traffic: &Entity<Live<Traffic>>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx: &mut Context<Self>| Self {
+            core: core.clone(),
             history: History::default(),
             group: None,
+            ip: IpLookup::default(),
+            ip_hidden: core.app_state().borrow().hide_ip,
             // 内核每秒推送一次速率，每次推送取一个点
             _sampler: cx.observe(traffic, |this, traffic, cx| {
                 let traffic = *traffic.read(cx).get();
@@ -77,6 +119,50 @@ impl HomeModel {
 
     pub fn set_group(&mut self, group: String, cx: &mut Context<Self>) {
         self.group = Some(group);
+        cx.notify();
+    }
+
+    pub fn ip(&self) -> &IpLookup {
+        &self.ip
+    }
+
+    /// 内核这次运行（`since` 是它的启动时刻）还没有查过或结果过期时查询出口 IP；`force` 时总是查询
+    pub fn lookup_ip(&mut self, since: SystemTime, force: bool, cx: &mut Context<Self>) {
+        if !self.ip.wants(since, force, SystemTime::now()) {
+            return;
+        }
+        if self.ip.core_since != Some(since) {
+            // 换掉上一次运行的查询，旧的结果不再显示
+            self.ip = IpLookup { core_since: Some(since), ..Default::default() };
+        }
+        self.ip.loading = true;
+        let task = self.core.ip_info();
+        self.ip.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let ip = &mut this.ip;
+                ip.loading = false;
+                ip.updated = Some(SystemTime::now());
+                match result {
+                    Ok(info) => {
+                        ip.info = Some(info);
+                        ip.error = None;
+                    }
+                    Err(e) => ip.error = Some(e),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn ip_hidden(&self) -> bool {
+        self.ip_hidden
+    }
+
+    pub fn set_ip_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.ip_hidden = hidden;
+        self.core.update_state(move |state| state.hide_ip = hidden).detach();
         cx.notify();
     }
 }
@@ -114,6 +200,28 @@ mod tests {
         assert_eq!(padded.len(), HISTORY_LEN);
         assert_eq!(padded[0], sample(6));
         assert_eq!(padded[HISTORY_LEN - 1], sample(HISTORY_LEN as u64 + 5));
+    }
+
+    #[test]
+    fn looks_up_the_ip_again_when_needed() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let later = start + Duration::from_secs(5);
+        let mut ip = IpLookup::default();
+        assert!(ip.wants(start, false, later));
+
+        ip.core_since = Some(start);
+        ip.loading = true;
+        // 正在查询时不重复，内核重启了就重新查
+        assert!(!ip.wants(start, true, later));
+        assert!(ip.wants(later, false, later));
+
+        ip.loading = false;
+        ip.updated = Some(later);
+        assert!(!ip.wants(start, false, later + Duration::from_secs(60)));
+        assert!(ip.wants(start, true, later + Duration::from_secs(60)));
+        assert!(ip.wants(start, false, later + IP_STALE));
+        // 系统时间往回调了，不算过期
+        assert!(!ip.wants(start, false, start));
     }
 
     #[test]

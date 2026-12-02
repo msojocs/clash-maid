@@ -1096,6 +1096,34 @@ home:
   os:
     en: Operating system
     zh-CN: 操作系统
+  ip:
+    hide:
+      en: Hide the IP
+      zh-CN: 隐藏 IP
+    show:
+      en: Show the IP
+      zh-CN: 显示 IP
+    looking_up:
+      en: Looking up…
+      zh-CN: 正在查询…
+    country:
+      en: Country or region
+      zh-CN: 国家或地区
+    location:
+      en: Location
+      zh-CN: 位置
+    isp:
+      en: ISP
+      zh-CN: 运营商
+    asn:
+      en: ASN
+      zh-CN: 自治系统
+    timezone:
+      en: Time zone
+      zh-CN: 时区
+    source:
+      en: "From %{source}, %{ago}"
+      zh-CN: "来自 %{source}，%{ago}"
 
 tests:
   desc:
@@ -2020,6 +2048,9 @@ error:
   hotkey:
     en: Cannot register the shortcut
     zh-CN: 无法注册快捷键
+  network:
+    en: Network request failed
+    zh-CN: 网络请求失败
   cancelled:
     en: Cancelled
     zh-CN: 已取消

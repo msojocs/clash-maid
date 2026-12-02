@@ -7,6 +7,7 @@ pub mod controller;
 pub mod core;
 pub mod error;
 pub mod events;
+pub mod ipinfo;
 pub mod logging;
 pub mod profiles;
 pub mod proxies;
