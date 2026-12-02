@@ -126,6 +126,12 @@ pub struct GeneralSettings {
     pub dark_theme: Option<String>,
     /// 强调色 `#RRGGBB`，替换主题的主色
     pub accent_color: Option<String>,
+    /// 界面字体和等宽字体的名字，`None` 用主题的或系统的
+    pub font_family: Option<String>,
+    pub mono_font_family: Option<String>,
+    /// 界面字号（像素），整个界面随它缩放；`None` 用主题的
+    #[serde(deserialize_with = "lenient")]
+    pub font_size: Option<u8>,
     #[serde(deserialize_with = "lenient")]
     pub start_page: Page,
     pub silent_start: bool,
@@ -148,6 +154,9 @@ impl Default for GeneralSettings {
             light_theme: None,
             dark_theme: None,
             accent_color: None,
+            font_family: None,
+            mono_font_family: None,
+            font_size: None,
             start_page: Page::default(),
             silent_start: false,
             autostart: false,
@@ -166,6 +175,9 @@ effects_table! {
         light_theme => [THEME],
         dark_theme => [THEME],
         accent_color => [THEME],
+        font_family => [THEME],
+        mono_font_family => [THEME],
+        font_size => [THEME],
         start_page => [],
         silent_start => [],
         autostart => [AUTOSTART],

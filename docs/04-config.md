@@ -50,7 +50,7 @@ CVR 的 `IVerge` 是一个扁平结构，有 100 多个 `Option<T>` 字段。本
 #[serde(default, rename_all = "kebab-case")]
 pub struct AppSettings {
     pub version: u32,                 // 结构版本，用于迁移（§8.1）
-    pub general: GeneralSettings,     // 语言、主题模式、浅色和深色主题、强调色、起始页、静默启动、开机自启、关闭窗口行为、检查更新
+    pub general: GeneralSettings,     // 语言、主题模式、浅色和深色主题、强调色、字体和字号、起始页、静默启动、开机自启、关闭窗口行为、检查更新
     pub system_proxy: SysProxySettings, // 开关、守护及间隔、绕过列表、是否使用默认绕过、PAC 及其内容、代理主机
     pub tun: TunSettings,             // 开关（TUN 参数本身在 clash-base.yaml 中）
     pub core: CoreSettings,           // 内核渠道、prefer_service、各端口开关、外部控制器、Web 面板列表

@@ -1,13 +1,23 @@
-//! 主题的挑选和强调色（docs/06-ui.md §7）
+//! 主题的挑选和设置里叠加的外观：强调色、字体（docs/06-ui.md §7）
 
+use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
+use cg_config::settings::GeneralSettings;
+use gpui_kit::base::TypographyTokens;
 use gpui_kit::component::{Colorize as _, ThemeConfig, ThemeMode, ThemeRegistry, try_parse_color};
-use gpui_kit::{Hsla, Rgba};
+use gpui_kit::{App, Hsla, Rgba, SharedString};
 
 /// 强调色上的文字：白色或近黑色，取对比度高的
 const LIGHT_TEXT: &str = "#FFFFFF";
 const DARK_TEXT: &str = "#0A0A0A";
+
+/// GPUI 自己解析的系统界面字体，不在已安装字体的列表里
+const SYSTEM_UI_FONT: &str = ".SystemUIFont";
+
+/// 可选的界面字号
+pub const FONT_SIZES: RangeInclusive<u8> = 12..=20;
 
 /// `mode` 可选的主题，内置的在前
 pub fn choices(registry: &ThemeRegistry, mode: ThemeMode) -> Vec<Rc<ThemeConfig>> {
@@ -21,6 +31,63 @@ pub fn selected(registry: &ThemeRegistry, name: Option<&str>, mode: ThemeMode) -
     found.unwrap_or(default).clone()
 }
 
+/// 设置里叠加在主题上的部分
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overrides {
+    pub accent: Option<Hsla>,
+    pub font_family: Option<String>,
+    pub mono_font_family: Option<String>,
+    pub font_size: Option<u8>,
+}
+
+impl Overrides {
+    pub fn of(general: &GeneralSettings) -> Self {
+        Self {
+            accent: parse_accent(general.accent_color.as_deref()),
+            font_family: general.font_family.clone(),
+            mono_font_family: general.mono_font_family.clone(),
+            font_size: general.font_size.filter(|size| FONT_SIZES.contains(size)),
+        }
+    }
+}
+
+/// 已安装的字体，按名字排序。只在第一次用到时列一次，运行中新装的字体重启后才有
+pub fn installed_fonts(cx: &App) -> &'static [String] {
+    static FONTS: OnceLock<Vec<String>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut fonts = cx.text_system().all_font_names();
+        fonts.sort_by_cached_key(|name| name.to_lowercase());
+        fonts.dedup();
+        fonts
+    })
+}
+
+/// 叠加设置后的主题。
+///
+/// 字体总是写全，因为 GPUI Kit 只应用主题里写了的字体，没写的沿用上一个主题的。
+/// 没安装的字体不用，GPUI 排版时找不到字体会崩溃。
+pub fn customize(config: &ThemeConfig, overrides: &Overrides, installed: &[String]) -> ThemeConfig {
+    let mut config = config.clone();
+    if let Some(accent) = overrides.accent {
+        set_accent(&mut config, accent);
+    }
+    let defaults = TypographyTokens::default();
+    let usable = |name: &SharedString| name == SYSTEM_UI_FONT || installed.iter().any(|f| f == name.as_ref());
+    let family = |chosen: &Option<String>, theme: &Option<SharedString>, default: SharedString| {
+        let chosen = chosen.clone().map(SharedString::from);
+        chosen.into_iter().chain(theme.clone()).find(usable).unwrap_or(default)
+    };
+    config.font_family = Some(family(&overrides.font_family, &config.font_family, defaults.sans));
+    config.mono_font_family = Some(family(&overrides.mono_font_family, &config.mono_font_family, defaults.mono));
+    let theme_size = config.font_size.filter(|s| *s > 0.).unwrap_or(f32::from(defaults.md.size));
+    let size = overrides.font_size.map_or(theme_size, f32::from);
+    // 等宽字体的字号是绝对的，跟着界面字号等比缩放
+    let mono_size = config.mono_font_size.unwrap_or(f32::from(defaults.mono_md.size));
+    config.font_size = Some(size);
+    config.mono_font_size = Some(mono_size * size / theme_size);
+    config
+}
+
 /// 设置里的强调色，写错了当作没有
 pub fn parse_accent(text: Option<&str>) -> Option<Hsla> {
     text.and_then(|t| try_parse_color(t.trim()).ok()).map(|c| Hsla { a: 1., ..c })
@@ -32,8 +99,7 @@ pub fn accent_text(color: Hsla) -> String {
 }
 
 /// 把主色换成强调色。由主色推出来的悬停、按下、进度条、侧栏选中等颜色去掉，交给 GPUI Kit 重新推算
-pub fn with_accent(config: &ThemeConfig, accent: Hsla) -> ThemeConfig {
-    let mut config = config.clone();
+fn set_accent(config: &mut ThemeConfig, accent: Hsla) {
     let colors = &mut config.colors;
     let hex = accent_text(accent);
     colors.primary = Some(hex.clone().into());
@@ -53,7 +119,6 @@ pub fn with_accent(config: &ThemeConfig, accent: Hsla) -> ThemeConfig {
     ] {
         *derived = None;
     }
-    config
 }
 
 fn text_on(background: Hsla) -> &'static str {
@@ -108,7 +173,8 @@ mod tests {
         config.colors.progress_bar = Some("#171717".into());
         config.colors.danger = Some("#DC2626".into());
         let accent = color("#2563EB");
-        let config = with_accent(&config, accent);
+        let overrides = Overrides { accent: Some(accent), ..Default::default() };
+        let config = customize(&config, &overrides, &[]);
         assert_eq!(config.colors.primary_hover, None);
         assert_eq!(config.colors.danger.as_deref(), Some("#DC2626"));
 
@@ -119,5 +185,40 @@ mod tests {
         assert_eq!(theme.ring, accent);
         assert_eq!(theme.primary_foreground, color(LIGHT_TEXT));
         assert_ne!(theme.primary_hover, color("#262626"));
+    }
+
+    #[test]
+    fn fonts_are_always_set_and_installed() {
+        let installed = ["Noto Sans".to_owned(), "Fira Code".to_owned()];
+        let defaults = TypographyTokens::default();
+        let mut themed = ThemeConfig::default();
+        themed.font_family = Some("Missing Sans".into());
+        themed.mono_font_family = Some("Fira Code".into());
+        themed.font_size = Some(14.);
+        themed.mono_font_size = Some(12.);
+
+        // 主题里装了的字体照用，没装的换成默认的
+        let config = customize(&themed, &Overrides::default(), &installed);
+        assert_eq!(config.font_family, Some(defaults.sans.clone()));
+        assert_eq!(config.mono_font_family.as_deref(), Some("Fira Code"));
+        assert_eq!((config.font_size, config.mono_font_size), (Some(14.), Some(12.)));
+        // 主题没写的写上默认值，免得沿用上一个主题的
+        let config = customize(&ThemeConfig::default(), &Overrides::default(), &installed);
+        assert_eq!(config.mono_font_family, Some(defaults.mono.clone()));
+        assert_eq!((config.font_size, config.mono_font_size), (Some(16.), Some(13.)));
+
+        // 设置优先，但没装的不用；等宽字体的字号等比缩放
+        let mut general = GeneralSettings {
+            font_family: Some("Noto Sans".into()),
+            mono_font_family: Some("Gone Mono".into()),
+            font_size: Some(21),
+            ..Default::default()
+        };
+        assert_eq!(Overrides::of(&general).font_size, None);
+        general.font_size = Some(*FONT_SIZES.end());
+        let config = customize(&themed, &Overrides::of(&general), &installed);
+        assert_eq!(config.font_family.as_deref(), Some("Noto Sans"));
+        assert_eq!(config.mono_font_family.as_deref(), Some("Fira Code"));
+        assert_eq!((config.font_size, config.mono_font_size), (Some(20.), Some(12. * 20. / 14.)));
     }
 }

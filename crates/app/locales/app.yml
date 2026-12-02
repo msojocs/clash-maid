@@ -1745,6 +1745,27 @@ settings:
     themes_dir_desc:
       en: Put theme files in GPUI Kit's JSON format in this folder; changes are loaded automatically
       zh-CN: 把 GPUI Kit 格式的主题 JSON 文件放进这个目录，修改后自动加载
+    font:
+      en: Font
+      zh-CN: 字体
+    font_size:
+      en: Font size
+      zh-CN: 字号
+    font_size_desc:
+      en: The whole interface scales with it
+      zh-CN: 整个界面随字号缩放
+    mono_font:
+      en: Monospace font
+      zh-CN: 等宽字体
+    mono_font_desc:
+      en: Used for logs, editors and the like
+      zh-CN: 用于日志、编辑器等处
+    font_default:
+      en: Default
+      zh-CN: 默认
+    font_search:
+      en: Search fonts
+      zh-CN: 搜索字体
     open_themes_dir:
       en: Open folder
       zh-CN: 打开目录

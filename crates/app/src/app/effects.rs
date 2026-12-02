@@ -107,14 +107,11 @@ pub fn apply_theme(cx: &mut App) {
         ThemeSetting::Dark => ThemeMode::Dark,
         ThemeSetting::System => cx.window_appearance().into(),
     };
-    let accent = theme::parse_accent(general.accent_color.as_deref());
+    let overrides = theme::Overrides::of(&general);
+    let installed = theme::installed_fonts(cx);
     let registry = ThemeRegistry::global(cx);
     let config = |name: Option<&str>, mode| {
-        let config = theme::selected(registry, name, mode);
-        match accent {
-            Some(accent) => Rc::new(theme::with_accent(&config, accent)),
-            None => config,
-        }
+        Rc::new(theme::customize(&theme::selected(registry, name, mode), &overrides, installed))
     };
     let light = config(general.light_theme.as_deref(), ThemeMode::Light);
     let dark = config(general.dark_theme.as_deref(), ThemeMode::Dark);
@@ -128,7 +125,7 @@ pub fn apply_theme(cx: &mut App) {
     Theme::change(mode, None, cx);
 }
 
-/// 叠加强调色时每次都是新的 `Rc`，比较内容
+/// 叠加设置后每次都是新的 `Rc`，比较内容
 fn same(a: &Rc<ThemeConfig>, b: &Rc<ThemeConfig>) -> bool {
     Rc::ptr_eq(a, b) || serde_json::to_value(&**a).ok() == serde_json::to_value(&**b).ok()
 }

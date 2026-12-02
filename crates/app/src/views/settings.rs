@@ -25,12 +25,13 @@ use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, Colo
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
 };
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, ThemeMode, ThemeRegistry, WindowExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, ThemeMode, ThemeRegistry, WindowExt as _, h_flex,
 };
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, Hsla, IntoElement, ParentElement as _, Render, SharedString,
@@ -45,6 +46,8 @@ use crate::app::hotkeys::{self, Hotkeys, Unavailable};
 use crate::app::{self, notify};
 use crate::command::Command;
 use crate::{fmt, i18n, models, theme};
+
+type FontSelect = SelectState<SearchableVec<SharedString>>;
 
 const THEMES: &[(Theme, &str)] = &[
     (Theme::System, "settings.general.theme_system"),
@@ -148,6 +151,9 @@ pub struct SettingsPage {
     state: Entity<SettingsState>,
     /// 强调色的取色器
     accent: Entity<ColorPickerState>,
+    /// 界面字体、等宽字体的选择框
+    ui_font: Entity<FontSelect>,
+    mono_font: Entity<FontSelect>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,7 +161,8 @@ impl SettingsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
         let state = cx.new(|cx| SettingsState::new(window, cx));
-        let accent_color = theme::parse_accent(models::settings(cx).general.accent_color.as_deref());
+        let general = models::settings(cx).general.clone();
+        let accent_color = theme::parse_accent(general.accent_color.as_deref());
         let accent = cx.new(|cx| {
             let state = ColorPickerState::new(window, cx);
             match accent_color {
@@ -163,15 +170,20 @@ impl SettingsPage {
                 None => state,
             }
         });
+        let fonts: Vec<_> = theme::installed_fonts(cx).iter().map(|name| SharedString::from(name.clone())).collect();
+        let ui_font = font_select(&fonts, general.font_family.as_deref(), window, cx);
+        let mono_font = font_select(&fonts, general.mono_font_family.as_deref(), window, cx);
         let subscriptions = vec![
             cx.observe(&models.settings, |_, _, cx| cx.notify()),
-            cx.observe_in(&models.settings, window, |this, _, window, cx| this.sync_accent(window, cx)),
+            cx.observe_in(&models.settings, window, |this, _, window, cx| this.sync_pickers(window, cx)),
             cx.subscribe(&accent, |_, _, event: &ColorPickerEvent, cx| {
                 let ColorPickerEvent::Change(color) = event;
                 let text = color.map(theme::accent_text);
                 // 拖动滑块时连续变化
                 models::update_settings(cx, Timing::Debounced, move |s| s.general.accent_color = text.clone());
             }),
+            cx.subscribe(&ui_font, |_, _, event, cx| set_font(event, |s| &mut s.general.font_family, cx)),
+            cx.subscribe(&mono_font, |_, _, event, cx| set_font(event, |s| &mut s.general.mono_font_family, cx)),
             // 主题目录里的文件变了
             cx.observe_global::<ThemeRegistry>(|_, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
@@ -194,20 +206,29 @@ impl SettingsPage {
             }),
         ];
         cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
-        Self { geo: None, lan: None, state, accent, _subscriptions: subscriptions }
+        Self { geo: None, lan: None, state, accent, ui_font, mono_font, _subscriptions: subscriptions }
     }
 
-    /// 设置在别处改了（恢复主题的颜色、重置设置、导入）时更新取色器
-    fn sync_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = theme::parse_accent(models::settings(cx).general.accent_color.as_deref());
+    /// 设置在别处改了（恢复主题的颜色、重置设置、导入）时更新取色器和字体选择框
+    fn sync_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let general = models::settings(cx).general.clone();
+        let wanted = theme::parse_accent(general.accent_color.as_deref());
         let shown = self.accent.read(cx).value();
-        if shown.map(theme::accent_text) == wanted.map(theme::accent_text) {
-            return;
+        if shown.map(theme::accent_text) != wanted.map(theme::accent_text) {
+            self.accent.update(cx, |state, cx| match wanted {
+                Some(color) => state.set_value(color, window, cx),
+                None => state.clear_value(window, cx),
+            });
         }
-        self.accent.update(cx, |state, cx| match wanted {
-            Some(color) => state.set_value(color, window, cx),
-            None => state.clear_value(window, cx),
-        });
+        for (select, wanted) in [(&self.ui_font, general.font_family), (&self.mono_font, general.mono_font_family)] {
+            let wanted = wanted.map(SharedString::from);
+            if select.read(cx).selected_value() != wanted.as_ref() {
+                select.update(cx, |select, cx| match &wanted {
+                    Some(name) => select.set_selected_value(name, window, cx),
+                    None => select.set_selected_index(None, window, cx),
+                });
+            }
+        }
     }
 
     fn lan_addresses(&mut self, cx: &App) -> Vec<Ipv4Addr> {
@@ -254,7 +275,7 @@ impl Render for SettingsPage {
             network_page(&lan, cx),
             core_page(cx),
             dns_page(cx),
-            appearance_page(&self.accent, cx),
+            appearance_page(self, cx),
             tray_page(),
             hotkeys_page(cx),
             advanced_page(cx),
@@ -1164,7 +1185,7 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
     })
 }
 
-fn appearance_page(accent: &Entity<ColorPickerState>, cx: &App) -> SettingPage {
+fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
     let mut columns = vec![(SharedString::from("0"), SharedString::from(t!("settings.appearance.proxy_columns_auto")))];
     columns.extend(
         (1..=super::proxies::MAX_COLUMNS)
@@ -1176,6 +1197,19 @@ fn appearance_page(accent: &Entity<ColorPickerState>, cx: &App) -> SettingPage {
         |value, cx| {
             if let Ok(columns) = value.parse::<u8>() {
                 models::update_settings(cx, Timing::Immediate, move |s| s.ui.proxy_columns = columns);
+            }
+        },
+    );
+    let mut sizes = vec![(SharedString::from("0"), SharedString::from(t!("settings.appearance.font_default")))];
+    sizes.extend(theme::FONT_SIZES.map(|n| (SharedString::from(n.to_string()), SharedString::from(n.to_string()))));
+    let font_size = SettingField::dropdown(
+        sizes,
+        |cx| theme::Overrides::of(&models::settings(cx).general).font_size.unwrap_or(0).to_string().into(),
+        |value, cx| {
+            if let Ok(size) = value.parse::<u8>() {
+                models::update_settings(cx, Timing::Immediate, move |s| {
+                    s.general.font_size = (size > 0).then_some(size)
+                });
             }
         },
     );
@@ -1197,7 +1231,7 @@ fn appearance_page(accent: &Entity<ColorPickerState>, cx: &App) -> SettingPage {
             ),
             SettingItem::new(t!("settings.appearance.light_theme").into_owned(), theme_choice(ThemeMode::Light, cx)),
             SettingItem::new(t!("settings.appearance.dark_theme").into_owned(), theme_choice(ThemeMode::Dark, cx)),
-            SettingItem::new(t!("settings.appearance.accent").into_owned(), accent_field(accent))
+            SettingItem::new(t!("settings.appearance.accent").into_owned(), accent_field(&page.accent))
                 .description(t!("settings.appearance.accent_desc").into_owned()),
             SettingItem::new(
                 t!("settings.appearance.themes_dir").into_owned(),
@@ -1206,6 +1240,13 @@ fn appearance_page(accent: &Entity<ColorPickerState>, cx: &App) -> SettingPage {
                 }),
             )
             .description(themes_desc),
+        ]),
+        SettingGroup::new().items([
+            SettingItem::new(t!("settings.appearance.font").into_owned(), font_field(&page.ui_font)),
+            SettingItem::new(t!("settings.appearance.font_size").into_owned(), font_size)
+                .description(t!("settings.appearance.font_size_desc").into_owned()),
+            SettingItem::new(t!("settings.appearance.mono_font").into_owned(), font_field(&page.mono_font))
+                .description(t!("settings.appearance.mono_font_desc").into_owned()),
         ]),
         SettingGroup::new().items([
             SettingItem::new(t!("settings.appearance.proxy_columns").into_owned(), proxy_columns),
@@ -1300,6 +1341,35 @@ fn featured_accents() -> Vec<Hsla> {
         teal_600(),
         cyan_600(),
     ]
+}
+
+fn font_select(fonts: &[SharedString], chosen: Option<&str>, window: &mut Window, cx: &mut App) -> Entity<FontSelect> {
+    let selected = chosen.and_then(|chosen| fonts.iter().position(|f| f == chosen)).map(IndexPath::new);
+    cx.new(|cx| SelectState::new(SearchableVec::new(fonts.to_vec()), selected, window, cx).searchable(true))
+}
+
+/// 选了字体，或者清除了改用主题的或系统的
+fn set_font(
+    event: &SelectEvent<SearchableVec<SharedString>>,
+    slot: fn(&mut AppSettings) -> &mut Option<String>,
+    cx: &mut App,
+) {
+    let SelectEvent::Confirm(name) = event;
+    let name = name.as_ref().map(ToString::to_string);
+    models::update_settings(cx, Timing::Immediate, move |s| *slot(s) = name.clone());
+}
+
+fn font_field(state: &Entity<FontSelect>) -> SettingField<SharedString> {
+    let state = state.clone();
+    SettingField::render(move |options, _, _| {
+        Select::new(&state)
+            .small()
+            .w_56()
+            .cleanable(true)
+            .disabled(options.is_disabled())
+            .placeholder(SharedString::from(t!("settings.appearance.font_default")))
+            .search_placeholder(SharedString::from(t!("settings.appearance.font_search")))
+    })
 }
 
 fn advanced_page(cx: &App) -> SettingPage {
