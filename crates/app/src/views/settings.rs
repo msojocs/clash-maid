@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use cg_config::base::LINUX_ONLY_PORTS;
 use cg_config::enhance::DnsOverrideState;
 use cg_config::settings::{
-    CloseBehavior, CoreChannel, DEFAULT_PAC, LogLevel, PortSwitches, Theme, TrayClickAction, TrayProxyGroups,
-    parse_listen,
+    CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, ExternalController, LogLevel, PortSwitches, Theme,
+    TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
 };
 use cg_config::{AppSettings, ClashBase, DnsConfig};
 use cg_core::core::manager::CoreState;
@@ -21,7 +21,7 @@ use cg_core::sysproxy::PORT_PLACEHOLDER;
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
+use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
@@ -29,8 +29,8 @@ use gpui_kit::component::setting::{
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 use serde_yaml_ng::Value;
@@ -285,7 +285,7 @@ fn sysproxy_page(cx: &App) -> SettingPage {
             .description(t!("settings.sysproxy.default_bypass_desc").into_owned())
             .disabled(sp.pac),
             SettingItem::new(t!("settings.sysproxy.bypass").into_owned(), edit_button("edit-bypass", edit_bypass))
-                .description(bypass_summary(&sp.bypass))
+                .description(list_summary(&sp.bypass, t!("settings.sysproxy.bypass_empty").into_owned()))
                 .disabled(sp.pac),
         ]),
         SettingGroup::new().title(t!("settings.sysproxy.group_guard").into_owned()).items([
@@ -300,12 +300,12 @@ fn sysproxy_page(cx: &App) -> SettingPage {
 }
 
 /// 描述里列出前几项
-fn bypass_summary(bypass: &[String]) -> String {
+fn list_summary(list: &[String], empty: String) -> String {
     const SHOWN: usize = 4;
-    match bypass.len() {
-        0 => t!("settings.sysproxy.bypass_empty").into_owned(),
-        n if n <= SHOWN => bypass.join(", "),
-        n => t!("settings.sysproxy.bypass_more", list = bypass[..SHOWN].join(", "), n = n - SHOWN).into_owned(),
+    match list.len() {
+        0 => empty,
+        n if n <= SHOWN => list.join(", "),
+        n => t!("settings.list_more", list = list[..SHOWN].join(", "), n = n - SHOWN).into_owned(),
     }
 }
 
@@ -417,42 +417,97 @@ fn port_field(port: &'static InboundPort) -> SettingField<SharedString> {
     })
 }
 
-/// 端口输入框的状态，按端口保存在窗口里
-struct PortInput {
+fn port_input(key: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    let port = models::base(cx).port(key).unwrap_or(0);
+    CommitInput {
+        key: format!("port-input-{key}"),
+        value: port.to_string().into(),
+        live: true,
+        normalize: |text| text.trim().parse::<u16>().ok().filter(|p| *p != 0).map(|p| p.to_string().into()),
+    }
+    .build(
+        window,
+        cx,
+        |input| input.step(1.0).min(1.0).max(65535.0),
+        move |value, cx| {
+            if let Ok(port) = value.parse::<u16>() {
+                models::update_base_text(cx, move |b| {
+                    b.0.insert(key.into(), port.into());
+                });
+            }
+        },
+    )
+}
+
+/// 输入合法时才保存的输入框，按 `key` 保存在窗口里。
+/// 输入到一半的值（空、超出范围）不保存，也不会被冲掉，离开输入框时才恢复成已保存的值；
+/// 保存的值从别处改变（例如被回滚）时同步显示。
+/// 状态只在每帧都渲染时保留：设置项滚出视野后会丢弃，没保存的输入随之丢失。
+struct CommitInput {
+    key: String,
+    /// 当前保存的值
+    value: SharedString,
+    /// 边输入边保存；否则按回车或离开输入框时保存
+    live: bool,
+    /// 合法时返回要保存的值
+    normalize: fn(&str) -> Option<SharedString>,
+}
+
+struct CommitInputState {
     input: Entity<InputState>,
-    /// 输入框显示的端口号，与 clash-base 不同时说明是从别处改的
-    port: u16,
+    /// 最近一次保存或同步的值
+    value: SharedString,
     _subscription: Subscription,
 }
 
-fn port_input(key: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
-    let port = models::base(cx).port(key).unwrap_or(0);
-    let state = window.use_keyed_state(SharedString::from(format!("port-input-{key}")), cx, |window, cx| {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).default_value(port.to_string()).step(1.0).min(1.0).max(65535.0));
-        let subscription = cx.subscribe(&input, move |state: &mut PortInput, input, event: &InputEvent, cx| {
-            if !matches!(event, InputEvent::Change) {
-                return;
-            }
-            // 输入到一半的值（空、超出范围）先不提交
-            let Ok(port) = input.read(cx).value().parse::<u16>() else { return };
-            if port == 0 || port == state.port {
-                return;
-            }
-            state.port = port;
-            models::update_base_text(cx, move |b| {
-                b.0.insert(key.into(), port.into());
-            });
+impl CommitInput {
+    fn build(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        init: impl FnOnce(InputState) -> InputState,
+        save: impl Fn(SharedString, &mut App) + 'static,
+    ) -> Entity<InputState> {
+        let Self { key, value, live, normalize } = self;
+        let state = window.use_keyed_state(SharedString::from(key), cx, |window, cx| {
+            let input = cx.new(|cx| init(InputState::new(window, cx).default_value(value.clone())));
+            let subscription =
+                cx.subscribe_in(&input, window, move |state: &mut CommitInputState, input, event, window, cx| {
+                    let commit = match event {
+                        InputEvent::Change => live,
+                        InputEvent::PressEnter { .. } | InputEvent::Blur => true,
+                        InputEvent::Focus => false,
+                    };
+                    if !commit {
+                        return;
+                    }
+                    let text = input.read(cx).value();
+                    let shown = match normalize(&text) {
+                        Some(value) => {
+                            if value != state.value {
+                                state.value = value.clone();
+                                save(value.clone(), cx);
+                            }
+                            value
+                        }
+                        None if matches!(event, InputEvent::Blur) => state.value.clone(),
+                        None => return,
+                    };
+                    // 输入时不改动文字，回车或离开时才显示规范后的值
+                    if !matches!(event, InputEvent::Change) && shown != text {
+                        input.update(cx, |input, cx| input.set_value(shown, window, cx));
+                    }
+                });
+            CommitInputState { input, value: value.clone(), _subscription: subscription }
         });
-        PortInput { input, port, _subscription: subscription }
-    });
-    state.update(cx, |state, cx| {
-        if state.port != port {
-            state.port = port;
-            state.input.update(cx, |input, cx| input.set_value(port.to_string(), window, cx));
-        }
-    });
-    state.read(cx).input.clone()
+        state.update(cx, |state, cx| {
+            if state.value != value {
+                state.value = value.clone();
+                state.input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
+        });
+        state.read(cx).input.clone()
+    }
 }
 
 /// 避开其他入站和外部控制器的端口
@@ -527,8 +582,8 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             })
     });
 
-    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([SettingGroup::new()
-        .items([
+    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([
+        SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
             SettingItem::new(t!("settings.core.running").into_owned(), running)
                 .description(running_desc)
                 .disabled(busy),
@@ -542,7 +597,230 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             SettingItem::new(t!("settings.core.restart").into_owned(), restart),
             SettingItem::new(t!("settings.core.geo").into_owned(), geo)
                 .description(t!("settings.core.geo_desc").into_owned()),
-        ])])
+        ]),
+        controller_group(cx),
+        web_ui_group(cx),
+    ])
+}
+
+/// 外部控制器（docs/02-core.md §7.2）。应用自己始终通过本地 socket 控制内核。
+fn controller_group(cx: &App) -> SettingGroup {
+    let ec = &models::settings(cx).core.external_controller;
+    let enable = SettingField::switch(|cx| models::settings(cx).core.external_controller.enable, set_controller);
+    let listen = SettingField::render(|options, window, cx| {
+        let value = models::settings(cx).core.external_controller.listen.clone();
+        let input = CommitInput {
+            key: "controller-listen".into(),
+            value: value.into(),
+            live: false,
+            normalize: |text| {
+                let text = text.trim();
+                parse_listen(text).is_ok().then(|| text.to_owned().into())
+            },
+        }
+        .build(
+            window,
+            cx,
+            |input| input.placeholder("127.0.0.1:9097"),
+            |value, cx| {
+                let listen = value.to_string();
+                models::update_settings(cx, Timing::Immediate, move |s| {
+                    s.core.external_controller.listen = listen.clone()
+                });
+            },
+        );
+        Input::new(&input).with_size(options.size()).w_64().disabled(options.is_disabled())
+    });
+    let secret = SettingField::render(|options, window, cx| {
+        let value = models::settings(cx).core.external_controller.secret.clone();
+        let input = CommitInput {
+            key: "controller-secret".into(),
+            value: value.into(),
+            live: false,
+            normalize: |text| Some(text.trim().to_owned().into()),
+        }
+        .build(
+            window,
+            cx,
+            |input| input.masked(true),
+            |value, cx| {
+                let secret = value.to_string();
+                models::update_settings(cx, Timing::Immediate, move |s| {
+                    s.core.external_controller.secret = secret.clone()
+                });
+            },
+        );
+        let disabled = options.is_disabled();
+        h_flex()
+            .gap_1()
+            .child(Input::new(&input).with_size(options.size()).w_56().mask_toggle().disabled(disabled))
+            .child(
+                Button::new("copy-secret")
+                    .ghost()
+                    .with_size(options.size())
+                    .icon(Icon::from(Lucide::Copy))
+                    .tooltip(SharedString::from(t!("common.copy")))
+                    .disabled(disabled)
+                    .on_click(|_, _, cx| {
+                        let secret = models::settings(cx).core.external_controller.secret.clone();
+                        cx.write_to_clipboard(ClipboardItem::new_string(secret));
+                        notify::success(t!("settings.core.secret_copied"), cx);
+                    }),
+            )
+            .child(
+                Button::new("regenerate-secret")
+                    .ghost()
+                    .with_size(options.size())
+                    .icon(Icon::from(Lucide::RefreshCw))
+                    .tooltip(SharedString::from(t!("settings.core.secret_regenerate")))
+                    .disabled(disabled)
+                    .on_click(|_, _, cx| {
+                        let secret = generate_secret();
+                        models::update_settings(cx, Timing::Immediate, move |s| {
+                            s.core.external_controller.secret = secret.clone();
+                        });
+                    }),
+            )
+    });
+    let secret_desc =
+        if ec.secret.is_empty() { t!("settings.core.secret_empty") } else { t!("settings.core.secret_desc") };
+    SettingGroup::new().title(t!("settings.core.group_controller").into_owned()).items([
+        SettingItem::new(t!("settings.core.controller").into_owned(), enable)
+            .description(t!("settings.core.controller_desc").into_owned()),
+        SettingItem::new(t!("settings.core.controller_listen").into_owned(), listen)
+            .description(t!("settings.core.controller_listen_desc").into_owned())
+            .disabled(!ec.enable),
+        SettingItem::new(t!("settings.core.secret").into_owned(), secret)
+            .description(secret_desc.into_owned())
+            .disabled(!ec.enable),
+        SettingItem::new(t!("settings.core.cors").into_owned(), edit_button("edit-cors", edit_cors))
+            .description(list_summary(&ec.cors_origins, t!("settings.core.cors_empty").into_owned()))
+            .disabled(!ec.enable),
+    ])
+}
+
+/// 开启时没有密钥就生成一个
+fn set_controller(enable: bool, cx: &mut App) {
+    // 闭包要执行两次且结果相同，所以在外面生成
+    let secret = generate_secret();
+    models::update_settings(cx, Timing::Immediate, move |s| {
+        let ec = &mut s.core.external_controller;
+        ec.enable = enable;
+        if enable && ec.secret.is_empty() {
+            ec.secret = secret.clone();
+        }
+    });
+}
+
+fn edit_cors(window: &mut Window, cx: &mut App) {
+    let origins = &models::settings(cx).core.external_controller.cors_origins;
+    TextDialog::new(t!("settings.core.cors"), origins.join("\n"))
+        .hint(t!("settings.core.cors_hint"))
+        .default_text(ExternalController::default().cors_origins.join("\n"))
+        .on_save(|text, cx| {
+            let origins = lines(&text);
+            models::update_settings(cx, Timing::Immediate, move |s| {
+                s.core.external_controller.cors_origins = origins.clone();
+            });
+        })
+        .open(window, cx);
+}
+
+/// Web 面板：列表的编辑按钮，然后每个面板一项。放在页面最后，项数可以变化。
+fn web_ui_group(cx: &App) -> SettingGroup {
+    let settings = models::settings(cx);
+    let enabled = settings.core.external_controller.enable;
+    let list_desc = if enabled {
+        t!("settings.core.web_ui_list_desc", n = settings.core.web_ui_list.len())
+    } else {
+        t!("settings.core.web_ui_disabled")
+    };
+    let panels = settings.core.web_ui_list.iter().enumerate().map(|(ix, template)| {
+        let url = template.clone();
+        let open = SettingField::render(move |options, _, _| {
+            let template = url.clone();
+            Button::new(("open-web-ui", ix))
+                .small()
+                .outline()
+                .icon(Icon::from(Lucide::ExternalLink))
+                .label(SharedString::from(t!("common.open")))
+                .disabled(options.is_disabled())
+                .on_click(move |_, _, cx| {
+                    if let Some(url) = web_ui_url(&template, &models::settings(cx).core.external_controller) {
+                        cx.open_url(&url);
+                    }
+                })
+        });
+        SettingItem::new(web_ui_name(template), open).description(template.clone()).disabled(!enabled)
+    });
+    SettingGroup::new().title(t!("settings.core.group_web_ui").into_owned()).items(
+        std::iter::once(
+            SettingItem::new(t!("settings.core.web_ui_list").into_owned(), edit_button("edit-web-ui", edit_web_ui))
+                .description(list_desc.into_owned()),
+        )
+        .chain(panels),
+    )
+}
+
+fn edit_web_ui(window: &mut Window, cx: &mut App) {
+    TextDialog::new(t!("settings.core.web_ui_list"), models::settings(cx).core.web_ui_list.join("\n"))
+        .hint(t!("settings.core.web_ui_hint"))
+        .default_text(CoreSettings::default().web_ui_list.join("\n"))
+        .on_save(|text, cx| save_web_ui_list(&text, cx))
+        .open(window, cx);
+}
+
+/// 同时把面板网页的来源加入 CORS，否则面板无法从浏览器访问控制器
+fn save_web_ui_list(text: &str, cx: &mut App) {
+    let list = lines(text);
+    models::update_settings(cx, Timing::Immediate, move |s| {
+        let origins = &mut s.core.external_controller.cors_origins;
+        for origin in list.iter().filter_map(|url| web_ui_origin(url)) {
+            if !origins.contains(&origin) {
+                origins.push(origin);
+            }
+        }
+        s.core.web_ui_list = list.clone();
+    });
+}
+
+/// 面板名：域名加路径，例如 metacubex.github.io/metacubexd
+fn web_ui_name(template: &str) -> String {
+    match url::Url::parse(template) {
+        Ok(url) if url.host_str().is_some() => {
+            format!("{}{}", url.host_str().unwrap_or_default(), url.path().trim_end_matches('/'))
+        }
+        _ => template.to_owned(),
+    }
+}
+
+/// 面板网页的来源，用于 CORS
+fn web_ui_origin(template: &str) -> Option<String> {
+    let url = url::Url::parse(template).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
+/// 把模板中的 `%host`、`%port`、`%secret` 换成控制器的地址、端口和密钥
+fn web_ui_url(template: &str, controller: &ExternalController) -> Option<String> {
+    let (host, port) = parse_listen(&controller.listen).ok()?;
+    // 监听所有地址时用回环地址访问
+    let host = match host {
+        "" | "0.0.0.0" | "::" => "127.0.0.1",
+        host => host,
+    };
+    let secret: String = url::form_urlencoded::byte_serialize(controller.secret.as_bytes()).collect();
+    Some(template.replace("%host", host).replace("%port", &port.to_string()).replace("%secret", &secret))
+}
+
+/// 每行一项，去掉空行和重复
+fn lines(text: &str) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !items.iter().any(|i| i == line) {
+            items.push(line.to_owned());
+        }
+    }
+    items
 }
 
 /// 检查更新；有新版本时换成升级按钮，下载期间显示进度和取消按钮
@@ -847,4 +1125,37 @@ fn set_core_running(running: bool, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_ui_templates() {
+        let template = "https://example.com/board/#/setup?hostname=%host&port=%port&secret=%secret";
+        assert_eq!(web_ui_name(template), "example.com/board");
+        assert_eq!(web_ui_name("https://example.com/?x=1"), "example.com");
+        assert_eq!(web_ui_name("not a url"), "not a url");
+        assert_eq!(web_ui_origin(template).as_deref(), Some("https://example.com"));
+        assert_eq!(web_ui_origin("http://127.0.0.1:8080/ui").as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(web_ui_origin("file:///tmp/ui.html"), None);
+
+        let mut ec = ExternalController { listen: "0.0.0.0:9090".into(), secret: "a b&c".into(), ..Default::default() };
+        assert_eq!(
+            web_ui_url(template, &ec).unwrap(),
+            "https://example.com/board/#/setup?hostname=127.0.0.1&port=9090&secret=a+b%26c"
+        );
+        ec.listen = "192.168.1.2:9097".into();
+        ec.secret.clear();
+        assert!(web_ui_url(template, &ec).unwrap().ends_with("hostname=192.168.1.2&port=9097&secret="));
+        ec.listen = "bad".into();
+        assert_eq!(web_ui_url(template, &ec), None);
+    }
+
+    #[test]
+    fn splits_lines() {
+        assert_eq!(lines(" a \n\nb\na\n"), ["a", "b"]);
+        assert!(lines("\n  \n").is_empty());
+    }
 }

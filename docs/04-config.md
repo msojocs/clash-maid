@@ -145,7 +145,8 @@ bitflags! {
 | `mixed-port` | `RUNTIME_CONFIG \| SYSPROXY \| TRAY` |
 | `mode` | `RUNTIME_CONFIG \| TRAY` |
 | `tun.enable` | `RUNTIME_CONFIG \| TRAY`（如果运行模式也要改变，由 CoreManager 自行升级为 `RESTART_CORE`） |
-| `core.channel` / `core.external_controller` | `RESTART_CORE` |
+| `core.channel` | `RESTART_CORE` |
+| `core.external_controller` | `RESTART_CORE`；控制器关着时修改其他字段不影响内核，没有副作用 |
 | `system_proxy.bypass` / `pac` | `SYSPROXY`（`pac` 还包括 `PAC_SERVER`） |
 | `dns.enable_override` 或 `dns.yaml` | `RUNTIME_CONFIG` |
 | `general.language` | `LANGUAGE \| TRAY` |

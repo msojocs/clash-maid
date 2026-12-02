@@ -69,6 +69,9 @@ common:
   open:
     en: Open
     zh-CN: 打开
+  copy:
+    en: Copy
+    zh-CN: 复制
   refresh:
     en: Refresh
     zh-CN: 刷新
@@ -1100,6 +1103,9 @@ tests:
     zh-CN: 恢复默认
 
 settings:
+  list_more:
+    en: "%{list} and %{n} more"
+    zh-CN: "%{list} 等，另有 %{n} 项"
   general:
     title:
       en: General
@@ -1204,9 +1210,6 @@ settings:
     bypass_empty:
       en: Not set, the default list is used
       zh-CN: 未设置，使用默认列表
-    bypass_more:
-      en: "%{list} and %{n} more"
-      zh-CN: "%{list} 等，另有 %{n} 项"
     bypass_hint:
       en: "One entry per line; commas and semicolons also work. For example: *.example.com, 192.168.0.0/16"
       zh-CN: "每行一项，也可以用逗号或分号分隔。例如：*.example.com、192.168.0.0/16"
@@ -1286,6 +1289,60 @@ settings:
     upgraded:
       en: "The core was upgraded to %{version}"
       zh-CN: "内核已升级到 %{version}"
+    group_controller:
+      en: External controller
+      zh-CN: 外部控制器
+    controller:
+      en: External controller
+      zh-CN: 外部控制器
+    controller_desc:
+      en: Let web panels and other tools control the core over HTTP. This app does not need it
+      zh-CN: 让 Web 面板等工具通过 HTTP 控制内核，本应用自身不需要
+    controller_listen:
+      en: Listen address
+      zh-CN: 监听地址
+    controller_listen_desc:
+      en: "host:port; 0.0.0.0 also accepts other devices. Applied on Enter or when leaving the field, the core restarts"
+      zh-CN: "主机:端口，0.0.0.0 允许其他设备访问。按回车或离开输入框后生效，会重启内核"
+    secret:
+      en: Secret
+      zh-CN: 密钥
+    secret_desc:
+      en: Required by clients of the controller
+      zh-CN: 访问控制器时需要提供
+    secret_empty:
+      en: Not set, anyone who can reach the address can control the core
+      zh-CN: 未设置，能访问该地址的人都可以控制内核
+    secret_copied:
+      en: Secret copied
+      zh-CN: 已复制密钥
+    secret_regenerate:
+      en: Generate a new secret
+      zh-CN: 重新生成
+    cors:
+      en: Allowed origins (CORS)
+      zh-CN: 允许的来源（CORS）
+    cors_hint:
+      en: "Web pages from these origins may call the controller. One per line, for example: https://example.com"
+      zh-CN: "这些来源的网页可以访问控制器。每行一个，例如：https://example.com"
+    cors_empty:
+      en: None, browsers cannot access the controller
+      zh-CN: 无，浏览器中的页面无法访问控制器
+    group_web_ui:
+      en: Web panels
+      zh-CN: Web 面板
+    web_ui_list:
+      en: Panel list
+      zh-CN: 面板列表
+    web_ui_list_desc:
+      en: "%{n} panels; their origins are added to the allowed origins on save"
+      zh-CN: "共 %{n} 个，保存时会把面板的来源加入允许的来源"
+    web_ui_disabled:
+      en: Enable the external controller to open the panels
+      zh-CN: 打开外部控制器后才能使用
+    web_ui_hint:
+      en: "One URL per line. %host, %port and %secret are replaced with the controller address, port and secret."
+      zh-CN: "每行一个网址。%host、%port、%secret 会被替换为控制器的地址、端口和密钥。"
   network:
     title:
       en: Network

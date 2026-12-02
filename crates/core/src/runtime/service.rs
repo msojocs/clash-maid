@@ -3,13 +3,15 @@
 //! 生成、校验、下发、发布在一把锁里串行执行，发布的快照始终是内核正在用（或下次启动时用）的配置。
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Display;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use cg_config::enhance::{DnsOverrideState, LocalController, ScriptTrial};
+use cg_config::settings::parse_listen;
 use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -160,6 +162,7 @@ impl RuntimeService {
         let inner = &self.inner;
         let _gate = inner.gate.lock().await;
         let config = Arc::new(inner.generate(Candidate::default()).await?);
+        inner.check_listeners(&config.config)?;
         let strategy = inner.deps.core.restart_with(config.clone()).await?;
         let report = make_report(strategy, &config);
         inner.publish(config, &report);
@@ -240,14 +243,20 @@ impl Inner {
     }
 
     async fn apply(&self, config: Arc<RuntimeConfig>) -> Result<ApplyReport> {
-        check_duplicate_ports(&config.config)?;
+        self.check_listeners(&config.config)?;
+        self.deps.core.apply(config).await
+    }
+
+    /// mihomo 监听失败时只记一条日志，所以下发之前先检查端口
+    fn check_listeners(&self, config: &Mapping) -> Result<()> {
+        check_duplicate_ports(config)?;
         if self.deps.core.state().core.is_running() {
             let current = self.current.borrow().clone();
             if let Some(current) = current {
-                check_ports(&current.config, &config.config)?;
+                check_ports(&current.config, config)?;
             }
         }
-        self.deps.core.apply(config).await
+        Ok(())
     }
 
     async fn regenerate(&self) -> Result<ApplyReport> {
@@ -337,11 +346,17 @@ fn ports(config: &Mapping) -> BTreeSet<u16> {
     PORT_KEYS.iter().filter_map(|key| port_of(config, key)).collect()
 }
 
-/// 两个入站用同一个端口时，内核只能监听上其中一个，而且只记一条日志
+/// 外部控制器的地址；没有开启时为空串
+fn controller_listen(config: &Mapping) -> Option<(&str, u16)> {
+    yaml::str_of(config, "external-controller").and_then(|listen| parse_listen(listen).ok())
+}
+
+/// 两个入站（或入站和外部控制器）用同一个端口时，内核只能监听上其中一个，而且只记一条日志
 fn check_duplicate_ports(config: &Mapping) -> Result<()> {
+    let controller = controller_listen(config).map(|(_, port)| ("external-controller", port));
+    let listeners = PORT_KEYS.iter().filter_map(|key| Some((*key, port_of(config, key)?))).chain(controller);
     let mut seen: Vec<(&str, u16)> = Vec::new();
-    for key in PORT_KEYS {
-        let Some(port) = port_of(config, key) else { continue };
+    for (key, port) in listeners {
         if let Some((other, _)) = seen.iter().find(|(_, p)| *p == port) {
             return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is set for both {other} and {key}")));
         }
@@ -360,26 +375,43 @@ pub fn random_port(base: &Mapping, taken: &[u16]) -> Option<u16> {
         .find(|port| !taken.contains(port) && TcpListener::bind((host, *port)).is_ok())
 }
 
-/// mihomo 绑定端口失败时只记一条日志，所以下发之前先试着绑定新增的端口。
-/// 旧配置的端口由内核占着，不检查。
+/// 先试着绑定新增的端口，旧配置的端口由内核占着，不检查。
+/// 外部控制器的监听地址写在它自己的设置里，与入站分开检查。
 fn check_ports(active: &Mapping, new: &Mapping) -> Result<()> {
-    let held = ports(active);
+    let mut held = ports(active);
+    held.extend(controller_listen(active).map(|(_, port)| port));
     let host = listen_host(new);
     for port in ports(new).difference(&held) {
-        match TcpListener::bind((host, *port)) {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-                return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is already in use")));
-            }
-            // Windows 上保留给 Hyper-V 等的端口范围
-            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
-                return Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is reserved by the system")));
-            }
-            // 其他情况（例如 bind-address 不是本机地址）交给内核处理
-            Err(e) => tracing::debug!(%host, port, "port check skipped: {e}"),
-        }
+        try_bind(host, *port)?;
+    }
+    if let Some((host, port)) = controller_listen(new)
+        && !held.contains(&port)
+    {
+        // `:port` 监听所有地址
+        try_bind(if host.is_empty() { "0.0.0.0" } else { host }, port)?;
     }
     Ok(())
+}
+
+fn try_bind<H: Display + Copy>(host: H, port: u16) -> Result<()>
+where
+    (H, u16): ToSocketAddrs,
+{
+    match TcpListener::bind((host, port)) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is already in use")))
+        }
+        // Windows 上保留给 Hyper-V 等的端口范围
+        Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+            Err(CoreError::new(ErrorKind::PortInUse, format!("port {port} is reserved by the system")))
+        }
+        // 其他情况（例如地址不是本机的）交给内核处理
+        Err(e) => {
+            tracing::debug!(%host, port, "port check skipped: {e}");
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +450,15 @@ pub(crate) mod tests {
         assert_eq!(e.kind, ErrorKind::PortInUse);
         assert!(e.detail.contains("socks-port") && e.detail.contains("mixed-port"), "{e}");
         assert!(check_duplicate_ports(&config("mixed-port: 7897\nport: 0\nsocks-port: 0\n".into())).is_ok());
+
+        // 外部控制器
+        let e = check_duplicate_ports(&config("mixed-port: 9097\nexternal-controller: 127.0.0.1:9097\n".into()));
+        assert!(e.unwrap_err().detail.contains("external-controller"));
+        assert!(check_duplicate_ports(&config("mixed-port: 9097\nexternal-controller: ''\n".into())).is_ok());
+        let controller = config(format!("external-controller: 127.0.0.1:{port}\n"));
+        assert_eq!(check_ports(&old, &controller).unwrap_err().kind, ErrorKind::PortInUse);
+        let all = config(format!("external-controller: ':{port}'\n"));
+        assert!(check_ports(&controller, &all).is_ok());
 
         let random = random_port(&config("allow-lan: false\n".into()), &[port]).unwrap();
         assert!((10_000..32_768).contains(&random) && random != port);

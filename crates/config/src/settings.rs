@@ -55,6 +55,7 @@ impl AppSettings {
             | SysProxySettings::effects(&old.system_proxy, &new.system_proxy)
             | TunSettings::effects(&old.tun, &new.tun)
             | CoreSettings::effects(&old.core, &new.core)
+            | ExternalController::effects(&old.core.external_controller, &new.core.external_controller)
             | DnsSettings::effects(&old.dns, &new.dns)
             | LatencySettings::effects(&old.latency, &new.latency)
             | UiSettings::effects(&old.ui, &new.ui)
@@ -338,7 +339,8 @@ effects_table! {
         channel => [RESTART_CORE],
         prefer_service => [RESTART_CORE],
         ports => [RUNTIME_CONFIG, SYSPROXY, TRAY],
-        external_controller => [RESTART_CORE],
+        // 见 ExternalController::effects
+        external_controller => [],
         web_ui_list => [],
         core_variant => [RESTART_CORE],
     }
@@ -391,6 +393,13 @@ pub struct ExternalController {
     /// 由 mihomo 把面板下载到 `<home>/ui`
     pub external_ui: bool,
     pub external_ui_url: String,
+}
+
+impl ExternalController {
+    /// 控制器关着的时候改其他字段不影响内核
+    pub fn effects(old: &Self, new: &Self) -> Effects {
+        if old != new && (old.enable || new.enable) { Effects::RESTART_CORE } else { Effects::empty() }
+    }
 }
 
 impl Default for ExternalController {
@@ -826,6 +835,15 @@ mod tests {
         let mut new = old.clone();
         new.ui.proxy_columns = 3;
         assert!(AppSettings::effects(&old, &new).is_empty());
+
+        let mut new = old.clone();
+        new.core.external_controller.cors_origins.clear();
+        assert!(AppSettings::effects(&old, &new).is_empty());
+        new.core.external_controller.enable = true;
+        assert_eq!(AppSettings::effects(&old, &new), Effects::RESTART_CORE);
+        let old = new.clone();
+        new.core.external_controller.secret = "x".into();
+        assert_eq!(AppSettings::effects(&old, &new), Effects::RESTART_CORE);
     }
 
     #[test]

@@ -184,7 +184,8 @@ TCP 控制器只用于第三方 Web 面板（metacubexd、zashboard、yacd），
 
 - 默认监听 `127.0.0.1:9097`；
 - secret 首次开启时随机生成（32 字节，base64url 编码），UI 提供复制和重新生成；
-- `external-controller-cors.allow-origins` 默认只包含已配置面板的 origin；
+- `external-controller-cors.allow-origins` 默认只包含已配置面板的 origin，编辑面板列表时自动加入新面板的 origin；
+- 修改监听地址时，与入站端口一样在下发前检查：端口与入站端口重复或已被占用时报错并回滚；
 - 支持把面板下载到 `<home>/ui`（`external-ui`），也可以用 URL 模板 `%host`、`%port`、`%secret` 在浏览器中打开在线面板（与 CVR 的 `web_ui_list` 兼容）。
 
 无论 TCP 控制器是否开启，客户端自己始终通过本地 socket 或管道通信。
