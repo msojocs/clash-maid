@@ -1100,6 +1100,7 @@ dependencies = [
  "cg-config",
  "cg-mihomo",
  "cg-platform",
+ "cg-service-ipc",
  "chrono",
  "flate2",
  "futures",

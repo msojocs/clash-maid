@@ -12,6 +12,7 @@ publish = false
 cg-config.workspace = true
 cg-mihomo.workspace = true
 cg-platform.workspace = true
+cg-service-ipc.workspace = true
 
 arc-swap.workspace = true
 # 代理组图标的 data URI

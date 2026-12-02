@@ -46,6 +46,12 @@ pub enum ErrorKind {
     Hotkey,
     /// 经内核的网络请求失败，例如查询 IP 信息
     Network,
+    /// 与特权服务通信失败，或服务拒绝了请求
+    Service,
+    /// 服务正在为另一个用户运行内核，或者被另一个用户接管
+    ServiceBusy,
+    /// 配置引用的文件无法交给服务：读不到、在数据目录以外，或者总体积超限
+    ServiceBundle,
     Cancelled,
     Internal,
     Unsupported,
@@ -72,6 +78,9 @@ impl ErrorKind {
             Self::PacInvalid => "error.pac_invalid",
             Self::Hotkey => "error.hotkey",
             Self::Network => "error.network",
+            Self::Service => "error.service.failed",
+            Self::ServiceBusy => "error.service.busy",
+            Self::ServiceBundle => "error.service.bundle",
             Self::Cancelled => "error.cancelled",
             Self::Internal => "error.internal",
             Self::Unsupported => "error.unsupported",

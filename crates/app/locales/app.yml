@@ -2229,6 +2229,16 @@ error:
   network:
     en: Network request failed
     zh-CN: 网络请求失败
+  service:
+    failed:
+      en: The system service request failed
+      zh-CN: 系统服务请求失败
+    busy:
+      en: The system service is in use by another user
+      zh-CN: 系统服务正被其他用户使用
+    bundle:
+      en: Cannot hand the configuration files to the system service
+      zh-CN: 无法把配置文件交给系统服务
   cancelled:
     en: Cancelled
     zh-CN: 已取消

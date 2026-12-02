@@ -2,6 +2,7 @@
 
 pub mod apply;
 pub mod backoff;
+pub mod bundle;
 pub mod locator;
 pub mod manager;
 pub mod output;

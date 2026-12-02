@@ -250,11 +250,13 @@ function main(config, profileName) {
 | --- | --- |
 | `proxy-providers.*` / `rule-providers.*` 中 `type: file` 的 `path` | 读取文件内容（相对路径按 `<data>/mihomo/` 解析）→ 放到 `providers/<name 的哈希>.<ext>` → 改写 `path` |
 | `type: http` provider 的 `path` | 统一改写成 `providers/<name 的哈希>.<ext>`。如果 Sidecar 侧已有缓存，且小于 4 MiB，就一并放进 bundle，避免切换模式后重新下载 |
-| ssh 节点的 `private-key`（是路径时）、`listeners` 中的证书和私钥 | 读取后放进 `files/`，并改写路径 |
+| 节点的 `certificate`、`private-key`、`ca`（是路径而不是 PEM 内容时；wireguard 的 `private-key` 是密钥本身，跳过），`listeners` 和顶层 `tls` 中的证书和私钥 | 读取后放进 `files/<内容哈希>.<ext>`（单个不超过 1 MiB，内容相同的只放一份），并改写路径 |
+| `external-controller-unix` / `external-controller-pipe` | 删除。服务用命令行参数指定控制器地址 |
 | `external-ui` | 固定为 `ui`。由 mihomo 根据 `external-ui-url` 自行下载 |
 | geo 数据 | **不放进 bundle**。服务在安装时把内置的 geo 数据复制到受保护目录，为新的所有者创建工作目录时再复制一份，之后由 mihomo 自行更新 |
 
-- 如果某个路径无法读取，或者指向数据目录以外的地方：provider 文件视为错误，不启动内核，并告诉用户是哪个字段；证书等可选文件只给出警告。
+- 如果某个路径无法读取，或者指向数据目录以外的地方（解析符号链接之后判断）：provider 文件视为错误，不启动内核，并告诉用户是哪个字段；证书等可选文件只给出警告，路径保持原样。
+- `type: file` 的 provider 每次都覆盖写入；http provider 的缓存只在服务侧还没有这个文件时写入（`seed`），不覆盖内核运行中下载的新内容。
 - bundle 总大小超过 64 MiB 时报错，并在错误信息中列出体积最大的几个文件。
 - Sidecar 模式不需要这一步。mihomo 的工作目录本身就是 `<data>/mihomo/`，用户的本地文件放在这个目录下即可通过 `SAFE_PATHS` 检查。
 
