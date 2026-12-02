@@ -1,1 +1,104 @@
-fn main() {}
+//! clash-gpui-service：以 root / LocalSystem 运行 mihomo 的特权服务（docs/03-service.md）
+
+// 服务主循环接入之前，部分模块还没有调用方
+#![allow(dead_code)]
+
+mod check;
+mod cli;
+mod fsutil;
+mod home;
+mod layout;
+mod logs;
+mod manifest;
+mod process;
+mod users;
+
+use std::process::ExitCode;
+
+use cg_service_ipc::{Owner, Request, Response};
+use cli::Command;
+use layout::Layout;
+use users::AllowedUsers;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() -> ExitCode {
+    let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
+    let cli = match args.map_err(|_| "arguments must be valid UTF-8".to_owned()).and_then(cli::parse) {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("error: {e}\n\n{}", cli::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_writer(std::io::stderr)
+        .init();
+    let layout = cli.root.as_deref().map_or_else(Layout::system, Layout::dev);
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("error: cannot start the runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(execute(cli.command, layout)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn execute(command: Command, layout: Layout) -> Result<(), String> {
+    match command {
+        Command::AllowUser(user) => edit_users(&layout, |users| users.allow(user.clone())),
+        Command::DenyUser(user) => edit_users(&layout, |users| users.deny(&user)),
+        Command::CoreInstall(source) => {
+            let entry = manifest::install(&layout, source.channel, &source.from, &source.sha256)
+                .await
+                .map_err(|e| format!("cannot install the core: {e}"))?;
+            println!("installed {} {} ({})", source.channel.as_str(), entry.version, entry.sha256);
+            Ok(())
+        }
+        Command::Status => status(&layout).await,
+        Command::Run | Command::Install { .. } | Command::Uninstall { .. } => Err("not implemented yet".into()),
+    }
+}
+
+fn edit_users(layout: &Layout, edit: impl FnOnce(&mut AllowedUsers) -> bool) -> Result<(), String> {
+    let path = layout.allowed_users();
+    let mut users = AllowedUsers::load(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if edit(&mut users) {
+        fsutil::create_dir(&layout.state, 0o700).map_err(|e| e.to_string())?;
+        users.save(&path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    let list: Vec<&str> = users.users.iter().map(|u| u.as_str()).collect();
+    println!("allowed users: {}", if list.is_empty() { "(none)".to_owned() } else { list.join(", ") });
+    Ok(())
+}
+
+async fn status(layout: &Layout) -> Result<(), String> {
+    let mut client = cg_service_ipc::client::Client::connect(&layout.endpoint, VERSION)
+        .await
+        .map_err(|e| format!("cannot connect to {}: {e}", layout.endpoint))?;
+    let status = match client.call(&Request::GetStatus).await.map_err(|e| e.to_string())? {
+        Response::Status(status) => status,
+        other => return Err(cg_service_ipc::client::unexpected(other).to_string()),
+    };
+    println!("service {} (protocol {})", status.service_version, status.protocol);
+    println!("authorized: {}", if status.authorized { "yes" } else { "no" });
+    let owner = match status.owner {
+        Owner::None => "none",
+        Owner::Caller => "you",
+        Owner::Other => "another user",
+    };
+    println!("owner: {owner}");
+    match status.core {
+        Some(core) => println!("core: {} {} (pid {})", core.channel.as_str(), core.version, core.pid),
+        None => println!("core: not running"),
+    }
+    Ok(())
+}

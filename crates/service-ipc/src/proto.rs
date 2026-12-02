@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// 不兼容的改动才加一
 pub const PROTOCOL_VERSION: u32 = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CoreChannel {
     Stable,
     Alpha,
