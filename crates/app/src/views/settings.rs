@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use cg_config::settings::{CloseBehavior, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
+use cg_config::settings::{CloseBehavior, CoreChannel, LogLevel, Theme, TrayClickAction, TrayProxyGroups};
 use cg_config::{AppSettings, ClashBase};
 use cg_core::core::manager::CoreState;
 use cg_core::settings::Timing;
@@ -13,13 +13,14 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use rust_i18n::t;
 
 use crate::app::{self, notify};
+use crate::command::Command;
 use crate::{i18n, models};
 
 const THEMES: &[(Theme, &str)] = &[
@@ -50,7 +51,12 @@ const APP_LOG_LEVELS: [LogLevel; 5] =
 /// mihomo 的 `log-level`
 const CORE_LOG_LEVELS: [&str; 5] = ["silent", "error", "warning", "info", "debug"];
 
+const CORE_CHANNELS: &[(CoreChannel, &str)] =
+    &[(CoreChannel::Stable, "settings.core.channel_stable"), (CoreChannel::Alpha, "settings.core.channel_alpha")];
+
 pub struct SettingsPage {
+    /// 正在更新 Geo 数据
+    geo: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -63,7 +69,26 @@ impl SettingsPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
         ];
-        Self { _subscriptions: subscriptions }
+        Self { geo: None, _subscriptions: subscriptions }
+    }
+
+    fn update_geo(&mut self, cx: &mut Context<Self>) {
+        if self.geo.is_some() {
+            return;
+        }
+        let task = app::core(cx).call(|client| async move { client.update_geo().await });
+        self.geo = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.geo = None;
+                cx.notify();
+                match result {
+                    Ok(()) => notify::success(t!("settings.core.geo_updated"), cx),
+                    Err(e) => notify::core_error(&e, cx),
+                }
+            });
+        }));
+        cx.notify();
     }
 }
 
@@ -156,7 +181,8 @@ fn sysproxy_page(cx: &App) -> SettingPage {
     )
 }
 
-fn core_page(cx: &App) -> SettingPage {
+fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
+    let page = cx.entity().downgrade();
     let run = app::models(cx).run.read(cx).get().clone();
     let (state_key, error) = match &run.core {
         CoreState::Stopped => ("core.stopped", None),
@@ -201,23 +227,64 @@ fn core_page(cx: &App) -> SettingPage {
     );
     let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
     let tun_desc = if run.tun_capable { t!("settings.core.tun_desc") } else { t!("core.tun_unavailable") };
-    let version = run.core_version.clone().unwrap_or_else(|| "—".to_owned());
+    let mut version = SettingItem::new(
+        t!("settings.core.version").into_owned(),
+        text_field(run.core_version.clone().unwrap_or_else(|| "—".to_owned())),
+    );
+    if let Some(path) = &run.core_path {
+        version = version.description(path.display().to_string());
+    }
+    let restart = SettingField::render(|_, _, cx| {
+        let run = app::models(cx).run.read(cx).get();
+        let busy = matches!(run.core, CoreState::Starting { .. } | CoreState::Stopping | CoreState::Reloading { .. });
+        Button::new("restart-core")
+            .small()
+            .icon(Icon::from(Lucide::RotateCw))
+            .label(SharedString::from(t!("settings.core.restart_button")))
+            .loading(busy)
+            .disabled(busy)
+            .on_click(|_, _, cx| app::run(Command::RestartCore, cx))
+    });
+    let geo = SettingField::render(move |_, _, cx| {
+        let running = app::models(cx).run.read(cx).get().core.is_running();
+        let updating = page.upgrade().is_some_and(|p| p.read(cx).geo.is_some());
+        let page = page.clone();
+        Button::new("update-geo")
+            .small()
+            .icon(Icon::from(Lucide::Download))
+            .label(SharedString::from(t!("settings.core.geo_update")))
+            .loading(updating)
+            .disabled(updating || !running)
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |this, cx| this.update_geo(cx));
+            })
+    });
 
-    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).group(
-        SettingGroup::new().items([
+    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([
+        SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
             SettingItem::new(t!("settings.core.running").into_owned(), running)
                 .description(running_desc)
                 .disabled(busy),
+            SettingItem::new(
+                t!("settings.core.channel").into_owned(),
+                choice(CORE_CHANNELS, |s| s.core.channel, |s, v| s.core.channel = v),
+            )
+            .description(t!("settings.core.channel_desc").into_owned()),
+            version,
+            SettingItem::new(t!("settings.core.restart").into_owned(), restart),
+            SettingItem::new(t!("settings.core.geo").into_owned(), geo)
+                .description(t!("settings.core.geo_desc").into_owned()),
+            SettingItem::new(t!("settings.core.log_level").into_owned(), log_level),
+        ]),
+        SettingGroup::new().title(t!("settings.core.group_network").into_owned()).items([
             SettingItem::new(t!("settings.core.mixed_port").into_owned(), mixed_port),
             SettingItem::new(t!("settings.core.allow_lan").into_owned(), base_switch("allow-lan")),
             SettingItem::new(t!("settings.core.ipv6").into_owned(), base_switch("ipv6")),
-            SettingItem::new(t!("settings.core.log_level").into_owned(), log_level),
             SettingItem::new(t!("settings.core.tun").into_owned(), tun)
                 .description(tun_desc.into_owned())
                 .disabled(!run.tun_capable && !models::settings(cx).tun.enable),
-            SettingItem::new(t!("settings.core.version").into_owned(), text_field(version)),
         ]),
-    )
+    ])
 }
 
 fn tray_page() -> SettingPage {

@@ -448,6 +448,42 @@ settings:
     version:
       en: Core version
       zh-CN: 内核版本
+    group_runtime:
+      en: Runtime
+      zh-CN: 运行
+    group_network:
+      en: Network
+      zh-CN: 网络
+    channel:
+      en: Core channel
+      zh-CN: 内核渠道
+    channel_desc:
+      en: Switching restarts the core
+      zh-CN: 切换后会重启内核
+    channel_stable:
+      en: Stable
+      zh-CN: 稳定版
+    channel_alpha:
+      en: Alpha
+      zh-CN: Alpha 预览版
+    restart:
+      en: Restart core
+      zh-CN: 重启内核
+    restart_button:
+      en: Restart
+      zh-CN: 重启
+    geo:
+      en: GeoData
+      zh-CN: GeoData
+    geo_desc:
+      en: Let the core download the latest GeoIP / GeoSite databases
+      zh-CN: 由内核下载最新的 GeoIP / GeoSite 数据库
+    geo_update:
+      en: Update
+      zh-CN: 更新
+    geo_updated:
+      en: GeoData updated
+      zh-CN: GeoData 已更新
   tray:
     title:
       en: Tray
