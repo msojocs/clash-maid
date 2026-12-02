@@ -23,6 +23,8 @@ gpui_kit::assets::icon_assets!(
         Timer,
         ListFilter,
         LocateFixed,
+        Package,
+        HeartPulse,
     ]
 );
 

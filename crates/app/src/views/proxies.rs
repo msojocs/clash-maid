@@ -1,4 +1,4 @@
-//! 代理页：出站模式、代理组和节点、测速、组内排序与筛选（docs/06-ui.md §4）。
+//! 代理页：出站模式、代理组和节点、测速、组内排序与筛选、代理集（docs/06-ui.md §4）。
 //! 组头和每行节点展平成行，放进虚拟列表：几千个节点也只渲染可见的几行。
 
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::providers::ProvidersPanel;
 use crate::app::{self, notify};
 use crate::fmt::{self, DelayGrade};
 use crate::models;
@@ -65,6 +66,8 @@ pub struct ProxiesPage {
     scroll: VirtualListScrollHandle,
     /// 正在进行的“全部测速”；drop 时取消
     testing_all: Option<Task<()>>,
+    /// 有值时主体显示代理集而不是代理组
+    providers: Option<(Entity<ProvidersPanel>, Subscription)>,
     starting: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -150,6 +153,7 @@ impl ProxiesPage {
             dirty: true,
             scroll: VirtualListScrollHandle::new(),
             testing_all: None,
+            providers: None,
             starting: false,
             _subscriptions: subscriptions,
         }
@@ -249,6 +253,15 @@ impl ProxiesPage {
         cx.notify();
     }
 
+    fn toggle_providers(&mut self, cx: &mut Context<Self>) {
+        if self.providers.take().is_none() {
+            let panel = cx.new(ProvidersPanel::new);
+            let subscription = cx.observe(&panel, |_, _, cx| cx.notify());
+            self.providers = Some((panel, subscription));
+        }
+        cx.notify();
+    }
+
     fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
         if !self.collapsed.remove(name) {
             self.collapsed.insert(name.to_owned());
@@ -319,6 +332,7 @@ impl ProxiesPage {
     fn render_header(&self, running: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let base = models::base(cx);
         let mode = base.mode().to_owned();
+        let has_providers = running && !app::models(cx).proxies.read(cx).get().providers.is_empty();
         let modes = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
         let buttons = modes.iter().map(|m| {
             Button::new(m.as_str())
@@ -342,16 +356,43 @@ impl ProxiesPage {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        Button::new("test-all")
-                            .small()
-                            .ghost()
-                            .icon(Icon::from(Lucide::Zap))
-                            .label(SharedString::from(t!("proxies.test_all")))
-                            .loading(self.testing_all.is_some())
-                            .disabled(!running || self.testing_all.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.test_all(cx))),
-                    )
+                    .map(|this| match &self.providers {
+                        Some((panel, _)) => {
+                            let updating = panel.read(cx).updating();
+                            let panel = panel.clone();
+                            this.child(
+                                Button::new("update-providers")
+                                    .small()
+                                    .ghost()
+                                    .icon(Icon::from(Lucide::RefreshCw))
+                                    .label(SharedString::from(t!("providers.update_all")))
+                                    .loading(updating)
+                                    .disabled(!running || updating)
+                                    .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.update_all(cx))),
+                            )
+                        }
+                        None => this.child(
+                            Button::new("test-all")
+                                .small()
+                                .ghost()
+                                .icon(Icon::from(Lucide::Zap))
+                                .label(SharedString::from(t!("proxies.test_all")))
+                                .loading(self.testing_all.is_some())
+                                .disabled(!running || self.testing_all.is_some())
+                                .on_click(cx.listener(|this, _, _, cx| this.test_all(cx))),
+                        ),
+                    })
+                    .when(has_providers || self.providers.is_some(), |this| {
+                        this.child(
+                            Button::new("providers")
+                                .small()
+                                .ghost()
+                                .icon(Icon::from(Lucide::Package))
+                                .label(SharedString::from(t!("providers.title")))
+                                .selected(self.providers.is_some())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_providers(cx))),
+                        )
+                    })
                     .child(
                         Button::new("refresh")
                             .small()
@@ -582,6 +623,8 @@ impl Render for ProxiesPage {
 
         let body = if !running {
             self.render_not_running(&run.core, cx).into_any_element()
+        } else if let Some((panel, _)) = &self.providers {
+            panel.clone().into_any_element()
         } else if mode == TunnelMode::Direct {
             centered(
                 Empty::new().header(

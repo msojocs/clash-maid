@@ -236,6 +236,23 @@ proxies:
     en: Locate the current node
     zh-CN: 定位当前节点
 
+providers:
+  title:
+    en: Providers
+    zh-CN: 代理集
+  empty:
+    en: The current profile has no proxy providers
+    zh-CN: 当前订阅没有代理集
+  update:
+    en: Update now
+    zh-CN: 立即更新
+  update_all:
+    en: Update All
+    zh-CN: 全部更新
+  healthcheck:
+    en: Health check
+    zh-CN: 健康检查
+
 profiles:
   url_placeholder:
     en: Subscription URL

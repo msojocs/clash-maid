@@ -2,6 +2,7 @@
 
 mod placeholder;
 mod profiles;
+mod providers;
 mod proxies;
 mod settings;
 
