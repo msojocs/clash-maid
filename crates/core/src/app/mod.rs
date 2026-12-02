@@ -3,6 +3,7 @@
 //! 启动分两步：[`AppCore::start`] 读取配置、创建服务，之后就可以显示窗口；
 //! [`AppCore::boot`] 生成运行时配置，并按上次退出时的状态启动内核。
 
+mod diagnostics;
 mod geo;
 mod import;
 

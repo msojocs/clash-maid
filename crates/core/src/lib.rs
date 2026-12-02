@@ -18,6 +18,7 @@ pub mod sites;
 pub mod streams;
 pub mod sysproxy;
 pub mod task;
+mod zip;
 
 pub use app::{AppCore, Bundled, StartupReport};
 pub use error::{CoreError, ErrorKind, Result};

@@ -3,6 +3,7 @@
 pub mod columns;
 pub mod connections;
 pub mod cvr_import;
+pub mod diagnostics;
 pub mod effects;
 pub mod home;
 pub mod hotkeys;

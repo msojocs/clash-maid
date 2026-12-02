@@ -1872,6 +1872,18 @@ settings:
     import_cvr_button:
       en: Import
       zh-CN: 导入
+    diagnostics:
+      en: Export diagnostics
+      zh-CN: 导出诊断信息
+    diagnostics_desc:
+      en: Save the system info, versions, settings and recent logs as a zip for reporting problems. Passwords, secrets, tokens in links and the sites you visited are left out
+      zh-CN: 把系统信息、版本、设置和最近的日志存成 zip，用于报告问题。密码、密钥、链接中的 token 和访问过的网站不会包含在内
+    diagnostics_button:
+      en: Export
+      zh-CN: 导出
+    diagnostics_done:
+      en: "Diagnostics saved to %{path}"
+      zh-CN: "诊断信息已保存到 %{path}"
     reset:
       en: Reset settings
       zh-CN: 重置设置

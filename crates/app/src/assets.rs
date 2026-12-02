@@ -51,6 +51,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         Columns3Cog,
         Scale,
+        FileArchive,
     ]
 );
 

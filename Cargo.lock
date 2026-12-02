@@ -1208,6 +1208,7 @@ dependencies = [
  "cg-mihomo",
  "cg-platform",
  "chrono",
+ "dirs 6.0.0",
  "futures",
  "global-hotkey",
  "gpui-kit",

@@ -13,6 +13,7 @@ pub mod fs;
 pub mod names;
 pub mod paths;
 pub mod profile;
+pub mod redact;
 pub mod rule;
 pub mod settings;
 pub mod share_uri;

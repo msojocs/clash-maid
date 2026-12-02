@@ -23,6 +23,7 @@ use crate::error::{CoreError, ErrorKind, Result};
 use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
 use crate::runtime::RuntimeConfig;
 use crate::task::cancellable;
+use crate::zip::{CENTRAL_HEADER, EOCD, LOCAL_HEADER};
 
 pub const RELEASES: &str = "https://github.com/MetaCubeX/mihomo/releases";
 const ALPHA_TAG: &str = "Prerelease-Alpha";
@@ -380,10 +381,6 @@ fn read_limited(reader: impl Read) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
-
-const EOCD: [u8; 4] = *b"PK\x05\x06";
-const CENTRAL_HEADER: u32 = 0x0201_4b50;
-const LOCAL_HEADER: u32 = 0x0403_4b50;
 
 /// 取出第一个 `.exe`。发行包里只有这一个文件，不需要完整的 zip 实现；不支持 zip64
 fn extract_zip(data: &[u8]) -> Result<Vec<u8>> {

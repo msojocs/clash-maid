@@ -1455,6 +1455,16 @@ fn advanced_page(cx: &App) -> SettingPage {
             ),
             SettingItem::new(t!("settings.advanced.logs_dir").into_owned(), dir_field("logs-dir", paths.logs_dir())),
             SettingItem::new(
+                t!("settings.advanced.diagnostics").into_owned(),
+                button_field(
+                    "export-diagnostics",
+                    Lucide::FileArchive,
+                    "settings.advanced.diagnostics_button",
+                    app::diagnostics::export,
+                ),
+            )
+            .description(t!("settings.advanced.diagnostics_desc").into_owned()),
+            SettingItem::new(
                 t!("settings.advanced.reload").into_owned(),
                 button_field("reload-settings", Lucide::RotateCw, "settings.advanced.reload_button", |_, cx| {
                     app::run(Command::ReloadConfig, cx)
