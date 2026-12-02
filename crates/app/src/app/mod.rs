@@ -1,5 +1,6 @@
 //! 应用层：全局状态、启动流程、命令的执行（docs/06-ui.md §1、§6）
 
+pub mod connections;
 pub mod effects;
 pub mod logs;
 pub mod notify;
@@ -249,6 +250,11 @@ pub fn set_mode(mode: TunnelMode, cx: &mut App) {
 
 pub fn select_proxy(group: String, node: String, cx: &mut App) {
     let task = core(cx).proxies().select(&group, &node);
+    spawn_result(cx, async move { task.await.map(|()| None) });
+}
+
+pub fn close_connection(id: String, cx: &mut App) {
+    let task = core(cx).call(move |client| async move { client.close_connection(&id).await });
     spawn_result(cx, async move { task.await.map(|()| None) });
 }
 

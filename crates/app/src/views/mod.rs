@@ -1,6 +1,7 @@
 //! 主窗口的内容：标题栏、侧边导航、当前页面（docs/06-ui.md §3）
 
 mod common;
+mod connections;
 mod logs;
 mod placeholder;
 mod profiles;
@@ -24,6 +25,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use self::connections::ConnectionsPage;
 use self::logs::LogsPage;
 use self::placeholder::Placeholder;
 use self::profiles::ProfilesPage;
@@ -33,7 +35,7 @@ use crate::app::{self, effects, window};
 use crate::{fmt, models};
 
 /// 还没有实现的页面
-const PLACEHOLDERS: [Page; 4] = [Page::Home, Page::Connections, Page::Rules, Page::Tests];
+const PLACEHOLDERS: [Page; 3] = [Page::Home, Page::Rules, Page::Tests];
 
 /// 启动时打开的页面：还没有实现的页面换成代理页
 pub fn available(page: Page) -> Page {
@@ -76,6 +78,8 @@ pub struct MainView {
     settings: Entity<SettingsPage>,
     /// 只在显示时存在，离开后释放日志订阅
     logs: Option<Entity<LogsPage>>,
+    /// 同上，连接订阅
+    connections: Option<Entity<ConnectionsPage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -101,6 +105,7 @@ impl MainView {
             profiles,
             settings,
             logs: None,
+            connections: None,
             _subscriptions: subscriptions,
         };
         view.set_page(page, cx);
@@ -116,6 +121,9 @@ impl MainView {
         self.proxies.update(cx, |proxies, cx| proxies.set_visible(page == Page::Proxies, cx));
         if page != Page::Logs {
             self.logs = None;
+        }
+        if page != Page::Connections {
+            self.connections = None;
         }
         cx.notify();
     }
@@ -199,6 +207,11 @@ impl MainView {
             Page::Logs => {
                 self.logs.get_or_insert_with(|| cx.new(|cx| LogsPage::new(window, cx))).clone().into_any_element()
             }
+            Page::Connections => self
+                .connections
+                .get_or_insert_with(|| cx.new(|cx| ConnectionsPage::new(window, cx)))
+                .clone()
+                .into_any_element(),
             page => Placeholder::new(page_title(page), page_icon(page)).into_any_element(),
         }
     }

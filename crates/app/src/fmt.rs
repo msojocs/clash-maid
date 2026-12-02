@@ -71,6 +71,16 @@ pub fn ago(then: SystemTime, now: SystemTime) -> String {
     }
 }
 
+/// 连接持续的时间：`42s`、`3m 05s`、`2h 07m`、`3d 4h`
+pub fn duration(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m {:02}s", secs / 60, secs % 60),
+        3600..86400 => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+        _ => format!("{}d {}h", secs / 86400, secs % 86400 / 3600),
+    }
+}
+
 /// 订阅到期日，UTC 日期
 pub fn date(unix_secs: u64) -> String {
     let days = unix_secs / 86400;
@@ -105,6 +115,15 @@ mod tests {
         assert_eq!(bytes(50 * 1024 * 1024 + 300 * 1024), "50.3 MB");
         assert_eq!(bytes(300 * 1024 * 1024 * 1024), "300 GB");
         assert_eq!(speed(2048), "2.00 KB/s");
+    }
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(duration(0), "0s");
+        assert_eq!(duration(59), "59s");
+        assert_eq!(duration(185), "3m 05s");
+        assert_eq!(duration(2 * 3600 + 7 * 60 + 30), "2h 07m");
+        assert_eq!(duration(3 * 86400 + 4 * 3600 + 59), "3d 4h");
     }
 
     #[test]

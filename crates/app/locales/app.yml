@@ -395,6 +395,130 @@ logs:
     en: Jump to latest
     zh-CN: 跳到最新
 
+connections:
+  active:
+    en: "Active (%{n})"
+    zh-CN: "活动 (%{n})"
+  closed:
+    en: "Closed (%{n})"
+    zh-CN: "已关闭 (%{n})"
+  search:
+    en: Search connections
+    zh-CN: 搜索连接
+  close:
+    en: Close connection
+    zh-CN: 关闭连接
+  close_all:
+    en: Close all
+    zh-CN: 全部关闭
+  empty_active:
+    en: No active connections
+    zh-CN: 没有活动连接
+  empty_closed:
+    en: No closed connections
+    zh-CN: 没有已关闭的连接
+  no_match:
+    en: No matching connections
+    zh-CN: 没有匹配的连接
+  col:
+    host:
+      en: Host
+      zh-CN: 主机
+    network:
+      en: Type
+      zh-CN: 类型
+    process:
+      en: Process
+      zh-CN: 进程
+    chains:
+      en: Chain
+      zh-CN: 链路
+    rule:
+      en: Rule
+      zh-CN: 规则
+    download_speed:
+      en: Down speed
+      zh-CN: 下载速度
+    upload_speed:
+      en: Up speed
+      zh-CN: 上传速度
+    download:
+      en: Downloaded
+      zh-CN: 下载
+    upload:
+      en: Uploaded
+      zh-CN: 上传
+    duration:
+      en: Duration
+      zh-CN: 时长
+    closed_at:
+      en: Closed at
+      zh-CN: 关闭时间
+    source:
+      en: Source
+      zh-CN: 来源
+    destination:
+      en: Destination IP
+      zh-CN: 目标 IP
+  detail:
+    title:
+      en: Connection details
+      zh-CN: 连接详情
+    active:
+      en: Active
+      zh-CN: 活动
+    closed:
+      en: Closed
+      zh-CN: 已关闭
+    inbound:
+      en: Inbound
+      zh-CN: 入站
+    destination:
+      en: Destination
+      zh-CN: 目标
+    geoip:
+      en: GeoIP
+      zh-CN: GeoIP
+    asn:
+      en: ASN
+      zh-CN: ASN
+    process_path:
+      en: Process path
+      zh-CN: 进程路径
+    uid:
+      en: UID
+      zh-CN: UID
+    special_proxy:
+      en: Special proxy
+      zh-CN: 指定代理
+    special_rules:
+      en: Special rules
+      zh-CN: 指定规则
+    dns_mode:
+      en: DNS mode
+      zh-CN: DNS 模式
+    sniff_host:
+      en: Sniffed host
+      zh-CN: 嗅探到的域名
+    remote:
+      en: Remote destination
+      zh-CN: 远端目标
+    dscp:
+      en: DSCP
+      zh-CN: DSCP
+    traffic:
+      en: Traffic
+      zh-CN: 流量
+    speed:
+      en: Speed
+      zh-CN: 速度
+    start:
+      en: Started at
+      zh-CN: 开始时间
+    id:
+      en: ID
+      zh-CN: ID
+
 settings:
   general:
     title:
