@@ -6,14 +6,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cg_core::core::manager::CoreState;
 use cg_core::proxies::{DelayMap, DelayState, GroupView, Member, SortMode, arrange, test_url};
 use cg_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::empty::{
-    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
-};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::spinner::Spinner;
@@ -30,6 +26,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::common::{empty, not_running};
 use super::providers::ProvidersPanel;
 use crate::app::{self, notify};
 use crate::fmt::{self, DelayGrade};
@@ -68,7 +65,6 @@ pub struct ProxiesPage {
     testing_all: Option<Task<()>>,
     /// 有值时主体显示代理集而不是代理组
     providers: Option<(Entity<ProvidersPanel>, Subscription)>,
-    starting: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -154,7 +150,6 @@ impl ProxiesPage {
             scroll: VirtualListScrollHandle::new(),
             testing_all: None,
             providers: None,
-            starting: false,
             _subscriptions: subscriptions,
         }
     }
@@ -213,26 +208,6 @@ impl ProxiesPage {
 
         let sizes = rows.iter().map(|row| size(px(0.), px(row.height()))).collect();
         self.layout = Rc::new(Layout { columns: columns as u16, groups, arranged, rows, sizes: Rc::new(sizes) });
-    }
-
-    fn start_core(&mut self, cx: &mut Context<Self>) {
-        if self.starting {
-            return;
-        }
-        self.starting = true;
-        cx.notify();
-        let task = app::core(cx).start_core();
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.starting = false;
-                cx.notify();
-                if let Err(e) = result {
-                    notify::core_error(&e, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn test_all(&mut self, cx: &mut Context<Self>) {
@@ -403,37 +378,6 @@ impl ProxiesPage {
                             .on_click(|_, _, cx| app::core(cx).proxies().refresh().detach()),
                     ),
             )
-    }
-
-    /// 内核没有运行时的提示和启动按钮
-    fn render_not_running(&self, core: &CoreState, cx: &mut Context<Self>) -> impl IntoElement {
-        let detail = match core {
-            CoreState::Failed { error, .. } | CoreState::Crashed { error, .. } => {
-                format!("{}: {}", notify::error_title(error), error.detail)
-            }
-            _ => t!("core.not_running_desc").into_owned(),
-        };
-        let busy = self.starting || matches!(core, CoreState::Starting { .. } | CoreState::Stopping);
-        centered(
-            Empty::new()
-                .header(
-                    EmptyHeader::new()
-                        .media(icon_media(Lucide::Cpu))
-                        .title(EmptyTitle::new().child(SharedString::from(t!("core.not_running"))))
-                        .description(EmptyDescription::new().child(detail)),
-                )
-                .content(
-                    EmptyContent::new().child(
-                        Button::new("start-core")
-                            .primary()
-                            .icon(Icon::from(Lucide::Play))
-                            .label(SharedString::from(t!("core.start")))
-                            .loading(busy)
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.start_core(cx))),
-                    ),
-                ),
-        )
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -622,33 +566,18 @@ impl Render for ProxiesPage {
         let running = run.core.is_running();
 
         let body = if !running {
-            self.render_not_running(&run.core, cx).into_any_element()
+            not_running(&run.core).into_any_element()
         } else if let Some((panel, _)) = &self.providers {
             panel.clone().into_any_element()
         } else if mode == TunnelMode::Direct {
-            centered(
-                Empty::new().header(
-                    EmptyHeader::new()
-                        .media(icon_media(Lucide::ArrowRight))
-                        .title(EmptyTitle::new().child(SharedString::from(t!("mode.direct"))))
-                        .description(EmptyDescription::new().child(SharedString::from(t!("proxies.direct")))),
-                ),
-            )
-            .into_any_element()
+            empty(Lucide::ArrowRight, t!("mode.direct"), Some(t!("proxies.direct").into())).into_any_element()
         } else {
             let columns = self.columns(window, cx);
             if self.dirty || columns != self.layout.columns {
                 self.rebuild(columns, cx);
             }
             if self.layout.groups.is_empty() {
-                centered(
-                    Empty::new().header(
-                        EmptyHeader::new()
-                            .media(icon_media(Lucide::Inbox))
-                            .title(EmptyTitle::new().child(SharedString::from(t!("proxies.empty")))),
-                    ),
-                )
-                .into_any_element()
+                empty(Lucide::Inbox, t!("proxies.empty"), None).into_any_element()
             } else {
                 self.render_list(cx).into_any_element()
             }
@@ -767,12 +696,4 @@ fn unfix(group: &str, cx: &mut App) {
         }
     })
     .detach();
-}
-
-fn icon_media(icon: Lucide) -> EmptyMedia {
-    EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(Icon::from(icon))
-}
-
-fn centered(content: impl IntoElement) -> impl IntoElement {
-    v_flex().size_full().items_center().justify_center().child(content)
 }

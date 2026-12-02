@@ -1,5 +1,7 @@
 //! 主窗口的内容：标题栏、侧边导航、当前页面（docs/06-ui.md §3）
 
+mod common;
+mod logs;
 mod placeholder;
 mod profiles;
 mod providers;
@@ -17,11 +19,12 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use rust_i18n::t;
 
+use self::logs::LogsPage;
 use self::placeholder::Placeholder;
 use self::profiles::ProfilesPage;
 use self::proxies::ProxiesPage;
@@ -29,8 +32,8 @@ use self::settings::SettingsPage;
 use crate::app::{self, effects, window};
 use crate::{fmt, models};
 
-/// M1 还没有实现的页面
-const PLACEHOLDERS: [Page; 5] = [Page::Home, Page::Connections, Page::Rules, Page::Logs, Page::Tests];
+/// 还没有实现的页面
+const PLACEHOLDERS: [Page; 4] = [Page::Home, Page::Connections, Page::Rules, Page::Tests];
 
 /// 启动时打开的页面：还没有实现的页面换成代理页
 pub fn available(page: Page) -> Page {
@@ -71,6 +74,8 @@ pub struct MainView {
     proxies: Entity<ProxiesPage>,
     profiles: Entity<ProfilesPage>,
     settings: Entity<SettingsPage>,
+    /// 只在显示时存在，离开后释放日志订阅
+    logs: Option<Entity<LogsPage>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,8 +93,16 @@ impl MainView {
         let proxies = cx.new(ProxiesPage::new);
         let profiles = cx.new(|cx| ProfilesPage::new(window, cx));
         let settings = cx.new(SettingsPage::new);
-        let mut view =
-            Self { page, quitting: false, focus, proxies, profiles, settings, _subscriptions: subscriptions };
+        let mut view = Self {
+            page,
+            quitting: false,
+            focus,
+            proxies,
+            profiles,
+            settings,
+            logs: None,
+            _subscriptions: subscriptions,
+        };
         view.set_page(page, cx);
         view
     }
@@ -101,6 +114,9 @@ impl MainView {
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.proxies.update(cx, |proxies, cx| proxies.set_visible(page == Page::Proxies, cx));
+        if page != Page::Logs {
+            self.logs = None;
+        }
         cx.notify();
     }
 
@@ -175,11 +191,14 @@ impl MainView {
             })
     }
 
-    fn render_page(&self) -> impl IntoElement {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.page {
             Page::Proxies => self.proxies.clone().into_any_element(),
             Page::Profiles => self.profiles.clone().into_any_element(),
             Page::Settings => self.settings.clone().into_any_element(),
+            Page::Logs => {
+                self.logs.get_or_insert_with(|| cx.new(|cx| LogsPage::new(window, cx))).clone().into_any_element()
+            }
             page => Placeholder::new(page_title(page), page_icon(page)).into_any_element(),
         }
     }
@@ -198,11 +217,12 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match self.page {
             Page::Settings => page_title(Page::Settings),
             page => SharedString::from(format!("{} — {}", cg_platform::APP_NAME, page_title(page))),
         };
+        let page = self.render_page(window, cx);
         v_flex()
             .id("main")
             .track_focus(&self.focus)
@@ -221,7 +241,7 @@ impl Render for MainView {
                     .min_h_0()
                     .w_full()
                     .child(self.render_sidebar(cx))
-                    .child(div().flex_1().min_w_0().h_full().child(self.render_page())),
+                    .child(div().flex_1().min_w_0().h_full().child(page)),
             )
             .when(self.quitting, |this| this.child(self.render_quitting(cx)))
     }

@@ -354,6 +354,47 @@ profiles:
     en: Error
     zh-CN: 出错
 
+logs:
+  debug:
+    en: Debug
+    zh-CN: 调试
+  info:
+    en: Info
+    zh-CN: 信息
+  warning:
+    en: Warning
+    zh-CN: 警告
+  error:
+    en: Error
+    zh-CN: 错误
+  search:
+    en: Search logs
+    zh-CN: 搜索日志
+  pause:
+    en: Pause
+    zh-CN: 暂停
+  resume:
+    en: Resume
+    zh-CN: 继续
+  clear:
+    en: Clear
+    zh-CN: 清空
+  empty:
+    en: No logs yet
+    zh-CN: 还没有日志
+  no_match:
+    en: No matching logs
+    zh-CN: 没有匹配的日志
+  held:
+    en: "%{n} new while paused"
+    zh-CN: "暂停期间收到 %{n} 条"
+  dropped:
+    en: "%{n} dropped"
+    zh-CN: "已丢弃 %{n} 条"
+  jump_latest:
+    en: Jump to latest
+    zh-CN: 跳到最新
+
 settings:
   general:
     title:

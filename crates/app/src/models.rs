@@ -18,6 +18,7 @@ use cg_mihomo::Traffic;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use tokio::sync::watch;
 
+use crate::app::logs::LogsModel;
 use crate::app::upgrade::CoreUpgrade;
 use crate::app::{self, notify};
 
@@ -211,6 +212,7 @@ pub struct Models {
     pub traffic: Entity<Live<Traffic>>,
     pub sysproxy: Entity<Live<SysProxyStatus>>,
     pub upgrade: Entity<CoreUpgrade>,
+    pub logs: Entity<LogsModel>,
 }
 
 impl Models {
@@ -226,6 +228,7 @@ impl Models {
             traffic: Live::new(core.streams().traffic(), cx),
             sysproxy: Live::new(core.sysproxy().status(), cx),
             upgrade: CoreUpgrade::new(core, cx),
+            logs: LogsModel::new(core, cx),
         }
     }
 }

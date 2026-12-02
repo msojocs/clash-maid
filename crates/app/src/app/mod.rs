@@ -1,6 +1,7 @@
 //! 应用层：全局状态、启动流程、命令的执行（docs/06-ui.md §1、§6）
 
 pub mod effects;
+pub mod logs;
 pub mod notify;
 pub mod tray_ctl;
 pub mod upgrade;
@@ -221,6 +222,11 @@ fn spawn_result(cx: &mut App, task: impl Future<Output = cg_core::Result<Option<
         });
     })
     .detach();
+}
+
+pub fn start_core(cx: &mut App) {
+    let task = core(cx).start_core();
+    spawn_result(cx, async move { task.await.map(|()| None) });
 }
 
 pub fn set_system_proxy(enable: bool, cx: &mut App) {
