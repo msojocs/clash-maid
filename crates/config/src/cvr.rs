@@ -69,12 +69,16 @@ pub fn looks_like_cvr(dir: &Path) -> bool {
 /// 导入时需要用户注意的事项
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
-    /// profiles.yaml 中列出、但文件不存在
-    MissingFile {
+    /// profiles.yaml 中列出的订阅或增强项没有读到文件
+    ProfileFile {
         name: String,
+        /// 读取出错；`None` 表示文件不存在
+        error: Option<String>,
+        outcome: FileOutcome,
     },
+    /// CVR 的配置文件无法读取，整个跳过
     UnreadableFile {
-        name: String,
+        file: String,
         error: String,
     },
     /// CVR 的配置文件无法解析，整个跳过
@@ -128,6 +132,19 @@ pub enum Note {
     },
 }
 
+/// 没有读到文件的项如何处理
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOutcome {
+    /// 本应用已有同一项，保留原样
+    Kept,
+    /// 增强项导入为空白模板
+    Empty,
+    /// 远程订阅只导入条目，更新后才能使用
+    NeedsUpdate,
+    /// 本地订阅没有导入
+    Skipped,
+}
+
 /// 导入时分开生效的部分，一部分失败不影响其他部分
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -175,6 +192,8 @@ pub struct Source {
     pub profiles: Option<Profiles>,
     /// 读到的订阅与增强项文件，按 uid
     pub files: HashMap<Uid, String>,
+    /// 读取出错的订阅与增强项文件：uid → 错误；文件不存在的不在这里
+    pub unreadable: HashMap<Uid, String>,
     /// 读取时发现的问题
     pub notes: Vec<Note>,
 }
@@ -205,8 +224,11 @@ pub fn read(dir: &Path) -> Result<Source> {
             Ok(Some(text)) => {
                 source.files.insert(item.uid.clone(), text);
             }
-            Ok(None) => source.notes.push(Note::MissingFile { name: display_name(item) }),
-            Err(e) => source.notes.push(Note::UnreadableFile { name: display_name(item), error: e.to_string() }),
+            // 是否导入由 plan 决定，note 也在那里加
+            Ok(None) => {}
+            Err(e) => {
+                source.unreadable.insert(item.uid.clone(), e.to_string());
+            }
         }
     }
     source.profiles = Some(profiles);
@@ -218,7 +240,7 @@ impl Source {
         match read_text(&self.dir.join(file)) {
             Ok(text) => text,
             Err(e) => {
-                self.notes.push(Note::UnreadableFile { name: file.into(), error: e.to_string() });
+                self.notes.push(Note::UnreadableFile { file: file.into(), error: e.to_string() });
                 None
             }
         }
@@ -776,23 +798,36 @@ fn plan_profiles(source: &Source, current: &Profiles, report: &mut Report) -> Op
     let mut texts = source.files.clone();
     convert_legacy(&mut items, &mut texts, report);
 
-    // 本应用中不会被替换的项占用的文件名
-    let cvr_uids: HashSet<&Uid> = items.iter().map(|i| &i.uid).collect();
+    // 本应用中不会被替换的项占用的文件名；CVR 中没有读到文件的项不替换本应用的同一项
+    let replacing: HashSet<&Uid> = items.iter().filter(|i| texts.contains_key(&i.uid)).map(|i| &i.uid).collect();
     let mut taken: HashMap<String, Uid> =
-        current.items.iter().filter(|i| !cvr_uids.contains(&i.uid)).map(|i| (i.file.clone(), i.uid.clone())).collect();
+        current.items.iter().filter(|i| !replacing.contains(&i.uid)).map(|i| (i.file.clone(), i.uid.clone())).collect();
 
     let mut plan = ProfilesPlan::default();
     for mut item in items {
         let name = display_name(&item);
         let existing = current.find(&item.uid);
-        let text = match texts.remove(&item.uid) {
-            Some(text) => Some(text),
-            // 文件丢了：本应用已有同一项时保留原样
-            None if existing.is_some() => continue,
-            None if item.kind.is_enhancement() => Some(item.kind.template().to_owned()),
-            // 订阅只导入条目，远程订阅可以再更新
-            None => None,
-        };
+        let mut text = texts.remove(&item.uid);
+        let mut missing = None;
+        if text.is_none() {
+            let outcome = if existing.is_some() {
+                FileOutcome::Kept
+            } else if item.kind.is_enhancement() {
+                text = Some(item.kind.template().to_owned());
+                FileOutcome::Empty
+            } else if item.kind == ProfileKind::Remote {
+                FileOutcome::NeedsUpdate
+            } else {
+                FileOutcome::Skipped
+            };
+            let error = source.unreadable.get(&item.uid).cloned();
+            let note = Note::ProfileFile { name: name.clone(), error, outcome };
+            if matches!(outcome, FileOutcome::Kept | FileOutcome::Skipped) {
+                report.notes.push(note);
+                continue;
+            }
+            missing = Some(note);
+        }
         if taken.get(&item.file).is_some_and(|uid| *uid != item.uid) {
             let file = default_file_name(&item.uid, &item.kind);
             if taken.contains_key(&file) {
@@ -801,6 +836,7 @@ fn plan_profiles(source: &Source, current: &Profiles, report: &mut Report) -> Op
             }
             item.file = file;
         }
+        report.notes.extend(missing);
         taken.insert(item.file.clone(), item.uid.clone());
         if let Some(text) = text {
             plan.files.push((item.file.clone(), text));
@@ -982,11 +1018,8 @@ items:
         let profiles = source.profiles.as_ref().unwrap();
         assert_eq!(profiles.find("Lsample00003").unwrap().file, "Lsample00003.yaml", "unsafe name replaced");
 
-        let notes = &source.notes;
-        assert!(matches!(&notes[0], Note::Unparsable { file, .. } if file == "config.yaml"));
-        assert!(notes.contains(&Note::MissingFile { name: "Gone".into() }));
-        assert!(notes.contains(&Note::MissingFile { name: "Escape".into() }));
-        assert!(notes.iter().any(|n| matches!(n, Note::UnreadableFile { name, .. } if name == "Binary")));
+        assert!(matches!(&source.notes[..], [Note::Unparsable { file, .. }] if file == "config.yaml"));
+        assert_eq!(source.unreadable.keys().collect::<Vec<_>>(), ["Lsample00004"]);
     }
 
     #[test]
@@ -1217,6 +1250,7 @@ items:
   - { uid: rsample00001, type: rules, name: r, file: rsample00001.yaml }
   - { uid: Merge, type: merge, name: Global, file: Merge.yaml }
   - { uid: Lsample00002, type: local, name: Lost, file: Lsample00002.yaml }
+  - { uid: Rsample00003, type: remote, name: Later, file: Rsample00003.yaml, url: "https://sub.example/y" }
 "#,
             &[
                 ("Rsample00001", "proxies: []\n"),
@@ -1225,6 +1259,8 @@ items:
                 // rsample00001 的文件丢了：增强项用模板补上
             ],
         );
+        let mut source = source;
+        source.unreadable.insert("Rsample00003".into(), "denied".into());
         let (settings, base, dns, mut ours) = defaults();
         let mut existing = ProfileItem::new(ProfileKind::Local, "Mine");
         existing.file = "m.yaml".into();
@@ -1235,18 +1271,32 @@ items:
         let profiles = plan.profiles.unwrap();
         assert_eq!(profiles.current.as_deref(), Some("Rsample00001"));
         assert_eq!(profiles.items.len(), 5);
+        assert!(profiles.items.iter().all(|i| i.uid != "Lsample00002"));
 
         let merge = profiles.items.iter().find(|i| i.uid == "msample00001").unwrap();
         assert_eq!(merge.file, "msample00001.yaml", "renamed: our item uses m.yaml");
         let files: HashMap<&str, &str> = profiles.files.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
         assert_eq!(files.get("msample00001.yaml"), Some(&"# merge\n"));
         assert_eq!(files.get("rsample00001.yaml"), Some(&SEQ_TEMPLATE));
-        assert!(!files.contains_key("Lsample00002.yaml"));
+        assert!(!files.contains_key("Lsample00002.yaml") && !files.contains_key("Rsample00003.yaml"));
 
         let report = &plan.report;
-        assert_eq!(report.profiles, ["Remote", "Lost"]);
+        assert_eq!(report.profiles, ["Remote", "Later"]);
         assert_eq!(report.enhancements, 3);
         assert!(report.replaced.is_empty(), "globals are not reported as replaced");
+        let missing = |name: &str, error: Option<&str>, outcome| Note::ProfileFile {
+            name: name.into(),
+            error: error.map(str::to_owned),
+            outcome,
+        };
+        assert_eq!(
+            report.notes,
+            [
+                missing("r", None, FileOutcome::Empty),
+                missing("Lost", None, FileOutcome::Skipped),
+                missing("Later", Some("denied"), FileOutcome::NeedsUpdate),
+            ]
+        );
 
         let mut merged = ours.clone();
         profiles.merge_into(&mut merged);
@@ -1282,8 +1332,9 @@ items:
     fn replaces_same_uid() {
         let source = profiles_source(
             "items:\n  - { uid: Lsample00001, type: local, name: New, file: Lsample00001.yaml }\n  \
-             - { uid: Lsample00002, type: local, name: Missing, file: Lsample00002.yaml }\n",
-            &[("Lsample00001", "new")],
+             - { uid: Lsample00002, type: local, name: Missing, file: Lsample00002.yaml }\n  \
+             - { uid: Lsample00003, type: local, name: Other, file: Lsample00002.yaml }\n",
+            &[("Lsample00001", "new"), ("Lsample00003", "other")],
         );
         let (settings, base, dns, mut ours) = defaults();
         for (uid, name) in [("Lsample00001", "Old"), ("Lsample00002", "Kept")] {
@@ -1295,10 +1346,16 @@ items:
         let current = Current { settings: &settings, base: &base, dns: &dns, profiles: &ours };
         let plan = plan(&source, current, &|_| true, &|_| None);
         assert_eq!(plan.report.replaced, ["New"]);
+        assert_eq!(
+            plan.report.notes,
+            [Note::ProfileFile { name: "Missing".into(), error: None, outcome: FileOutcome::Kept }]
+        );
         let profiles = plan.profiles.unwrap();
+        let other = profiles.items.iter().find(|i| i.uid == "Lsample00003").unwrap();
+        assert_eq!(other.file, "Lsample00003.yaml", "ours keeps its file");
         let mut merged = ours.clone();
         profiles.merge_into(&mut merged);
-        assert_eq!(merged.items.len(), ours.items.len());
+        assert_eq!(merged.items.len(), ours.items.len() + 1);
         assert_eq!(merged.find("Lsample00001").unwrap().name, "New");
         assert_eq!(merged.find("Lsample00002").unwrap().name, "Kept", "missing file keeps ours");
     }

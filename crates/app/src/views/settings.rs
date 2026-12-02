@@ -1245,6 +1245,16 @@ fn advanced_page(cx: &App) -> SettingPage {
             )
             .description(t!("settings.advanced.reload_desc").into_owned()),
             SettingItem::new(
+                t!("settings.advanced.import_cvr").into_owned(),
+                button_field(
+                    "import-cvr",
+                    Lucide::ArrowDownToLine,
+                    "settings.advanced.import_cvr_button",
+                    app::cvr_import::choose,
+                ),
+            )
+            .description(t!("settings.advanced.import_cvr_desc").into_owned()),
+            SettingItem::new(
                 t!("settings.advanced.reset").into_owned(),
                 button_field("reset-settings", Lucide::RotateCcw, "settings.advanced.reset_button", confirm_reset),
             )

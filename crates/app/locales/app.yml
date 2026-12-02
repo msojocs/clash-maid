@@ -1680,6 +1680,15 @@ settings:
     reload_button:
       en: Reload
       zh-CN: 重新读取
+    import_cvr:
+      en: Import from Clash Verge Rev
+      zh-CN: 从 Clash Verge Rev 导入
+    import_cvr_desc:
+      en: Import its profiles and settings. The current data is backed up first; Clash Verge Rev's own data is never changed
+      zh-CN: 导入它的订阅和设置。导入前先备份当前数据，不会修改 Clash Verge Rev 自己的数据
+    import_cvr_button:
+      en: Import
+      zh-CN: 导入
     reset:
       en: Reset settings
       zh-CN: 重置设置
@@ -1708,6 +1717,171 @@ settings:
     source:
       en: Source code
       zh-CN: 源代码
+
+cvr:
+  found_title:
+    en: Import from Clash Verge Rev?
+    zh-CN: 要从 Clash Verge Rev 导入吗？
+  confirm_title:
+    en: Import from Clash Verge Rev
+    zh-CN: 从 Clash Verge Rev 导入
+  confirm_desc:
+    en: >-
+      Profiles, enhancements, settings, the core configuration and the DNS override will be imported. Items with the
+      same ID are replaced. The current data is backed up first, and the data of Clash Verge Rev is not changed.
+    zh-CN: 将导入订阅、增强项、设置、内核配置和 DNS 覆写，ID 相同的项会被替换。导入前先备份当前数据，不会修改 Clash Verge Rev 的数据。
+  choose:
+    en: Choose the Clash Verge Rev data directory
+    zh-CN: 选择 Clash Verge Rev 的数据目录
+  not_cvr:
+    en: "%{dir} is not a Clash Verge Rev data directory"
+    zh-CN: "%{dir} 不是 Clash Verge Rev 的数据目录"
+  import:
+    en: Import
+    zh-CN: 导入
+  later:
+    en: Not Now
+    zh-CN: 暂不导入
+  busy:
+    en: An import is already in progress
+    zh-CN: 已经在导入了
+  importing:
+    en: Importing from Clash Verge Rev…
+    zh-CN: 正在从 Clash Verge Rev 导入…
+  done:
+    en: Import finished
+    zh-CN: 导入完成
+  partly_done:
+    en: Import finished with problems
+    zh-CN: 导入完成，部分内容没有导入
+  separator:
+    en: ", "
+    zh-CN: 、
+  no_profiles:
+    en: No profiles were imported
+    zh-CN: 没有导入订阅
+  profiles:
+    en: "Imported %{count} profiles: %{names}"
+    zh-CN: 导入了 %{count} 个订阅：%{names}
+  enhancements:
+    en: Imported %{count} enhancements
+    zh-CN: 导入了 %{count} 个增强项
+  replaced:
+    en: "Replaced the items with the same ID: %{names}"
+    zh-CN: 替换了 ID 相同的项：%{names}
+  settings:
+    en: Imported %{count} settings
+    zh-CN: 导入了 %{count} 项设置
+  base:
+    en: Imported the core configuration (config.yaml)
+    zh-CN: 导入了内核配置（config.yaml）
+  dns:
+    en: Imported the DNS override (dns_config.yaml)
+    zh-CN: 导入了 DNS 覆写（dns_config.yaml）
+  ignored:
+    en: "Settings this app does not have: %{keys}"
+    zh-CN: 本应用没有的设置：%{keys}
+  notes:
+    en: Please note
+    zh-CN: 需要注意
+  note:
+    file_missing:
+      en: The file of “%{name}” is missing
+      zh-CN: “%{name}”的文件不存在
+    file_error:
+      en: Cannot read the file of “%{name}” (%{error})
+      zh-CN: 无法读取“%{name}”的文件（%{error}）
+    # 原因与处理结果
+    file_outcome:
+      en: "%{cause}; %{outcome}"
+      zh-CN: "%{cause}，%{outcome}"
+    outcome:
+      kept:
+        en: the existing item was kept
+        zh-CN: 保留了本应用中的同一项
+      empty:
+        en: it was imported as an empty enhancement
+        zh-CN: 导入为空白的增强项
+      needs_update:
+        en: update the subscription before using it
+        zh-CN: 需要更新订阅后才能使用
+      skipped:
+        en: it was not imported
+        zh-CN: 没有导入
+    unreadable_file:
+      en: "Cannot read %{file}, so it was skipped: %{error}"
+      zh-CN: 无法读取 %{file}，已跳过：%{error}
+    unparsable:
+      en: "%{file} cannot be parsed and was skipped: %{error}"
+      zh-CN: "%{file} 无法解析，已跳过：%{error}"
+    legacy_converted:
+      en: The prepend- / append- keys in “%{name}” were turned into rule, proxy and group enhancements
+      zh-CN: “%{name}”中的 prepend- / append- 键已转换为规则、节点、代理组增强项
+    legacy_in_global:
+      en: >-
+        The global Merge has prepend- / append- keys, which this app does not use. Move them into the global rule, proxy
+        and group enhancements
+      zh-CN: 全局 Merge 中有 prepend- / append- 键，本应用不使用这些键，请移到全局的规则、节点、代理组增强项中
+    file_name_conflict:
+      en: “%{name}” was not imported because another item uses its file name
+      zh-CN: “%{name}”的文件名已被其他项使用，没有导入
+    port_kept:
+      en: Port %{port} (%{key}) is in use, so %{kept} is kept
+      zh-CN: "%{key} 的端口 %{port} 正被占用，保留原来的 %{kept}"
+    port_busy:
+      en: >-
+        Port %{port} (%{key}) is in use, usually because Clash Verge Rev is still running. Quit it or change the port,
+        then restart the core
+      zh-CN: "%{key} 的端口 %{port} 正被占用，通常是因为 Clash Verge Rev 还在运行。请退出它或修改端口，然后重启内核"
+    controller_kept:
+      en: The controller address %{listen} is in use, so the current address is kept
+      zh-CN: 外部控制器地址 %{listen} 正被占用，保留原来的地址
+    switches_skipped:
+      en: The system proxy, TUN mode and launch at login switches are not imported; turn them on again if needed
+      zh-CN: 系统代理、TUN 模式、开机自启的开关不导入，需要时请重新打开
+    backup_skipped:
+      en: WebDAV and backup settings are not imported
+      zh-CN: WebDAV 与备份设置暂不导入
+    unknown_language:
+      en: The language “%{language}” is not available yet
+      zh-CN: 暂不支持语言“%{language}”
+    unknown_hotkey:
+      en: "Shortcut not recognized: %{entry}"
+      zh-CN: 无法识别的快捷键：%{entry}
+    hosts_invalid:
+      en: The hosts in dns_config.yaml is not a mapping and was skipped
+      zh-CN: dns_config.yaml 中的 hosts 不是映射，已跳过
+    backed_up:
+      en: "The previous data was backed up to %{dir}"
+      zh-CN: 导入前的数据已备份到 %{dir}
+    activate_failed:
+      en: "Cannot switch to the imported current profile: %{error}"
+      zh-CN: 无法切换到导入的当前订阅：%{error}
+    failed:
+      en: "%{part} were not imported: %{error}"
+      zh-CN: "%{part}没有导入：%{error}"
+  part:
+    profiles:
+      en: Profiles
+      zh-CN: 订阅
+    dns:
+      en: DNS override settings
+      zh-CN: DNS 覆写
+    base:
+      en: Core configuration settings
+      zh-CN: 内核配置
+    settings:
+      en: App settings
+      zh-CN: 应用设置
+    core:
+      en: Core channel, inbound and controller settings
+      zh-CN: 内核渠道、入站与外部控制器设置
+    hotkeys:
+      en: Shortcuts
+      zh-CN: 快捷键
+    icons:
+      en: Tray icons
+      zh-CN: 托盘图标
 
 toast:
   copied_env:

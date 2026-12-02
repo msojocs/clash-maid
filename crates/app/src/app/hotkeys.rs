@@ -168,6 +168,11 @@ impl fmt::Display for Shortcut {
     }
 }
 
+/// 统一成保存的写法，无效时返回 None（从 CVR 导入）
+pub fn normalize(text: &str) -> Option<String> {
+    Shortcut::parse(text).filter(Shortcut::is_valid).map(|s| s.to_string())
+}
+
 fn key_name(key: &str) -> Option<String> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -542,6 +547,8 @@ mod tests {
         assert_eq!(shortcut("Win+Option+pageup").to_string(), "Alt+Super+PageUp");
         assert_eq!(shortcut("CMD+,").to_string(), "Super+,");
         assert_eq!(shortcut("F13").to_string(), "F13");
+        assert_eq!(normalize("CmdOrCtrl+Shift+P").as_deref(), Some("Ctrl+Shift+P"));
+        assert_eq!(normalize("Shift+P"), None);
         for bad in ["", "Ctrl", "Ctrl+", "Ctrl++", "Ctrl+A+B", "Ctrl+F25", "Ctrl+Escape", "Ctrl+é"] {
             assert_eq!(Shortcut::parse(bad), None, "{bad}");
         }

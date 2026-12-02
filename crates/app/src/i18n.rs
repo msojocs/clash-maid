@@ -31,4 +31,34 @@ mod tests {
         assert_eq!(resolve(Some("en")), "en");
         assert_eq!(resolve(Some("fr")), "en");
     }
+
+    /// 每条文本都有所有语言的翻译，并且用到的参数相同
+    #[test]
+    fn translations_are_complete() {
+        fn params(text: &str) -> std::collections::BTreeSet<&str> {
+            text.split("%{").skip(1).filter_map(|s| s.split_once('}').map(|(name, _)| name)).collect()
+        }
+        fn walk(path: &str, value: &serde_yaml_ng::Value, missing: &mut Vec<String>) {
+            let Some(map) = value.as_mapping() else { return };
+            if LANGUAGES.iter().any(|(code, _)| map.contains_key(*code)) {
+                let texts: Vec<_> = LANGUAGES.iter().map(|(code, _)| map.get(*code).and_then(|v| v.as_str())).collect();
+                for ((code, _), text) in LANGUAGES.iter().zip(&texts) {
+                    match text {
+                        Some(text) if !text.is_empty() && params(text) == params(texts[0].unwrap_or_default()) => {}
+                        _ => missing.push(format!("{path} ({code})")),
+                    }
+                }
+                return;
+            }
+            for (key, value) in map {
+                let key = key.as_str().unwrap_or_default();
+                walk(&format!("{path}.{key}"), value, missing);
+            }
+        }
+        let text = include_str!("../locales/app.yml");
+        let root: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).unwrap();
+        let mut missing = Vec::new();
+        walk("", &root, &mut missing);
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
 }

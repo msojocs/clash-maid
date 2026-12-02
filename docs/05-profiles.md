@@ -1,6 +1,6 @@
 # 05 · 订阅与增强项
 
-本章介绍 `cg-core::profiles`（ProfileService、UpdateScheduler）和 `cg-config::profile`（数据模型、下载、解析）。文件格式与 CVR 的 `profiles.yaml` 保持兼容，这样从 CVR 迁移时可以直接复制，也方便用户回退到 CVR。
+本章介绍 `cg-core::profiles`（ProfileService、UpdateScheduler）和 `cg-config::profile`（数据模型、下载、解析）。文件格式与 CVR 的 `profiles.yaml` 保持兼容，这样从 CVR 迁移时可以直接沿用订阅和增强项文件（按 uid 合并，见 [04-config.md](04-config.md#82-从-clash-verge-rev-迁移)），也方便用户回退到 CVR。
 
 ## 1. 概念
 

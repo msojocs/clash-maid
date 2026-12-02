@@ -97,7 +97,7 @@ fn run(args: Args) -> anyhow::Result<()> {
     let instances = rt.block_on(instance.listen(&lock))?;
 
     gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::Explicit).run(move |cx| {
-        app::init(Startup { core, install, args, instances }, cx);
+        app::init(Startup { core, install, args, first_run: report.first_run, instances }, cx);
     });
 
     rt.shutdown_timeout(RUNTIME_SHUTDOWN);

@@ -1,6 +1,7 @@
 //! 应用层：全局状态、启动流程、命令的执行（docs/06-ui.md §1、§6）
 
 pub mod connections;
+pub mod cvr_import;
 pub mod effects;
 pub mod home;
 pub mod hotkeys;
@@ -71,12 +72,14 @@ pub struct Startup {
     pub core: AppCore,
     pub install: Install,
     pub args: Args,
+    /// 数据目录是新建的
+    pub first_run: bool,
     /// 后来启动的实例转发过来的命令行
     pub instances: mpsc::UnboundedReceiver<Vec<String>>,
 }
 
 pub fn init(startup: Startup, cx: &mut App) {
-    let Startup { core, install, args, instances } = startup;
+    let Startup { core, install, args, first_run, instances } = startup;
     gpui_kit::init(cx);
     cx.set_app_identity(cg_platform::APP_ID, cg_platform::APP_NAME);
 
@@ -132,6 +135,9 @@ pub fn init(startup: Startup, cx: &mut App) {
         .detach();
     } else {
         window::show(cx);
+    }
+    if first_run {
+        cvr_import::offer(cx);
     }
 
     cx.spawn(async move |cx| {
