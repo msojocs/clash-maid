@@ -296,13 +296,14 @@ function main(config, profileName) {
 
 - **CVR 数据目录**：Linux 为 `~/.local/share/io.github.clash-verge-rev.clash-verge-rev`，Windows 为 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev`。
 - **只读导入**：绝不修改 CVR 的目录。实现分两层：`cg-config::cvr` 只读取 CVR 的文件并算出导入计划，不写文件；`cg-core` 负责备份、写入和生效。
-- **先备份**：把本应用会被改动的文件（`settings.yaml`、`clash-base.yaml`、`dns.yaml`、`profiles.yaml`、`profiles/`）复制到 `backups/cvr-import-<时间>/`。备份失败就不导入。
-- **分开生效**：订阅、DNS、基础配置、设置、内核、快捷键、图标各自生效，某一部分失败不影响其他部分，失败原因写进报告。
+- **先备份**：把本应用会被改动的文件（`settings.yaml`、`clash-base.yaml`、`dns.yaml`、`profiles.yaml`、`profiles/`，以及上次导入生成的 `themes/clash-verge-rev.json`）复制到 `backups/cvr-import-<时间>/`。备份失败就不导入。
+- **分开生效**：订阅、DNS、基础配置、主题、设置、内核、快捷键、图标各自生效，某一部分失败不影响其他部分，失败原因写进报告。
 
 | CVR 文件 | 导入方式 |
 | --- | --- |
 | `profiles.yaml` + `profiles/*` | 按 uid 合并到本应用的订阅索引：uid 相同的项被替换（报告中列出），其余保留。文件名被本应用的其他项占用时改用默认文件名，仍然冲突就跳过。文件丢失或无法读取时：本应用已有同一项就保留本应用的，增强项导入为空白模板，远程订阅只导入条目（更新后才能使用），本地订阅不导入，都在报告中说明。导入后切换到 CVR 的当前订阅，失败时保留原来的订阅 |
 | `verge.yaml` | 按映射表转换成 `AppSettings`，没有对应设置的键列入报告；`hotkeys` 中的 `"func,key"` 转换为本应用的动作名和按键写法，无法识别的条目列入报告。系统代理、TUN、开机自启的开关不导入，需要用户自己打开 |
+| `verge.yaml` 的 `theme_setting` | `primary_color` 作为强调色（去掉透明度），`font_family` 取 CSS 字体列表中第一个不是通用字体族的字体。文字颜色（`primary_text`、`secondary_text`）和状态颜色（`info_color`、`error_color`、`warning_color`、`success_color`）生成 `themes/clash-verge-rev.json`（再次导入时覆盖）并在设置中选上：浅色主题“Clash Verge Rev Light”带全部颜色；CVR 的文字颜色是配浅色背景的，深色主题“Clash Verge Rev Dark”只带状态颜色，没有状态颜色时不生成。只认 `#rgb`、`#rrggbb` 这类十六进制颜色；`secondary_color`、`css_injection`、背景图等没有对应设置，和写法认不出的值一起以 `theme_setting.<键>` 列入报告。主题文件没写成时不换主题 |
 | `config.yaml` | 去掉控制面字段（`external-controller*`、`secret`）和 `dns`、`hosts` 后合并进 `clash-base.yaml`；`tun` 只取参数，不取开关。外部控制器的地址和 secret 写入设置，CORS 来源只取 http(s) 网页来源并与本应用的取并集。CVR 默认的 secret `set-your-secret` 不导入 |
 | `dns_config.yaml` | `dns`、`hosts` 写入 `dns.yaml`；`hosts` 不是映射时跳过并提示。`verge.yaml` 的 `profile_dns_settings` 转换为按订阅的确认指纹 |
 | WebDAV 与自动备份 | 暂不导入（M5），已配置时在报告中提示。CVR 用其目录下 `.encryption_key` 中的 32 字节密钥，以 AES-256-GCM 加密 `webdav_url`、`webdav_username`、`webdav_password`；以后导入时解密，把密码存入 keyring |

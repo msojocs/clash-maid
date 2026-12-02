@@ -221,4 +221,31 @@ mod tests {
         assert_eq!(config.mono_font_family.as_deref(), Some("Fira Code"));
         assert_eq!((config.font_size, config.mono_font_size), (Some(20.), Some(12. * 20. / 14.)));
     }
+
+    #[test]
+    fn loads_themes_imported_from_cvr() {
+        use cg_config::cvr::{self, Current, Source};
+        use gpui_kit::component::ThemeSet;
+
+        let verge =
+            cg_config::yaml::parse_mapping("theme_setting: { primary_text: '#1c1917', success_color: '#15803d' }");
+        let source = Source { verge: verge.unwrap(), ..Default::default() };
+        let (settings, base, dns, profiles) = Default::default();
+        let current = Current { settings: &settings, base: &base, dns: &dns, profiles: &profiles };
+        let plan = cvr::plan(&source, current, &|_| true, &|_| None);
+        let set: ThemeSet = serde_json::from_str(&plan.theme.unwrap()).unwrap();
+        let general = plan.settings.unwrap().general;
+        let chosen = |name: Option<String>, mode: ThemeMode| {
+            let found = set.themes.iter().find(|t| Some(t.name.as_ref()) == name.as_deref()).unwrap();
+            assert_eq!(found.mode, mode);
+            Rc::new(found.clone())
+        };
+
+        let mut theme = Theme::default();
+        theme.apply_config(&chosen(general.light_theme, ThemeMode::Light));
+        assert_eq!((theme.foreground, theme.success), (color("#1C1917"), color("#15803D")));
+        theme.apply_config(&chosen(general.dark_theme, ThemeMode::Dark));
+        assert_eq!(theme.success, color("#15803D"));
+        assert_ne!(theme.foreground, color("#1C1917"), "text colors stay light-only");
+    }
 }

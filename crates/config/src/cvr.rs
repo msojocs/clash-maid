@@ -50,6 +50,43 @@ const PORT_KEYS: [(&str, &str); 5] = [
     ("tproxy-port", "verge_tproxy_port"),
 ];
 
+/// 由 CVR 的 `theme_setting` 生成的主题文件，放在 themes 目录中，再次导入时覆盖
+pub const THEME_FILE: &str = "clash-verge-rev.json";
+const THEME_NAMES: [&str; 2] = ["Clash Verge Rev Light", "Clash Verge Rev Dark"];
+
+/// `theme_setting` 中的颜色 → GPUI Kit 主题的颜色、深色主题是否也用。
+/// CVR 的文字颜色是配浅色背景的，只放进浅色主题
+const THEME_COLORS: [(&str, &str, bool); 6] = [
+    ("primary_text", "foreground", false),
+    ("secondary_text", "muted.foreground", false),
+    ("info_color", "info.background", true),
+    ("error_color", "danger.background", true),
+    ("warning_color", "warning.background", true),
+    ("success_color", "success.background", true),
+];
+
+/// CSS 的通用字体族和关键字，不是具体的字体
+const GENERIC_FONTS: [&str; 18] = [
+    "serif",
+    "sans-serif",
+    "monospace",
+    "cursive",
+    "fantasy",
+    "system-ui",
+    "ui-serif",
+    "ui-sans-serif",
+    "ui-monospace",
+    "ui-rounded",
+    "emoji",
+    "math",
+    "fangsong",
+    "inherit",
+    "initial",
+    "unset",
+    "-apple-system",
+    "blinkmacsystemfont",
+];
+
 /// 旧版 Merge 中的序列键，已被 Rules / Proxies / Groups 增强项取代
 const LEGACY_KEYS: [(&str, &str, ProfileKind); 3] = [
     ("prepend-rules", "append-rules", ProfileKind::Rules),
@@ -158,6 +195,8 @@ pub enum Part {
     /// 全局快捷键可能被其他程序占用
     Hotkeys,
     Icons,
+    /// 由 `theme_setting` 生成的主题文件
+    Theme,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -294,6 +333,8 @@ pub struct Plan {
     /// 快捷键之外的设置；快捷键注册可能因为被其他程序占用而失败，单独放在 `hotkeys`
     pub settings: Option<AppSettings>,
     pub hotkeys: Option<HotkeySettings>,
+    /// 要写入 themes 目录 [`THEME_FILE`] 的内容；`settings` 中选了其中的主题
+    pub theme: Option<String>,
     pub base: Option<ClashBase>,
     pub dns: Option<DnsConfig>,
     pub profiles: Option<ProfilesPlan>,
@@ -332,14 +373,14 @@ pub fn plan(
     hotkey: &dyn Fn(&str) -> Option<String>,
 ) -> Plan {
     let mut report = Report { notes: source.notes.clone(), ..Default::default() };
-    let (settings, hotkeys) = plan_settings(source, current.settings, port_free, hotkey, &mut report);
+    let (settings, hotkeys, theme) = plan_settings(source, current.settings, port_free, hotkey, &mut report);
     let switches = &settings.as_ref().unwrap_or(current.settings).core.ports;
     let base = plan_base(source, current.base, switches, port_free, &mut report);
     let dns = plan_dns(source, current.dns, &mut report);
     let profiles = plan_profiles(source, current.profiles, &mut report);
     report.base = base.is_some();
     report.dns = dns.is_some();
-    Plan { settings, hotkeys, base, dns, profiles, report }
+    Plan { settings, hotkeys, theme, base, dns, profiles, report }
 }
 
 // ---------------------------------------------------------------------------
@@ -417,9 +458,9 @@ fn plan_settings(
     port_free: &dyn Fn(u16) -> bool,
     hotkey: &dyn Fn(&str) -> Option<String>,
     report: &mut Report,
-) -> (Option<AppSettings>, Option<HotkeySettings>) {
+) -> (Option<AppSettings>, Option<HotkeySettings>, Option<String>) {
     if source.verge.is_empty() {
-        return (None, None);
+        return (None, None, None);
     }
     let v = Verge::new(&source.verge);
     let mut s = current.clone();
@@ -507,6 +548,9 @@ fn plan_settings(
     v.set(&mut s.ui.show_memory, v.bool("enable_memory_usage"));
     v.set(&mut s.ui.home_cards, v.get("home_cards").and_then(Value::as_mapping).and_then(home_cards));
     v.set(&mut s.ui.test_sites, v.get("test_list").and_then(Value::as_sequence).and_then(|list| test_sites(list)));
+    let mut unused = Vec::new();
+    let theme =
+        v.get("theme_setting").and_then(Value::as_mapping).and_then(|t| theme_setting(&v, t, &mut s, &mut unused));
 
     // 托盘
     v.set(
@@ -595,7 +639,71 @@ fn plan_settings(
 
     report.settings = v.applied.get();
     report.ignored = v.ignored();
-    (Some(s), hotkeys)
+    report.ignored.extend(unused);
+    report.ignored.sort();
+    (Some(s), hotkeys, theme)
+}
+
+/// `theme_setting`：主色当作强调色，字体取 CSS 字体列表中第一个具体的字体，文字和状态颜色生成
+/// 一份自定义主题并选上，返回主题文件的内容。没有对应设置的键和认不出的值记在 `unused`
+fn theme_setting(v: &Verge, setting: &Mapping, s: &mut AppSettings, unused: &mut Vec<String>) -> Option<String> {
+    let (mut light, mut dark) = (serde_json::Map::new(), serde_json::Map::new());
+    for (key, value) in setting {
+        let Some(key) = key.as_str() else { continue };
+        // CVR 把没设置的项存成空字符串
+        let applied = match value {
+            Value::Null => continue,
+            Value::String(text) if text.trim().is_empty() => continue,
+            Value::String(text) => match key {
+                "primary_color" => hex_color(text).map(|c| s.general.accent_color = Some(c[..7].to_owned())),
+                "font_family" => font_family(text).map(|f| s.general.font_family = Some(f)),
+                _ => THEME_COLORS.iter().find(|(k, ..)| *k == key).and_then(|(_, color, both)| {
+                    let hex = hex_color(text)?;
+                    if *both {
+                        dark.insert((*color).into(), hex.clone().into());
+                    }
+                    light.insert((*color).into(), hex.into());
+                    Some(())
+                }),
+            },
+            _ => None,
+        };
+        match applied {
+            Some(()) => v.count(),
+            None => unused.push(format!("theme_setting.{key}")),
+        }
+    }
+    if light.is_empty() {
+        return None;
+    }
+    let [light_name, dark_name] = THEME_NAMES;
+    let theme = |name: &str, mode: &str, colors: serde_json::Map<_, _>| serde_json::json!({ "name": name, "mode": mode, "colors": colors });
+    let mut themes = vec![theme(light_name, "light", light)];
+    s.general.light_theme = Some(light_name.into());
+    if !dark.is_empty() {
+        themes.push(theme(dark_name, "dark", dark));
+        s.general.dark_theme = Some(dark_name.into());
+    }
+    serde_json::to_string_pretty(&serde_json::json!({ "name": "Clash Verge Rev", "themes": themes })).ok()
+}
+
+/// `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`，统一写成大写的 `#RRGGBB` 或 `#RRGGBBAA`
+fn hex_color(text: &str) -> Option<String> {
+    let digits = text.trim().strip_prefix('#').filter(|d| d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let full: String = match digits.len() {
+        3 | 4 => digits.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => digits.to_owned(),
+        _ => return None,
+    };
+    Some(format!("#{}", full.to_ascii_uppercase()))
+}
+
+/// CSS 字体列表中第一个具体的字体
+fn font_family(css: &str) -> Option<String> {
+    css.split(',')
+        .map(|family| family.trim().trim_matches(['"', '\'']).trim())
+        .find(|family| !family.is_empty() && !GENERIC_FONTS.contains(&family.to_ascii_lowercase().as_str()))
+        .map(str::to_owned)
 }
 
 fn page(path: &str) -> Option<Page> {
@@ -1092,6 +1200,7 @@ pause_render_traffic_stats_on_blur: true
         assert_eq!(s.logging.level, LogLevel::Error);
         assert!(!s.behavior.close_connections_on_switch);
         assert_eq!(s.hotkeys, HotkeySettings::default(), "hotkeys are applied separately");
+        assert!(plan.theme.is_none() && s.general.light_theme.is_none());
         assert!(s.validate().is_ok());
 
         let hotkeys = plan.hotkeys.unwrap();
@@ -1124,6 +1233,90 @@ pause_render_traffic_stats_on_blur: true
         assert_eq!(s.general.theme, Theme::System);
         assert_eq!(plan.report.notes, [Note::UnknownLanguage("tt".into())]);
         assert!(plan.hotkeys.is_none());
+    }
+
+    #[test]
+    fn converts_theme_setting() {
+        let source = Source {
+            verge: yaml(
+                r##"
+theme_setting:
+  primary_color: "#0f766e80"
+  secondary_color: "#9333ea"
+  primary_text: "#1c1917"
+  secondary_text: " #78716C "
+  info_color: "#08f"
+  error_color: rgb(220, 38, 38)
+  warning_color: ""
+  success_color: "#15803d"
+  font_family: "'Sarasa UI SC', system-ui, sans-serif"
+  css_injection: "body { color: red }"
+  background_opacity: 0.5
+"##,
+            ),
+            ..Default::default()
+        };
+        let plan = run(&source);
+        let s = plan.settings.unwrap();
+        assert_eq!(s.general.accent_color.as_deref(), Some("#0F766E"), "accents have no alpha");
+        assert_eq!(s.general.font_family.as_deref(), Some("Sarasa UI SC"));
+        assert_eq!(s.general.light_theme.as_deref(), Some(THEME_NAMES[0]));
+        assert_eq!(s.general.dark_theme.as_deref(), Some(THEME_NAMES[1]));
+        assert_eq!(plan.report.settings, 6);
+        assert_eq!(
+            plan.report.ignored,
+            [
+                "theme_setting.background_opacity",
+                "theme_setting.css_injection",
+                "theme_setting.error_color",
+                "theme_setting.secondary_color"
+            ]
+        );
+
+        let file: serde_json::Value = serde_json::from_str(&plan.theme.unwrap()).unwrap();
+        let themes = file["themes"].as_array().unwrap();
+        assert_eq!(themes.len(), 2);
+        assert_eq!((&themes[0]["name"], &themes[0]["mode"]), (&THEME_NAMES[0].into(), &"light".into()));
+        assert_eq!(
+            themes[0]["colors"],
+            serde_json::json!({
+                "foreground": "#1C1917",
+                "muted.foreground": "#78716C",
+                "info.background": "#0088FF",
+                "success.background": "#15803D",
+            })
+        );
+        // 文字颜色不放进深色主题
+        assert_eq!((&themes[1]["name"], &themes[1]["mode"]), (&THEME_NAMES[1].into(), &"dark".into()));
+        assert_eq!(
+            themes[1]["colors"],
+            serde_json::json!({ "info.background": "#0088FF", "success.background": "#15803D" })
+        );
+    }
+
+    #[test]
+    fn theme_setting_without_colors() {
+        // 只有文字颜色时只生成浅色主题；没有颜色时不生成主题
+        let verge = yaml("theme_setting: { primary_text: '#111', font_family: 'monospace, \"Fira Sans\"' }");
+        let plan = run(&Source { verge, ..Default::default() });
+        let s = plan.settings.unwrap();
+        assert_eq!(s.general.font_family.as_deref(), Some("Fira Sans"));
+        assert_eq!((s.general.light_theme.as_deref(), s.general.dark_theme), (Some(THEME_NAMES[0]), None));
+        let file: serde_json::Value = serde_json::from_str(&plan.theme.unwrap()).unwrap();
+        assert_eq!(file["themes"].as_array().unwrap().len(), 1);
+
+        let verge = yaml("theme_setting: { primary_color: '#2563eb', font_family: 'sans-serif' }");
+        let plan = run(&Source { verge, ..Default::default() });
+        let s = plan.settings.unwrap();
+        assert_eq!(s.general.accent_color.as_deref(), Some("#2563EB"));
+        assert_eq!((s.general.font_family, s.general.light_theme), (None, None));
+        assert!(plan.theme.is_none());
+        assert_eq!(plan.report.ignored, ["theme_setting.font_family"]);
+
+        for bad in ["#12345", "#ggg", "2563eb", "#"] {
+            assert_eq!(hex_color(bad), None, "{bad}");
+        }
+        assert_eq!(hex_color("#abcd").as_deref(), Some("#AABBCCDD"));
     }
 
     #[test]

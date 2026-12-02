@@ -230,6 +230,7 @@ fn part_key(part: Part) -> &'static str {
         Part::Core => "cvr.part.core",
         Part::Hotkeys => "cvr.part.hotkeys",
         Part::Icons => "cvr.part.icons",
+        Part::Theme => "cvr.part.theme",
     }
 }
 
@@ -276,7 +277,16 @@ mod tests {
             Note::BackedUp("/b".into()),
             Note::ActivateFailed(error()),
         ];
-        let parts = [Part::Profiles, Part::Dns, Part::Base, Part::Settings, Part::Core, Part::Hotkeys, Part::Icons];
+        let parts = [
+            Part::Profiles,
+            Part::Dns,
+            Part::Base,
+            Part::Settings,
+            Part::Core,
+            Part::Hotkeys,
+            Part::Icons,
+            Part::Theme,
+        ];
         let failed = parts.map(|part| Note::Failed { part, error: error() });
         for note in notes.into_iter().chain(failed).chain(files) {
             let text = note_text(&note);

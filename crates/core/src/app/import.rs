@@ -1,6 +1,6 @@
 //! 从 Clash Verge Rev 导入（docs/04-config.md §8.2）。
 //!
-//! 先把本应用的数据复制到 `backups/` 下，备份失败时什么也不改；之后订阅、DNS、基础配置、设置、
+//! 先把本应用的数据复制到 `backups/` 下，备份失败时什么也不改；之后订阅、DNS、基础配置、主题、设置、
 //! 快捷键、图标分开生效，一部分失败只记在报告里，不影响其他部分。
 
 use std::collections::BTreeSet;
@@ -55,7 +55,7 @@ impl AppCore {
             .await?
             .map_err(|e| CoreError::from(e).context("backing up the data before importing"))?;
         tracing::info!(dir = %backup.display(), "data backed up before importing from Clash Verge Rev");
-        let Plan { settings, hotkeys, base, dns, profiles, mut report } = plan;
+        let Plan { settings, hotkeys, theme, base, dns, profiles, mut report } = plan;
         report.notes.push(Note::BackedUp(backup));
 
         if let Some(plan) = profiles {
@@ -70,15 +70,28 @@ impl AppCore {
             let result = service.update_base(Timing::Immediate, move |b| *b = base.0).await;
             report.base = record(&mut report, Part::Base, result);
         }
+        // 先写主题文件，设置中才能选上它的主题
+        let theme_written = match theme {
+            Some(theme) => {
+                let path = inner.paths.themes_dir().join(cvr::THEME_FILE);
+                let result = tokio::task::spawn_blocking(move || write_theme(&path, &theme)).await?;
+                record(&mut report, Part::Theme, result.map_err(CoreError::from))
+            }
+            None => true,
+        };
         if let Some(planned) = settings {
             // 内核部分可能要重启内核，失败时不连累其他设置
             let core = planned.core.clone();
             let result = service
                 .update_settings(Timing::Immediate, move |s| {
                     let (core, hotkeys) = (s.core.clone(), s.hotkeys.clone());
+                    let themes = (s.general.light_theme.clone(), s.general.dark_theme.clone());
                     *s = planned;
                     s.core = core;
                     s.hotkeys = hotkeys;
+                    if !theme_written {
+                        (s.general.light_theme, s.general.dark_theme) = themes;
+                    }
                 })
                 .await;
             record(&mut report, Part::Settings, result);
@@ -186,6 +199,7 @@ fn backup(paths: &AppPaths) -> io::Result<PathBuf> {
         }
     }
     copy_files(&paths.profiles_dir(), &profiles, |_, _| true)?;
+    copy_file(&paths.themes_dir().join(cvr::THEME_FILE), &dir.join(cvr::THEME_FILE))?;
     Ok(dir)
 }
 
@@ -226,6 +240,13 @@ fn copy_icons(from: &Path, to: &Path) -> io::Result<usize> {
     }
     create_private_dir(to)?;
     copy_files(from, to, |meta, target| meta.len() <= MAX_ICON_BYTES && !target.exists())
+}
+
+fn write_theme(path: &Path, theme: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        create_private_dir(dir)?;
+    }
+    write_atomic(path, theme.as_bytes(), false)
 }
 
 /// 写入订阅和增强项文件，返回新建的文件（失败时要删掉）和结果

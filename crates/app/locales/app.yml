@@ -2062,6 +2062,9 @@ cvr:
     icons:
       en: Tray icons
       zh-CN: 托盘图标
+    theme:
+      en: Theme colors
+      zh-CN: 主题颜色
 
 toast:
   copied_env:

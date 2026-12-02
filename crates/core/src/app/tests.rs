@@ -159,8 +159,11 @@ async fn imports_from_clash_verge_rev() {
     let cvr = tmp.path().join("cvr");
     std::fs::create_dir_all(cvr.join("profiles")).unwrap();
     std::fs::create_dir_all(cvr.join("icons")).unwrap();
-    std::fs::write(cvr.join("verge.yaml"), "theme_mode: dark\nhotkeys:\n  - clash_mode_rule,CmdOrCtrl+Alt+R\n")
-        .unwrap();
+    std::fs::write(
+        cvr.join("verge.yaml"),
+        "theme_mode: dark\ntheme_setting: { success_color: '#15803d' }\nhotkeys:\n  - clash_mode_rule,CmdOrCtrl+Alt+R\n",
+    )
+    .unwrap();
     std::fs::write(cvr.join("config.yaml"), "mode: global\nallow-lan: true\n").unwrap();
     std::fs::write(
         cvr.join("profiles.yaml"),
@@ -204,6 +207,10 @@ async fn imports_from_clash_verge_rev() {
 
     let settings = app.settings().borrow().clone();
     assert_eq!(settings.general.theme, Theme::Dark);
+    let theme = std::fs::read_to_string(paths.themes_dir().join(cvr::THEME_FILE)).unwrap();
+    assert!(theme.contains("#15803D"));
+    let dark_theme = settings.general.dark_theme.clone().unwrap();
+    assert!(theme.contains(&dark_theme));
     assert_eq!(app.base().borrow().mode(), "global");
     assert_eq!(std::fs::read(paths.icons_dir().join("common.png")).unwrap(), b"png");
     assert_eq!(snapshot(&cvr), before, "the CVR directory is never modified");
@@ -213,6 +220,11 @@ async fn imports_from_clash_verge_rev() {
     let hotkey: HotkeyNormalizer = Arc::new(|_| None);
     let report = app.import_cvr(cvr.clone(), hotkey).await.unwrap();
     assert_eq!(report.replaced, ["Sample"]);
+    let backup = report.notes.iter().find_map(|n| match n {
+        cvr::Note::BackedUp(dir) => Some(dir.clone()),
+        _ => None,
+    });
+    assert_eq!(std::fs::read_to_string(backup.unwrap().join(cvr::THEME_FILE)).unwrap(), theme);
     assert_eq!(std::fs::read(paths.icons_dir().join("common.png")).unwrap(), b"mine");
     assert_eq!(app.profiles().get().items.len(), profiles.items.len());
 
