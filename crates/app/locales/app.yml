@@ -211,6 +211,30 @@ proxies:
   unfix:
     en: Unpin
     zh-CN: 取消固定
+  nodes_filtered:
+    en: "%{shown} / %{n} nodes"
+    zh-CN: "%{shown} / %{n} 个节点"
+  sort_default:
+    en: "Sort: profile order"
+    zh-CN: 排序：配置顺序
+  sort_delay:
+    en: "Sort: latency"
+    zh-CN: 排序：延迟
+  sort_name:
+    en: "Sort: name"
+    zh-CN: 排序：名称
+  filter:
+    en: Filter
+    zh-CN: 筛选
+  filter_placeholder:
+    en: Filter by name or type
+    zh-CN: 按名称或类型筛选
+  no_match:
+    en: No matching nodes
+    zh-CN: 没有匹配的节点
+  locate:
+    en: Locate the current node
+    zh-CN: 定位当前节点
 
 profiles:
   url_placeholder:

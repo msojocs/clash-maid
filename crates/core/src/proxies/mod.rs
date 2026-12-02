@@ -3,6 +3,7 @@
 //! 视图由一个刷新任务维护：内核启动、配置下发、选择节点、测速之后刷新，代理页可见时每 15 秒刷新。
 //! 同时到达的刷新请求合并成一次。
 
+mod arrange;
 mod delay;
 mod view;
 
@@ -20,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+pub use self::arrange::{SortMode, arrange, natural_cmp};
 use self::delay::delay_test;
 pub use self::delay::{DEFAULT_TEST_URL, DELAY_TTL, DelayMap, DelayState, DelayStore, test_url};
 pub use self::view::{GLOBAL, GroupView, Member, ProxyView};

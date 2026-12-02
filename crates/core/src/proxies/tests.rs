@@ -178,6 +178,50 @@ fn test_url_priority() {
     assert_eq!(test_url(None, Some(&plain), &settings), DEFAULT_TEST_URL);
 }
 
+#[test]
+fn arrange_filters_and_sorts_members() {
+    let view = ProxyView::build(TunnelMode::Rule, sample_proxies(), sample_providers());
+    let main = view.group("Main").unwrap();
+    let url = DEFAULT_TEST_URL;
+    let store = DelayStore::default();
+    let names = |picked: Vec<usize>| picked.into_iter().map(|i| main.members[i].name()).collect::<Vec<_>>();
+    let pick = |mode, filter| names(arrange(main, mode, filter, &store.snapshot(), url));
+
+    // 筛选：每个词都要命中名字或类型，不区分大小写
+    assert_eq!(pick(SortMode::Default, ""), ["Fast", "Tokyo", "Osaka", "Remote 1", "Remote 2", "DIRECT", "Gone"]);
+    assert_eq!(pick(SortMode::Default, "TOK"), ["Tokyo"]);
+    assert_eq!(pick(SortMode::Default, "hysteria"), ["Remote 1", "Remote 2"]);
+    assert_eq!(pick(SortMode::Default, " osaka  TROJAN "), ["Osaka"]);
+    assert!(pick(SortMode::Default, "osaka vmess").is_empty());
+    assert!(pick(SortMode::Default, "nothing").is_empty());
+
+    assert_eq!(pick(SortMode::Name, ""), ["DIRECT", "Fast", "Gone", "Osaka", "Remote 1", "Remote 2", "Tokyo"]);
+
+    // 延迟：有结果的从低到高，失败其次，测试中和没有结果的保持原顺序排在最后
+    let batch = store.begin(url, ["Tokyo", "Osaka", "Remote 2", "Remote 1"]);
+    batch.finish_all([
+        ("Tokyo", DelayState::Ms(120)),
+        ("Osaka", DelayState::Timeout),
+        ("Remote 2", DelayState::Ms(40)),
+    ]);
+    assert_eq!(pick(SortMode::Delay, ""), ["Remote 2", "Tokyo", "Osaka", "Fast", "Remote 1", "DIRECT", "Gone"]);
+    assert_eq!(pick(SortMode::Delay, "o"), ["Remote 2", "Tokyo", "Osaka", "Remote 1", "Gone"]);
+}
+
+#[test]
+fn natural_order() {
+    use std::cmp::Ordering::*;
+    assert_eq!(natural_cmp("HK 2", "HK 10"), Less);
+    assert_eq!(natural_cmp("节点 10", "节点 9"), Greater);
+    assert_eq!(natural_cmp("us-01", "US-1"), Equal);
+    assert_eq!(natural_cmp("a", "ab"), Less);
+    assert_eq!(natural_cmp("a1b", "a1a"), Greater);
+    assert_eq!(natural_cmp("99999999999999999999999", "100000000000000000000000"), Less);
+    let mut v = ["n10", "N2", "n1", "m"];
+    v.sort_by(|a, b| natural_cmp(a, b));
+    assert_eq!(v, ["m", "n1", "N2", "n10"]);
+}
+
 /// 假的控制器：数据由测试修改，记录所有写操作和测速请求
 #[derive(Default)]
 struct Fake {

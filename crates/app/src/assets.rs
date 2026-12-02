@@ -7,7 +7,23 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
-    [House, Cable, ListTree, ScrollText, Gauge, Zap, Trash, Download, Link, Activity]
+    [
+        House,
+        Cable,
+        ListTree,
+        ScrollText,
+        Gauge,
+        Zap,
+        Trash,
+        Download,
+        Link,
+        Activity,
+        ArrowUpDown,
+        ArrowDownAZ,
+        Timer,
+        ListFilter,
+        LocateFixed,
+    ]
 );
 
 pub struct AppAssets;
