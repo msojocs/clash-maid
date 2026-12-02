@@ -1,0 +1,510 @@
+//! 内核在线升级（docs/02-core.md §10）：拉取 version.txt，下载本机对应的发行包，
+//! 解压到暂存目录并用 `-v` 校验版本，再替换用户副本、重启内核；新内核启动失败时换回旧副本。
+//!
+//! 不使用 mihomo 的 `/upgrade` 接口。
+
+use std::fmt;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use cg_config::fs::with_suffix;
+use cg_config::settings::CoreChannel;
+use cg_config::{AppSettings, ConfigStore};
+use flate2::read::{DeflateDecoder, GzDecoder};
+use tokio::sync::{Mutex, MutexGuard, watch};
+use tokio_util::sync::CancellationToken;
+
+use super::locator::{CoreLocator, EXE_SUFFIX, query_version, semver};
+use super::manager::{CoreManager, CoreState};
+use crate::error::{CoreError, ErrorKind, Result};
+use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
+use crate::runtime::RuntimeConfig;
+use crate::task::cancellable;
+
+pub const RELEASES: &str = "https://github.com/MetaCubeX/mihomo/releases";
+const ALPHA_TAG: &str = "Prerelease-Alpha";
+const MAX_VERSION_BYTES: usize = 1 << 10;
+/// 发行包目前约 22 MiB
+const MAX_PACKAGE_BYTES: usize = 128 << 20;
+/// 解压后约 60 MiB
+const MAX_BINARY_BYTES: u64 = 256 << 20;
+const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
+const PACKAGE_TIMEOUT: Duration = Duration::from_secs(600);
+/// 下载进度至少间隔这么多字节才通知一次
+const PROGRESS_STEP: u64 = 256 << 10;
+/// `<data>/cores/.staging/`，与用户副本在同一个文件系统上，改名是原子的
+const STAGING: &str = ".staging";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoreUpdate {
+    pub channel: CoreChannel,
+    /// 当前可用的内核版本，找不到内核时为 None
+    pub current: Option<String>,
+    pub latest: String,
+}
+
+impl CoreUpdate {
+    /// 稳定版比较版本号；Alpha 版的版本是提交哈希，不同就算有更新
+    pub fn available(&self) -> bool {
+        let Some(current) = &self.current else { return true };
+        match (semver(current), semver(&self.latest)) {
+            (Some(current), Some(latest)) => latest > current,
+            _ => *current != self.latest,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpgradeProgress {
+    #[default]
+    Idle,
+    Checking,
+    Downloading {
+        version: String,
+        received: u64,
+        /// 服务器没有声明长度时为 None
+        total: Option<u64>,
+    },
+    /// 解压、校验、替换，然后重启内核
+    Installing {
+        version: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageFormat {
+    /// Linux：gzip 压缩的单个文件
+    Gz,
+    /// Windows：只含一个 .exe 的 zip
+    Zip,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Package {
+    pub name: String,
+    pub url: String,
+    pub format: PackageFormat,
+}
+
+pub fn version_url(releases: &str, channel: CoreChannel) -> String {
+    match channel {
+        CoreChannel::Stable => format!("{releases}/latest/download/version.txt"),
+        CoreChannel::Alpha => format!("{releases}/download/{ALPHA_TAG}/version.txt"),
+    }
+}
+
+/// 按 docs/02-core.md §1.2 选择发行包：`mihomo-{os}-{arch}[-{variant}]-{version}.{ext}`。
+/// `amd64_variant` 只用于 x86-64，例如 `v3`、`compatible`
+pub fn package(
+    releases: &str,
+    channel: CoreChannel,
+    version: &str,
+    os: &str,
+    arch: &str,
+    amd64_variant: &str,
+) -> Result<Package> {
+    let (format, ext) = match os {
+        "linux" => (PackageFormat::Gz, "gz"),
+        "windows" => (PackageFormat::Zip, "zip"),
+        _ => return Err(CoreError::new(ErrorKind::Unsupported, format!("mihomo has no build for {os}"))),
+    };
+    let arch = match arch {
+        "x86_64" => format!("amd64-{amd64_variant}"),
+        "aarch64" => "arm64".to_owned(),
+        _ => return Err(CoreError::new(ErrorKind::Unsupported, format!("mihomo has no build for {os} {arch}"))),
+    };
+    let name = format!("mihomo-{os}-{arch}-{version}.{ext}");
+    let tag = match channel {
+        CoreChannel::Stable => version,
+        CoreChannel::Alpha => ALPHA_TAG,
+    };
+    Ok(Package { url: format!("{releases}/download/{tag}/{name}"), name, format })
+}
+
+/// version.txt 的内容，例如 `v1.19.34`、`alpha-faf5a5e`。会拼进 URL，只接受简单的字符
+pub fn release_version(text: &str) -> Option<String> {
+    let version = text.trim();
+    is_token(version).then(|| version.to_owned())
+}
+
+fn is_token(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// CPU 支持的最高 x86-64 微架构级别，对应 mihomo 的 `amd64-v1/v2/v3` 构建
+#[cfg(target_arch = "x86_64")]
+pub fn amd64_level() -> &'static str {
+    use std::arch::is_x86_feature_detected as has;
+
+    let v2 = has!("cmpxchg16b") && has!("popcnt") && has!("sse3") && has!("ssse3") && has!("sse4.1") && has!("sse4.2");
+    let v3 = v2
+        && has!("avx")
+        && has!("avx2")
+        && has!("bmi1")
+        && has!("bmi2")
+        && has!("f16c")
+        && has!("fma")
+        && has!("lzcnt")
+        && has!("movbe");
+    if v3 {
+        "v3"
+    } else if v2 {
+        "v2"
+    } else {
+        "v1"
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn amd64_level() -> &'static str {
+    "v1"
+}
+
+pub struct UpgraderDeps {
+    pub cores_dir: PathBuf,
+    pub locator: Arc<CoreLocator>,
+    pub settings: Arc<ConfigStore<AppSettings>>,
+    pub core: CoreManager,
+    /// 内核在运行时经它的代理端口下载
+    pub config: watch::Receiver<Option<Arc<RuntimeConfig>>>,
+}
+
+pub struct CoreUpgrader {
+    deps: UpgraderDeps,
+    releases: String,
+    downloader: Downloader,
+    progress: watch::Sender<UpgradeProgress>,
+    /// 检查和安装同一时间只进行一个
+    busy: Mutex<()>,
+}
+
+impl CoreUpgrader {
+    pub fn new(deps: UpgraderDeps) -> Self {
+        Self {
+            deps,
+            releases: RELEASES.to_owned(),
+            downloader: Downloader::new(),
+            progress: watch::Sender::new(UpgradeProgress::Idle),
+            busy: Mutex::new(()),
+        }
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<UpgradeProgress> {
+        self.progress.subscribe()
+    }
+
+    /// 查询设置中所选渠道的最新版本
+    pub async fn check(&self) -> Result<CoreUpdate> {
+        let _busy = self.lock()?;
+        let _idle = BackToIdle(&self.progress);
+        self.progress.send_replace(UpgradeProgress::Checking);
+        let channel = self.deps.settings.get().core.channel;
+        let url = version_url(&self.releases, channel);
+        let body = self
+            .downloader
+            .download_bytes(&self.request(&url, VERSION_TIMEOUT), MAX_VERSION_BYTES, &mut |_, _| {})
+            .await
+            .map_err(|e| failed(e, "checking the latest version"))?;
+        let latest = std::str::from_utf8(&body).ok().and_then(release_version).ok_or_else(|| {
+            CoreError::new(ErrorKind::CoreUpgrade, "unexpected content in version.txt: not a version number")
+        })?;
+        let current = self.deps.locator.resolve(channel).await.ok().map(|b| b.version);
+        tracing::info!(channel = channel.as_str(), current = current.as_deref(), %latest, "core update checked");
+        Ok(CoreUpdate { channel, current, latest })
+    }
+
+    /// 下载并替换 `update.channel` 的用户副本，这个渠道正在使用时重启内核。
+    /// 下载和校验期间可以取消；替换之后不再响应取消。
+    pub async fn install(&self, update: &CoreUpdate, token: &CancellationToken) -> Result<()> {
+        let _busy = self.lock()?;
+        let _idle = BackToIdle(&self.progress);
+        let staging = self.deps.cores_dir.join(STAGING);
+        let result = self.install_locked(update, token, &staging).await;
+        let cleanup = tokio::task::spawn_blocking(move || remove_dir(&staging)).await;
+        if let Ok(Err(e)) = cleanup {
+            tracing::warn!("cannot remove the staging directory: {e}");
+        }
+        if let Err(e) = &result
+            && !e.is_cancelled()
+        {
+            tracing::warn!(version = %update.latest, "core upgrade failed: {e}");
+        }
+        result
+    }
+
+    async fn install_locked(&self, update: &CoreUpdate, token: &CancellationToken, staging: &Path) -> Result<()> {
+        let version = &update.latest;
+        let variant = self.amd64_variant();
+        let package =
+            package(&self.releases, update.channel, version, std::env::consts::OS, std::env::consts::ARCH, &variant)?;
+        tracing::info!(%version, package = %package.name, "upgrading the core");
+
+        self.progress.send_replace(UpgradeProgress::Downloading { version: version.clone(), received: 0, total: None });
+        let mut sent = 0;
+        let mut on_progress = |received: u64, total: Option<u64>| {
+            if received == 0 || received >= sent + PROGRESS_STEP || Some(received) == total {
+                sent = received;
+                self.progress.send_replace(UpgradeProgress::Downloading { version: version.clone(), received, total });
+            }
+        };
+        let request = self.request(&package.url, PACKAGE_TIMEOUT);
+        let bytes = cancellable(token, self.downloader.download_bytes(&request, MAX_PACKAGE_BYTES, &mut on_progress))
+            .await
+            .map_err(|e| failed(e, format_args!("downloading {}", package.name)))?;
+
+        self.progress.send_replace(UpgradeProgress::Installing { version: version.clone() });
+        let (dir, format) = (staging.to_owned(), package.format);
+        let staged = tokio::task::spawn_blocking(move || stage(&bytes, format, &dir)).await??;
+        let found = query_version(&staged).await.map_err(|e| failed(e, "checking the downloaded core"))?;
+        if found != *version {
+            return Err(CoreError::new(
+                ErrorKind::CoreUpgrade,
+                format!("the downloaded core reports {found} instead of {version}"),
+            ));
+        }
+        if token.is_cancelled() {
+            return Err(CoreError::cancelled());
+        }
+
+        // Linux 和 Windows 都允许给运行中的可执行文件改名，替换时不用先停止内核
+        let target = self.deps.locator.user_path(update.channel);
+        let before = self.deps.core.state();
+        let backup = {
+            let target = target.clone();
+            tokio::task::spawn_blocking(move || swap(&staged, &target)).await?
+        }
+        .map_err(|e| CoreError::from(e).context("replacing the core"))?;
+        tracing::info!(%version, path = %target.display(), "core replaced");
+
+        if before.channel != update.channel || matches!(before.core, CoreState::Stopped | CoreState::Stopping) {
+            return Ok(());
+        }
+        // 原来就启动失败的内核不回滚：新内核也许正好能修好它
+        let was_running = before.core.is_running() || matches!(before.core, CoreState::Starting { .. });
+        let error = match self.deps.core.restart().await {
+            Ok(()) => return Ok(()),
+            // 用户在重启期间停止了内核
+            Err(e) if e.is_cancelled() => return Ok(()),
+            Err(e) if !was_running => return Err(failed(e, "starting the new core")),
+            Err(e) => e,
+        };
+        tracing::warn!("the new core failed to start, restoring the previous one: {error}");
+        restore(&target, backup.as_deref()).map_err(|e| CoreError::from(e).context("restoring the previous core"))?;
+        if let Err(e) = self.deps.core.restart().await {
+            tracing::warn!("the previous core failed to start too: {e}");
+        }
+        Err(CoreError::new(
+            ErrorKind::CoreUpgrade,
+            format!("the new core failed to start and the previous one was restored: {}", error.detail),
+        ))
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, ()>> {
+        self.busy.try_lock().map_err(|_| CoreError::new(ErrorKind::CoreUpgrade, "a core update is already running"))
+    }
+
+    /// 用户在设置里指定的构建变体，没有指定时按 CPU 选择
+    fn amd64_variant(&self) -> String {
+        let settings = self.deps.settings.get();
+        match settings.core.core_variant.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) if is_token(v) => v.to_owned(),
+            Some(v) => {
+                tracing::warn!(variant = v, "ignoring the invalid core variant");
+                amd64_level().to_owned()
+            }
+            None => amd64_level().to_owned(),
+        }
+    }
+
+    /// 内核在运行时先走内核代理：一些网络里直连 GitHub 很慢
+    fn request<'a>(&self, url: &'a str, timeout: Duration) -> Request<'a> {
+        let core_proxy = self.core_proxy();
+        let preferred = if core_proxy.is_some() { Strategy::CoreProxy } else { Strategy::Direct };
+        Request { url, user_agent: None, timeout, accept_invalid_certs: false, preferred, core_proxy }
+    }
+
+    fn core_proxy(&self) -> Option<CoreProxy> {
+        if !self.deps.core.state().core.is_running() {
+            return None;
+        }
+        CoreProxy::from_config(self.deps.config.borrow().as_deref()?)
+    }
+}
+
+/// 检查或安装结束（包括失败、取消）时回到 Idle
+struct BackToIdle<'a>(&'a watch::Sender<UpgradeProgress>);
+
+impl Drop for BackToIdle<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(UpgradeProgress::Idle);
+    }
+}
+
+/// 下载、启动等步骤的错误都算作升级失败，取消除外
+fn failed(e: CoreError, context: impl fmt::Display) -> CoreError {
+    if e.is_cancelled() { e } else { CoreError::new(ErrorKind::CoreUpgrade, e.detail).context(context) }
+}
+
+fn damaged(what: impl fmt::Display) -> CoreError {
+    CoreError::new(ErrorKind::CoreUpgrade, format!("the package is damaged: {what}"))
+}
+
+fn too_large() -> CoreError {
+    CoreError::new(
+        ErrorKind::CoreUpgrade,
+        format!("the core in the package is larger than {} MiB", MAX_BINARY_BYTES >> 20),
+    )
+}
+
+/// 从发行包中取出内核
+pub fn extract(package: &[u8], format: PackageFormat) -> Result<Vec<u8>> {
+    let binary = match format {
+        // 解码器在结尾校验 CRC 和长度
+        PackageFormat::Gz => read_limited(GzDecoder::new(package))?,
+        PackageFormat::Zip => extract_zip(package)?,
+    };
+    if binary.is_empty() {
+        return Err(damaged("the core is empty"));
+    }
+    Ok(binary)
+}
+
+fn read_limited(reader: impl Read) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    reader.take(MAX_BINARY_BYTES + 1).read_to_end(&mut out).map_err(damaged)?;
+    if out.len() as u64 > MAX_BINARY_BYTES {
+        return Err(too_large());
+    }
+    Ok(out)
+}
+
+const EOCD: [u8; 4] = *b"PK\x05\x06";
+const CENTRAL_HEADER: u32 = 0x0201_4b50;
+const LOCAL_HEADER: u32 = 0x0403_4b50;
+
+/// 取出第一个 `.exe`。发行包里只有这一个文件，不需要完整的 zip 实现；不支持 zip64
+fn extract_zip(data: &[u8]) -> Result<Vec<u8>> {
+    let tail = data.len().checked_sub(22).ok_or_else(|| damaged("not a zip file"))?;
+    // 结尾记录后面可能跟着最长 64 KiB 的注释
+    let eocd = (tail.saturating_sub(0xFFFF)..=tail)
+        .rev()
+        .find(|&at| data[at..at + 4] == EOCD)
+        .ok_or_else(|| damaged("not a zip file"))?;
+    let entries = le(data, eocd + 10, 2)?;
+    let mut at = le(data, eocd + 16, 4)? as usize;
+    for _ in 0..entries {
+        if le(data, at, 4)? != CENTRAL_HEADER {
+            return Err(damaged("bad central directory"));
+        }
+        let method = le(data, at + 10, 2)?;
+        let crc = le(data, at + 16, 4)?;
+        let packed = le(data, at + 20, 4)?;
+        let size = le(data, at + 24, 4)?;
+        let name_len = le(data, at + 28, 2)? as usize;
+        let skip = (le(data, at + 30, 2)? + le(data, at + 32, 2)?) as usize;
+        let offset = le(data, at + 42, 4)?;
+        let name = bytes(data, at + 46, name_len)?;
+        at += 46 + name_len + skip;
+
+        let base = name.rsplit(|&b| b == b'/' || b == b'\\').next().unwrap_or(name);
+        if !base.to_ascii_lowercase().ends_with(b".exe") {
+            continue;
+        }
+        if [packed, size, offset].contains(&u32::MAX) {
+            return Err(damaged("zip64 is not supported"));
+        }
+        if u64::from(size) > MAX_BINARY_BYTES {
+            return Err(too_large());
+        }
+        let offset = offset as usize;
+        if le(data, offset, 4)? != LOCAL_HEADER {
+            return Err(damaged("bad local header"));
+        }
+        let start = offset + 30 + le(data, offset + 26, 2)? as usize + le(data, offset + 28, 2)? as usize;
+        let raw = bytes(data, start, packed as usize)?;
+        let binary = match method {
+            0 => raw.to_vec(),
+            8 => read_limited(DeflateDecoder::new(raw))?,
+            other => return Err(damaged(format_args!("unsupported compression method {other}"))),
+        };
+        let mut sum = flate2::Crc::new();
+        sum.update(&binary);
+        if binary.len() != size as usize || sum.sum() != crc {
+            return Err(damaged("checksum mismatch"));
+        }
+        return Ok(binary);
+    }
+    Err(CoreError::new(ErrorKind::CoreUpgrade, "the package does not contain an executable"))
+}
+
+fn bytes(data: &[u8], at: usize, len: usize) -> Result<&[u8]> {
+    at.checked_add(len).and_then(|end| data.get(at..end)).ok_or_else(|| damaged("truncated"))
+}
+
+/// 小端整数，`len` 为 2 或 4
+fn le(data: &[u8], at: usize, len: usize) -> Result<u32> {
+    Ok(bytes(data, at, len)?.iter().rev().fold(0, |n, &b| n << 8 | u32::from(b)))
+}
+
+/// 解压到暂存目录，返回内核的路径
+fn stage(package: &[u8], format: PackageFormat, dir: &Path) -> Result<PathBuf> {
+    let binary = extract(package, format)?;
+    let context = |e: io::Error| CoreError::from(e).context(format!("writing {}", dir.display()));
+    remove_dir(dir).map_err(context)?;
+    fs::create_dir_all(dir).map_err(context)?;
+    let path = dir.join(format!("mihomo{EXE_SUFFIX}"));
+    fs::write(&path, binary).map_err(context)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(context)?;
+    }
+    Ok(path)
+}
+
+fn remove_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// 用暂存的内核替换 `target`，旧文件改名为 `mihomo[.exe].old` 留作回滚。返回备份的路径
+fn swap(staged: &Path, target: &Path) -> io::Result<Option<PathBuf>> {
+    let backup = with_suffix(target, ".old");
+    // 上次升级留下的备份
+    if let Err(e) = fs::remove_file(&backup)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let had_old = match fs::rename(target, &backup) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = fs::rename(staged, target) {
+        if had_old {
+            let _ = fs::rename(&backup, target);
+        }
+        return Err(e);
+    }
+    Ok(had_old.then_some(backup))
+}
+
+/// 换回旧内核；原来没有用户副本时删掉新内核，回到内置的内核
+fn restore(target: &Path, backup: Option<&Path>) -> io::Result<()> {
+    match backup {
+        Some(backup) => fs::rename(backup, target),
+        None => fs::remove_file(target),
+    }
+}
+
+#[cfg(test)]
+mod tests;

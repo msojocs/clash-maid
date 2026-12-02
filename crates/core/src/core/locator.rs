@@ -147,7 +147,7 @@ pub fn prefer_user(user: &str, bundled: Option<&str>) -> bool {
     }
 }
 
-fn semver(v: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn semver(v: &str) -> Option<(u64, u64, u64)> {
     let v = v.strip_prefix('v').unwrap_or(v);
     let mut parts = v.splitn(3, '.');
     let major = parts.next()?.parse().ok()?;

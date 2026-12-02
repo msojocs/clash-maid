@@ -20,6 +20,8 @@ pub enum ErrorKind {
     CoreCrashed,
     /// 操作需要内核在运行
     CoreNotRunning,
+    /// 内核升级失败：下载、解压、校验或替换
+    CoreUpgrade,
     /// 运行时配置没有通过 `mihomo -t` 校验
     ConfigInvalid,
     /// 订阅文件无法读取或解析
@@ -50,6 +52,7 @@ impl ErrorKind {
             Self::CoreStartFailed => "error.core.start_failed",
             Self::CoreCrashed => "error.core.crashed",
             Self::CoreNotRunning => "error.core.not_running",
+            Self::CoreUpgrade => "error.core.upgrade",
             Self::ConfigInvalid => "error.config.invalid",
             Self::ProfileInvalid => "error.profile.invalid",
             Self::ProfileNotFound => "error.profile.not_found",

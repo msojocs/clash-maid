@@ -286,11 +286,15 @@ impl StreamHub {
 **不使用 mihomo 的 `/upgrade` 接口**。它会在运行中截断自身的可执行文件（CVR #6834），而且会绕过服务模式的信任模型。我们的升级流程：
 
 ```text
-1. 拉取 version.txt，与当前版本比较
-2. 按 §1.2 的规则选择资产，下载到 <data>/cores/.staging/（显示进度，可取消）
-3. 解压（Windows 为 zip，Linux 为 gz），然后运行 `<staged> -v` 校验输出（5 秒超时）
-4. Sidecar 模式：停止内核 → 把旧副本重命名为 mihomo.old → 把 staged 文件重命名为 mihomo → 启动内核
-              启动失败则回滚到 .old，并报告错误
+1. 拉取 version.txt，与当前版本比较（稳定版比较版本号，Alpha 版不同即为有更新）
+2. 按 §1.2 的规则选择资产并下载（显示进度，可取消）。内核在运行时先走内核代理，失败后依次尝试直连、系统代理
+3. 解压到 <data>/cores/.staging/（Windows 为 zip，Linux 为 gz，靠压缩格式自带的 CRC 发现损坏），
+   然后运行 `<staged> -v`，输出的版本必须与 version.txt 一致（发行页没有校验和文件）
+4. Sidecar 模式：把旧副本重命名为 mihomo.old → 把 staged 文件重命名为 mihomo → 重启内核
+   Linux 和 Windows 都允许给运行中的可执行文件改名，所以不用先停止内核，中断只有重启的那一下。
+   升级的渠道没有在使用，或者内核已停止时，只替换文件。
+   新内核启动失败（原来在运行）则换回 .old（原来没有用户副本时删掉新文件，回到内置内核）并报告错误。
+   .old 保留到下次升级
 5. Service 模式：发起提权（UAC / pkexec）运行
    `clash-gpui-service core install --channel <c> --from <staged> --sha256 <hash>`，
    由管理员确认后，服务把内核复制进受保护目录

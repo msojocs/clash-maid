@@ -124,9 +124,12 @@ pub struct Downloader {
 enum Failure {
     /// 换一种策略可能成功：连接失败、超时、HTTP 错误
     Retry(String),
-    /// 换策略也没用：正文过大、不是 UTF-8
+    /// 换策略也没用：正文过大
     Fatal(CoreError),
 }
+
+/// 收到正文时的回调：已收到的字节数、总长度（服务器声明了的话）
+pub type Progress<'a> = &'a mut (dyn FnMut(u64, Option<u64>) + Send);
 
 impl Downloader {
     pub fn new() -> Self {
@@ -134,17 +137,41 @@ impl Downloader {
     }
 
     pub async fn download(&self, req: &Request<'_>) -> Result<Downloaded> {
+        let (headers, body, strategy) = self.get(req, MAX_BODY_BYTES, &mut |_, _| {}).await?;
+        tracing::info!(url = %subscription::mask_url(req.url), %strategy, bytes = body.len(), "subscription downloaded");
+        let text = String::from_utf8(body)
+            .map_err(|_| CoreError::new(ErrorKind::ProfileInvalid, "the subscription is not UTF-8 text"))?;
+        let text = match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_owned(),
+            None => text,
+        };
+        Ok(parse_headers(&headers, text, strategy))
+    }
+
+    /// 下载二进制内容（内核发行包），正文超过 `limit` 字节时失败
+    pub async fn download_bytes(&self, req: &Request<'_>, limit: usize, progress: Progress<'_>) -> Result<Vec<u8>> {
+        let (_, body, strategy) = self.get(req, limit, progress).await?;
+        tracing::info!(url = %subscription::mask_url(req.url), %strategy, bytes = body.len(), "file downloaded");
+        Ok(body)
+    }
+
+    /// 按策略依次尝试，返回响应头、正文和成功的策略
+    async fn get(
+        &self,
+        req: &Request<'_>,
+        limit: usize,
+        progress: Progress<'_>,
+    ) -> Result<(HeaderMap, Vec<u8>, Strategy)> {
         let masked = subscription::mask_url(req.url);
         if req.accept_invalid_certs {
             tracing::warn!(url = %masked, "certificate verification is disabled for this subscription");
         }
         let mut errors = Vec::new();
         for strategy in self.order(req) {
-            match self.fetch(strategy, req).await {
-                Ok(downloaded) => {
-                    tracing::info!(url = %masked, %strategy, bytes = downloaded.text.len(), "subscription downloaded");
+            match self.fetch(strategy, req, limit, progress).await {
+                Ok((headers, body)) => {
                     self.last_success.lock().insert(req.url.to_owned(), strategy);
-                    return Ok(downloaded);
+                    return Ok((headers, body, strategy));
                 }
                 Err(Failure::Fatal(e)) => return Err(e),
                 Err(Failure::Retry(e)) => {
@@ -203,7 +230,13 @@ impl Downloader {
         Ok(client)
     }
 
-    async fn fetch(&self, strategy: Strategy, req: &Request<'_>) -> Result<Downloaded, Failure> {
+    async fn fetch(
+        &self,
+        strategy: Strategy,
+        req: &Request<'_>,
+        limit: usize,
+        progress: Progress<'_>,
+    ) -> Result<(HeaderMap, Vec<u8>), Failure> {
         let client = self.client(strategy, req).map_err(Failure::Fatal)?;
         let user_agent = match req.user_agent.map(str::trim).filter(|ua| !ua.is_empty()) {
             Some(ua) => ua.to_owned(),
@@ -228,28 +261,24 @@ impl Downloader {
         let too_large = || {
             Failure::Fatal(CoreError::new(
                 ErrorKind::Download,
-                format!("the subscription is larger than {} MiB", MAX_BODY_BYTES >> 20),
+                format!("the response is larger than {} MiB", limit >> 20),
             ))
         };
-        if response.content_length().is_some_and(|len| len > MAX_BODY_BYTES as u64) {
+        let total = response.content_length();
+        if total.is_some_and(|len| len > limit as u64) {
             return Err(too_large());
         }
         let headers = response.headers().clone();
         let mut body = Vec::new();
+        progress(0, total);
         while let Some(chunk) = response.chunk().await.map_err(retry)? {
-            if body.len() + chunk.len() > MAX_BODY_BYTES {
+            if body.len() + chunk.len() > limit {
                 return Err(too_large());
             }
             body.extend_from_slice(&chunk);
+            progress(body.len() as u64, total);
         }
-        let text = String::from_utf8(body).map_err(|_| {
-            Failure::Fatal(CoreError::new(ErrorKind::ProfileInvalid, "the subscription is not UTF-8 text"))
-        })?;
-        let text = match text.strip_prefix('\u{feff}') {
-            Some(rest) => rest.to_owned(),
-            None => text,
-        };
-        Ok(parse_headers(&headers, text, strategy))
+        Ok((headers, body))
     }
 }
 

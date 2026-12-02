@@ -1100,6 +1100,7 @@ dependencies = [
  "cg-mihomo",
  "cg-platform",
  "chrono",
+ "flate2",
  "futures",
  "hex",
  "libc",

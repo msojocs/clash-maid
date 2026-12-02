@@ -599,6 +599,9 @@ error:
     not_running:
       en: The core is not running
       zh-CN: 内核没有运行
+    upgrade:
+      en: The core upgrade failed
+      zh-CN: 内核升级失败
   config:
     invalid:
       en: The configuration is invalid

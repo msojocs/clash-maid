@@ -27,6 +27,7 @@ use crate::controller::Controller;
 use crate::core::locator::CoreLocator;
 use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState, RunState};
 use crate::core::output::CoreOutput;
+use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDeps};
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::{CoreEvent, Notice, NoticeLevel};
@@ -93,6 +94,7 @@ struct Inner {
     streams: StreamHub,
     proxies: ProxyService,
     sysproxy: SysProxyService,
+    upgrader: Arc<CoreUpgrader>,
     booted: AtomicBool,
 }
 
@@ -172,11 +174,18 @@ impl AppCore {
                 profiles: stores.profiles.clone(),
                 controller: controller.local().clone(),
                 core: core.clone(),
-                locator,
+                locator: locator.clone(),
                 validator,
                 events: events.clone(),
             },
         );
+        let upgrader = Arc::new(CoreUpgrader::new(UpgraderDeps {
+            cores_dir: paths.cores_dir(),
+            locator,
+            settings: stores.settings.clone(),
+            core: core.clone(),
+            config: runtime.subscribe(),
+        }));
         let settings = SettingsService::spawn(
             &rt,
             SettingsDeps {
@@ -253,6 +262,7 @@ impl AppCore {
                 streams,
                 proxies,
                 sysproxy,
+                upgrader,
                 booted: AtomicBool::new(false),
             }),
         })
@@ -359,6 +369,22 @@ impl AppCore {
     pub fn restart_core(&self) -> CoreTask<ApplyReport> {
         let runtime = self.inner.runtime.clone();
         CoreTask::spawn(&self.inner.rt, async move { runtime.restart_core().await })
+    }
+
+    /// 查询设置中所选渠道的最新内核版本
+    pub fn check_core_update(&self) -> CoreTask<CoreUpdate> {
+        let upgrader = self.inner.upgrader.clone();
+        CoreTask::spawn(&self.inner.rt, async move { upgrader.check().await })
+    }
+
+    /// 下载并安装新内核，这个渠道正在使用时重启内核。drop 返回的任务会取消下载
+    pub fn upgrade_core(&self, update: CoreUpdate) -> CoreTask<()> {
+        let upgrader = self.inner.upgrader.clone();
+        CoreTask::spawn_cancellable(&self.inner.rt, move |token| async move { upgrader.install(&update, &token).await })
+    }
+
+    pub fn upgrade_progress(&self) -> watch::Receiver<UpgradeProgress> {
+        self.inner.upgrader.subscribe()
     }
 
     async fn remember_running(&self, running: bool) {

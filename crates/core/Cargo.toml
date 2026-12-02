@@ -16,6 +16,8 @@ cg-platform.workspace = true
 arc-swap.workspace = true
 bitflags.workspace = true
 chrono.workspace = true
+# 内核发行包：Linux 为 .gz，Windows 为 .zip（只需要解出单个文件，zip 自己解析）
+flate2.workspace = true
 futures.workspace = true
 hex.workspace = true
 parking_lot.workspace = true
