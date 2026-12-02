@@ -52,7 +52,7 @@ pub enum RunMode {
 
 服务可用时默认用服务模式，这样开关 TUN 只需重载配置，不用在两种模式之间切换，也就不会造成连接中断。
 
-服务健康状态（`ServiceHealth`）：`Unknown`、`NotInstalled`、`Ready`、`VersionMismatch { service, expected }`、`Unavailable(reason)`。启动时检查一次，之后每 30 秒检查一次，结果作为 `RunState` 快照的一部分发布给 UI。
+服务健康状态（`ServiceHealth`）：`Unknown`、`NotInstalled`、`Ready`、`Unauthorized`（服务在运行，但当前用户不在允许列表里）、`VersionMismatch { service, expected }`、`Unavailable(reason)`。每次启动内核前检查一次，之后每 30 秒检查一次，结果作为 `RunState` 快照的一部分发布给 UI。客户端一侧的实现在 `cg-core::core::service::ServiceClient`：每个请求单独连接，租约（`Watch`）是一条长连接；服务侧的内核输出每 0.5 秒拉取一次，并入本地的内核输出缓冲。
 
 ## 3. 生命周期状态机（CoreManager actor）
 
@@ -107,6 +107,7 @@ stateDiagram-v2
 pub struct RunState {
     pub core: CoreState,
     pub service: ServiceHealth,
+    pub service_version: Option<String>,
     pub is_elevated: bool,
     pub tun_capable: bool,          // is_elevated || service == Ready
     pub controller: ControllerEndpoint,

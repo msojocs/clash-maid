@@ -394,6 +394,7 @@ fn state(core: CoreState) -> Arc<RunState> {
     Arc::new(RunState {
         core,
         service: ServiceHealth::Unknown,
+        service_version: None,
         is_elevated: false,
         tun_capable: false,
         controller: Endpoint::Tcp { base: "http://127.0.0.1:9090".parse().unwrap(), secret: None },

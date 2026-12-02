@@ -358,6 +358,7 @@ mod tests {
             run: Arc::new(RunState {
                 core: CoreState::Stopped,
                 service: crate::core::manager::ServiceHealth::Unknown,
+                service_version: None,
                 is_elevated: false,
                 tun_capable: false,
                 controller: cg_mihomo::Endpoint::Tcp {

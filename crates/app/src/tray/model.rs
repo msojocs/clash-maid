@@ -312,6 +312,7 @@ mod tests {
         RunState {
             core,
             service: ServiceHealth::NotInstalled,
+            service_version: None,
             is_elevated: false,
             tun_capable,
             controller: Endpoint::Tcp { base: "http://127.0.0.1:9090".parse().unwrap(), secret: None },

@@ -45,7 +45,12 @@ pub enum ServiceHealth {
     Unknown,
     NotInstalled,
     Ready,
-    VersionMismatch { service: String, expected: String },
+    /// 服务在运行，但当前用户不在允许列表里
+    Unauthorized,
+    VersionMismatch {
+        service: String,
+        expected: String,
+    },
     Unavailable(String),
 }
 
@@ -89,6 +94,8 @@ impl CoreState {
 pub struct RunState {
     pub core: CoreState,
     pub service: ServiceHealth,
+    /// 服务报告的版本，连不上时为 None
+    pub service_version: Option<String>,
     pub is_elevated: bool,
     /// `is_elevated || service == Ready`
     pub tun_capable: bool,
@@ -181,6 +188,7 @@ impl CoreManager {
         let initial = RunState {
             core: CoreState::Stopped,
             service: ServiceHealth::Unknown,
+            service_version: None,
             is_elevated: deps.is_elevated,
             tun_capable,
             controller: endpoint,

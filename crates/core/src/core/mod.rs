@@ -7,5 +7,6 @@ pub mod locator;
 pub mod manager;
 pub mod output;
 pub mod process;
+pub mod service;
 pub mod upgrade;
 pub mod validator;
