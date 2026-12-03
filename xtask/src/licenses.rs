@@ -15,7 +15,7 @@ use serde::Deserialize;
 /// 发布的目标（docs/08-roadmap.md 的 CI 表）
 const TARGETS: [&str; 3] = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
 /// 相对仓库根目录，应用内嵌它，安装包附带它
-const OUTPUT: &str = "assets/THIRD-PARTY-LICENSES.txt";
+pub const OUTPUT: &str = "assets/THIRD-PARTY-LICENSES.txt";
 const STANDARD_TEXTS: &str = "xtask/licenses";
 /// 不打包进程序的工作区成员
 const DEV_MEMBERS: [&str; 1] = ["xtask"];

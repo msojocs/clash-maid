@@ -29,7 +29,7 @@ const BUILDS: [(&str, &str, &str); 4] = [
     ("windows", "aarch64", "windows-arm64"),
 ];
 /// meta-rules-dat 中的文件 → 内核工作目录中的文件名，与 mihomo 默认的 geox-url 一致
-const GEO_FILES: [(&str, &str); 4] = [
+pub const GEO_FILES: [(&str, &str); 4] = [
     ("country.mmdb", "Country.mmdb"),
     ("GeoLite2-ASN.mmdb", "ASN.mmdb"),
     ("geoip.dat", "GeoIP.dat"),
@@ -65,11 +65,7 @@ pub fn fetch_core(options: CoreOptions) -> Result<()> {
         .map(|(_, _, build)| *build)
         .with_context(|| format!("mihomo is not bundled for {os} {arch}"))?;
     let (ext, exe) = if os == "windows" { ("zip", ".exe") } else { ("gz", "") };
-    let out = match (options.out, &options.target) {
-        (Some(out), _) => out,
-        (None, Some(target)) => root.join("target/cores").join(target),
-        (None, None) => root.join("target/cores"),
-    };
+    let out = options.out.unwrap_or_else(|| core_dir(&root, options.target.as_deref()));
     fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
 
     let pins: Pins = serde_json::from_slice(&fs::read(root.join(PINS)).with_context(|| format!("reading {PINS}"))?)
@@ -116,10 +112,22 @@ pub fn update_pins() -> Result<()> {
     Ok(())
 }
 
-/// 默认放到 `target/resources`，开发构建在这里查找 geo 数据
+/// `fetch-core` 默认的输出目录
+pub fn core_dir(root: &Path, target: Option<&str>) -> PathBuf {
+    match target {
+        Some(target) => root.join("target/cores").join(target),
+        None => root.join("target/cores"),
+    }
+}
+
+/// `fetch-geo` 默认的输出目录，开发构建在这里查找 geo 数据
+pub fn geo_dir(root: &Path) -> PathBuf {
+    root.join("target/resources")
+}
+
 pub fn fetch_geo(out: Option<PathBuf>) -> Result<()> {
     let root = crate::workspace_root()?;
-    let out = out.unwrap_or_else(|| root.join("target/resources"));
+    let out = out.unwrap_or_else(|| geo_dir(&root));
     fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
     for (upstream, name) in GEO_FILES {
         let sums = curl(&format!("{GEO}/{upstream}.sha256sum"))?;
@@ -139,7 +147,7 @@ pub fn fetch_geo(out: Option<PathBuf>) -> Result<()> {
 }
 
 /// 例如 `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`
-fn parse_target(target: &str) -> Result<(&'static str, &'static str)> {
+pub fn parse_target(target: &str) -> Result<(&'static str, &'static str)> {
     let arch = match target.split('-').next() {
         Some("x86_64") => "x86_64",
         Some("aarch64") => "aarch64",

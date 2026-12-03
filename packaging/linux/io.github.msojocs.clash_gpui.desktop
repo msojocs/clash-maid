@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Clash GPUI
+GenericName=Proxy Client
+GenericName[zh_CN]=代理客户端
+Comment=Proxy client for the mihomo core
+Comment[zh_CN]=mihomo 内核的代理客户端
+Exec=clash-gpui %u
+Icon=io.github.msojocs.clash_gpui
+Terminal=false
+Categories=Network;
+Keywords=proxy;clash;mihomo;tun;
+Keywords[zh_CN]=代理;clash;mihomo;tun;
+StartupWMClass=io.github.msojocs.clash_gpui
+MimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;

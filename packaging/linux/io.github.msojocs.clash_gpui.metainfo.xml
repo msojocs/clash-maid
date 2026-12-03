@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.msojocs.clash_gpui</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+
+  <name>Clash GPUI</name>
+  <summary>Proxy client for the mihomo core</summary>
+  <summary xml:lang="zh-CN">mihomo 内核的代理客户端</summary>
+  <description>
+    <p>
+      Clash GPUI is a desktop client for the mihomo proxy core. It runs the core for you and puts its
+      profiles, proxies and connections in a native window and the system tray.
+    </p>
+    <p xml:lang="zh-CN">Clash GPUI 是 mihomo 代理内核的桌面客户端。它负责运行内核，并在原生窗口和系统托盘中管理配置、节点和连接。</p>
+    <ul>
+      <li>Import subscriptions and keep them up to date, and adjust them with merge files and scripts</li>
+      <li xml:lang="zh-CN">导入并自动更新订阅，用合并文件和脚本调整配置</li>
+      <li>Switch proxies, test their latency, and follow the connections, rules and logs</li>
+      <li xml:lang="zh-CN">切换节点、测试延迟，查看连接、规则和日志</li>
+      <li>Set the system proxy, or route all traffic through the TUN mode with an optional system service</li>
+      <li xml:lang="zh-CN">设置系统代理，或者借助可选的系统服务以 TUN 模式接管全部流量</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.msojocs.clash_gpui.desktop</launchable>
+  <url type="homepage">https://github.com/msojocs/clash-gpui</url>
+  <url type="bugtracker">https://github.com/msojocs/clash-gpui/issues</url>
+  <url type="vcs-browser">https://github.com/msojocs/clash-gpui</url>
+  <developer id="io.github.msojocs">
+    <name>msojocs</name>
+  </developer>
+
+  <categories>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>proxy</keyword>
+    <keyword>clash</keyword>
+    <keyword>mihomo</keyword>
+    <keyword>tun</keyword>
+  </keywords>
+  <provides>
+    <binary>clash-gpui</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+
+  <!-- cargo xtask bundle 检查这里有工作区当前的版本 -->
+  <releases>
+    <release version="0.1.0" date="2026-12-03"/>
+  </releases>
+</component>

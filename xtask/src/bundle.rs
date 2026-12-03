@@ -1,0 +1,430 @@
+//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|tar`。
+//!
+//! 以 release 构建主程序和服务，和内置内核、geo 数据、许可证一起放进 `target/bundle-work/` 下的目录，
+//! 再交给 `dpkg-deb` 或 `tar`。内核和 geo 数据先用 `fetch-core`、`fetch-geo` 下载，或者用参数指定目录。
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail, ensure};
+use cg_platform::install::{INSTALL_KIND_FILE, InstallKind};
+use cg_platform::{APP_ID, icon};
+use flate2::{Compression, GzBuilder};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HOMEPAGE: &str = env!("CARGO_PKG_REPOSITORY");
+/// 相对仓库根目录
+const LINUX: &str = "packaging/linux";
+const NOTICE: &str = "packaging/NOTICE";
+const UNIT_TEMPLATE: &str = "crates/service/dist/clash-gpui-service.service.in";
+/// 软件包中的 `<install>`，服务的 `install` 认这个位置（docs/03-service.md §7）
+const PACKAGE_INSTALL_DIR: &str = "usr/lib/clash-gpui";
+const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
+const MAINTAINER: &str = "msojocs <msojocs@users.noreply.github.com>";
+/// 运行时 dlopen 的库，dpkg-shlibdeps 看不到（docs/07-platform.md §10.3）
+const DEB_DLOPEN: &str = "libvulkan1, libegl1, libwayland-client0, libwayland-egl1";
+/// 安装服务用 pkexec（Ubuntu 22.04 上在 policykit-1 里），打开网页和登记 URL scheme 用 xdg-utils
+const DEB_RECOMMENDS: &str = "pkexec | policykit-1, xdg-utils";
+const DEB_DESCRIPTION: &str = "Proxy client for the mihomo core
+ Clash GPUI is a desktop client for the mihomo proxy core. It imports and
+ updates subscriptions, switches proxies, shows the connections, rules and
+ logs, and sets the system proxy or the TUN mode.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Deb,
+    Tar,
+}
+
+impl Format {
+    pub fn parse(s: &str) -> Result<Self> {
+        Ok(match s {
+            "deb" => Self::Deb,
+            "tar" => Self::Tar,
+            _ => bail!("unsupported format {s}; supported: deb, tar"),
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Deb => "deb",
+            Self::Tar => "tar",
+        }
+    }
+}
+
+pub struct Options {
+    pub format: Format,
+    /// Rust 的目标三元组，默认为本机
+    pub target: Option<String>,
+    /// 默认是 `fetch-core` / `fetch-geo` 的输出目录
+    pub cores: Option<PathBuf>,
+    pub resources: Option<PathBuf>,
+    /// 默认为 `target/bundle`
+    pub out: Option<PathBuf>,
+}
+
+pub fn bundle(options: Options) -> Result<()> {
+    let root = crate::workspace_root()?;
+    let target = options.target.as_deref();
+    let (os, arch) = match target {
+        Some(target) => crate::fetch::parse_target(target)?,
+        None => (std::env::consts::OS, std::env::consts::ARCH),
+    };
+    ensure!(os == "linux", "{} packages are for Linux", options.format.name());
+    // 不把过期的第三方许可证清单打进去
+    crate::licenses::run(true)?;
+    let inputs = Inputs::locate(&root, &options, build(&root, target)?)?;
+    let out = options.out.unwrap_or_else(|| root.join("target/bundle"));
+    fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+    let work = root.join("target/bundle-work").join(format!("{}-{arch}", options.format.name()));
+    if work.exists() {
+        fs::remove_dir_all(&work).with_context(|| format!("removing {}", work.display()))?;
+    }
+    let file = match options.format {
+        Format::Deb => deb(&root, &inputs, arch, &work, &out)?,
+        Format::Tar => tar(&root, &inputs, arch, &work, &out)?,
+    };
+    println!("{}", file.display());
+    Ok(())
+}
+
+/// 返回 release 构建的输出目录
+fn build(root: &Path, target: Option<&str>) -> Result<PathBuf> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    cmd.current_dir(root).args(["build", "--release", "--locked", "-p", "clash-gpui", "-p", "clash-gpui-service"]);
+    if let Some(target) = target {
+        cmd.args(["--target", target]);
+    }
+    ensure!(cmd.status().context("failed to run cargo")?.success(), "the release build failed");
+    let dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |dir| root.join(dir));
+    Ok(match target {
+        Some(target) => dir.join(target).join("release"),
+        None => dir.join("release"),
+    })
+}
+
+/// 打进安装包的程序和数据
+struct Inputs {
+    app: PathBuf,
+    service: PathBuf,
+    /// 文件名 → 路径；alpha 内核可能没有下载
+    cores: Vec<(&'static str, PathBuf)>,
+    core_license: PathBuf,
+    geo: Vec<(&'static str, PathBuf)>,
+}
+
+impl Inputs {
+    fn locate(root: &Path, options: &Options, release: PathBuf) -> Result<Self> {
+        let target = options.target.as_deref();
+        let fetch_core = match target {
+            Some(target) => format!("run `cargo xtask fetch-core --target {target}` or pass --cores"),
+            None => "run `cargo xtask fetch-core` or pass --cores".to_owned(),
+        };
+        let cores = options.cores.clone().unwrap_or_else(|| crate::fetch::core_dir(root, target));
+        let resources = options.resources.clone().unwrap_or_else(|| crate::fetch::geo_dir(root));
+        let mut core_files = vec![("mihomo", file(cores.join("mihomo"), &fetch_core)?)];
+        match file(cores.join("mihomo-alpha"), &fetch_core) {
+            Ok(path) => core_files.push(("mihomo-alpha", path)),
+            Err(e) => eprintln!("warning: {e}; the package has no alpha core"),
+        }
+        let geo = crate::fetch::GEO_FILES
+            .iter()
+            .map(|&(_, name)| {
+                Ok((name, file(resources.join(name), "run `cargo xtask fetch-geo` or pass --resources")?))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            app: file(release.join("clash-gpui"), "the release build did not produce it")?,
+            service: file(release.join("clash-gpui-service"), "the release build did not produce it")?,
+            cores: core_files,
+            core_license: file(cores.join("LICENSE"), &fetch_core)?,
+            geo,
+        })
+    }
+}
+
+/// 跟随符号链接，最后必须是普通文件
+fn file(path: PathBuf, hint: &str) -> Result<PathBuf> {
+    ensure!(path.is_file(), "{} is missing; {hint}", path.display());
+    Ok(path)
+}
+
+/// 安装包的目录树；每个文件写入时就定好权限，目录最后统一改成 0755
+struct Tree {
+    root: PathBuf,
+}
+
+impl Tree {
+    fn put(&self, path: &str, data: impl AsRef<[u8]>, mode: u32) -> Result<()> {
+        let path = self.parent_of(path)?;
+        fs::write(&path, data).with_context(|| format!("writing {}", path.display()))?;
+        set_mode(&path, mode)
+    }
+
+    fn copy(&self, path: &str, from: &Path, mode: u32) -> Result<()> {
+        let path = self.parent_of(path)?;
+        fs::copy(from, &path).with_context(|| format!("copying {} to {}", from.display(), path.display()))?;
+        set_mode(&path, mode)
+    }
+
+    fn parent_of(&self, path: &str) -> Result<PathBuf> {
+        let path = self.root.join(path);
+        let dir = path.parent().context("no parent directory")?;
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        Ok(path)
+    }
+
+    /// 相对路径，按名字排序
+    fn files(&self) -> Result<Vec<PathBuf>> {
+        let (mut files, _) = walk(&self.root)?;
+        files.sort();
+        Ok(files.into_iter().map(|path| path.strip_prefix(&self.root).map(Path::to_owned)).collect::<Result<_, _>>()?)
+    }
+
+    fn fix_dirs(&self) -> Result<()> {
+        let (_, dirs) = walk(&self.root)?;
+        dirs.iter().chain([&self.root]).try_for_each(|dir| set_mode(dir, 0o755))
+    }
+}
+
+/// 全部文件和目录（不含 `dir` 本身）
+fn walk(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        if fs::symlink_metadata(&path)?.is_dir() {
+            let (sub_files, sub_dirs) = walk(&path)?;
+            dirs.push(path);
+            files.extend(sub_files);
+            dirs.extend(sub_dirs);
+        } else {
+            files.push(path);
+        }
+    }
+    Ok((files, dirs))
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).with_context(|| format!("chmod {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: u32) -> Result<()> {
+    Ok(())
+}
+
+/// `<install>` 中的文件：服务程序、内核、geo 数据和 install-kind
+fn install_files(tree: &Tree, dir: &str, inputs: &Inputs, kind: InstallKind) -> Result<()> {
+    let at = |name: &str| if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
+    tree.copy(&at("clash-gpui-service"), &inputs.service, 0o755)?;
+    for (name, path) in &inputs.cores {
+        tree.copy(&at(&format!("cores/{name}")), path, 0o755)?;
+    }
+    for (name, path) in &inputs.geo {
+        tree.copy(&at(&format!("resources/{name}")), path, 0o644)?;
+    }
+    tree.put(&at(INSTALL_KIND_FILE), format!("{}\n", kind.as_str()), 0o644)
+}
+
+fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let deb_arch = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => bail!("no Debian architecture for {arch}"),
+    };
+    let linux = root.join(LINUX);
+    let metainfo_path = linux.join(format!("{APP_ID}.metainfo.xml"));
+    let metainfo =
+        fs::read_to_string(&metainfo_path).with_context(|| format!("reading {}", metainfo_path.display()))?;
+    ensure!(
+        metainfo.contains(&format!("<release version=\"{VERSION}\"")),
+        "{} has no <release> for {VERSION}",
+        metainfo_path.display()
+    );
+
+    // dpkg-shlibdeps 要在有 debian/control 的目录里运行，包的内容按惯例放在 debian/<包名>/
+    let tree = Tree { root: work.join("debian/clash-gpui") };
+    fs::create_dir_all(&tree.root).with_context(|| format!("creating {}", tree.root.display()))?;
+    fs::write(work.join("debian/control"), "Source: clash-gpui\n\nPackage: clash-gpui\nArchitecture: any\n")
+        .context("writing debian/control")?;
+    tree.copy("usr/bin/clash-gpui", &inputs.app, 0o755)?;
+    install_files(&tree, PACKAGE_INSTALL_DIR, inputs, InstallKind::Deb)?;
+    let service = format!("/{PACKAGE_INSTALL_DIR}/clash-gpui-service");
+    tree.put("usr/lib/systemd/system/clash-gpui-service.service", unit(root, &service)?, 0o644)?;
+    tree.copy(&format!("usr/share/applications/{APP_ID}.desktop"), &linux.join(format!("{APP_ID}.desktop")), 0o644)?;
+    tree.put(&format!("usr/share/metainfo/{APP_ID}.metainfo.xml"), &metainfo, 0o644)?;
+    tree.copy(&format!("usr/share/polkit-1/actions/{APP_ID}.policy"), &linux.join(format!("{APP_ID}.policy")), 0o644)?;
+    for size in ICON_SIZES {
+        let path = format!("usr/share/icons/hicolor/{size}x{size}/apps/{APP_ID}.png");
+        tree.put(&path, icon::png(icon::APP_COLOR, size), 0o644)?;
+    }
+    tree.put(&format!("usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg"), icon::svg(icon::APP_COLOR), 0o644)?;
+    tree.copy("usr/share/doc/clash-gpui/copyright", &linux.join("deb/copyright"), 0o644)?;
+    let licenses = fs::read(root.join(crate::licenses::OUTPUT)).context("reading the third-party licenses")?;
+    tree.put("usr/share/doc/clash-gpui/THIRD-PARTY-LICENSES.txt.gz", gzip(&licenses)?, 0o644)?;
+
+    // 先于 DEBIAN/ 统计，它不算包的内容
+    let files = tree.files()?;
+    let md5sums = md5sums(&tree.root, &files)?;
+    let size = installed_size(&tree.root, &files)?;
+    // dpkg-shlibdeps 靠 DEBIAN/ 认出包的根目录
+    fs::create_dir(tree.root.join("DEBIAN")).context("creating DEBIAN")?;
+    let depends = shlibdeps(work, &["usr/bin/clash-gpui", &format!("{PACKAGE_INSTALL_DIR}/clash-gpui-service")])?;
+    let control = format!(
+        "Package: clash-gpui\n\
+         Version: {version}\n\
+         Architecture: {deb_arch}\n\
+         Maintainer: {MAINTAINER}\n\
+         Installed-Size: {size}\n\
+         Depends: {depends}, {DEB_DLOPEN}\n\
+         Recommends: {DEB_RECOMMENDS}\n\
+         Section: net\n\
+         Priority: optional\n\
+         Homepage: {HOMEPAGE}\n\
+         Description: {DEB_DESCRIPTION}\n",
+        version = deb_version(VERSION),
+    );
+    tree.put("DEBIAN/control", control, 0o644)?;
+    tree.put("DEBIAN/md5sums", md5sums, 0o644)?;
+    tree.copy("DEBIAN/postinst", &linux.join("deb/postinst"), 0o755)?;
+    tree.copy("DEBIAN/prerm", &linux.join("deb/prerm"), 0o755)?;
+    tree.fix_dirs()?;
+
+    let file = out.join(format!("clash-gpui_{}_{deb_arch}.deb", deb_version(VERSION)));
+    let status = Command::new("dpkg-deb")
+        .args(["--root-owner-group", "-Zxz", "--build"])
+        .arg(&tree.root)
+        .arg(&file)
+        .status()
+        .context("failed to run dpkg-deb")?;
+    ensure!(status.success(), "dpkg-deb failed");
+    Ok(file)
+}
+
+/// 解压后是一个 `clash-gpui/` 目录，程序和 `<install>` 在同一层
+fn tar(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let tree = Tree { root: work.join("clash-gpui") };
+    tree.copy("clash-gpui", &inputs.app, 0o755)?;
+    install_files(&tree, "", inputs, InstallKind::Tar)?;
+    tree.copy("LICENSE", &root.join("LICENSE"), 0o644)?;
+    tree.copy("LICENSE.mihomo", &inputs.core_license, 0o644)?;
+    tree.copy("THIRD-PARTY-LICENSES.txt", &root.join(crate::licenses::OUTPUT), 0o644)?;
+    tree.copy("NOTICE", &root.join(NOTICE), 0o644)?;
+    tree.fix_dirs()?;
+
+    let file = out.join(format!("clash-gpui_{VERSION}_linux-{arch}.tar.gz"));
+    let part = file.with_extension("part");
+    let output = fs::File::create(&part).with_context(|| format!("creating {}", part.display()))?;
+    // GNU tar；gzip 的 -n 不记录时间
+    let mut child = Command::new("tar")
+        .current_dir(work)
+        .args(["--create", "--file=-", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "clash-gpui"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("failed to run tar")?;
+    let archive = child.stdout.take().context("no tar output")?;
+    let gzip = Command::new("gzip").args(["-n", "-9"]).stdin(archive).stdout(output).status();
+    let tar = child.wait().context("failed to run tar")?;
+    ensure!(tar.success() && gzip.context("failed to run gzip")?.success(), "creating {} failed", file.display());
+    fs::rename(&part, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(file)
+}
+
+/// 由模板生成软件包自带的 unit
+fn unit(root: &Path, binary: &str) -> Result<String> {
+    let template = fs::read_to_string(root.join(UNIT_TEMPLATE)).with_context(|| format!("reading {UNIT_TEMPLATE}"))?;
+    ensure!(template.contains("@BINARY@"), "{UNIT_TEMPLATE} has no @BINARY@");
+    Ok(template.replace("@BINARY@", binary))
+}
+
+/// semver 的预发布版本排在正式版之前，Debian 里要用 `~` 才是这个顺序
+fn deb_version(version: &str) -> String {
+    version.replacen('-', "~", 1)
+}
+
+/// 动态库依赖，例如 `libc6 (>= 2.34), libxcb1`
+fn shlibdeps(work: &Path, binaries: &[&str]) -> Result<String> {
+    let mut cmd = Command::new("dpkg-shlibdeps");
+    cmd.current_dir(work).arg("-O");
+    for binary in binaries {
+        cmd.arg(format!("-edebian/clash-gpui/{binary}"));
+    }
+    let output = cmd.output().context("failed to run dpkg-shlibdeps; it is in dpkg-dev")?;
+    std::io::stderr().write_all(&output.stderr)?;
+    ensure!(
+        output.status.success(),
+        "dpkg-shlibdeps failed; packaging for another architecture needs its libraries installed"
+    );
+    String::from_utf8(output.stdout)?
+        .lines()
+        .find_map(|line| line.strip_prefix("shlibs:Depends="))
+        .map(str::to_owned)
+        .context("dpkg-shlibdeps found no dependencies")
+}
+
+fn md5sums(dir: &Path, files: &[PathBuf]) -> Result<Vec<u8>> {
+    let output = Command::new("md5sum").current_dir(dir).args(files).output().context("failed to run md5sum")?;
+    ensure!(output.status.success(), "md5sum failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(output.stdout)
+}
+
+/// 单位 KiB：每个文件向上取整，每个目录算 1，与 dpkg-gencontrol 的算法相同
+fn installed_size(dir: &Path, files: &[PathBuf]) -> Result<u64> {
+    let mut size = walk(dir)?.1.len() as u64;
+    for file in files {
+        size += fs::symlink_metadata(dir.join(file))?.len().div_ceil(1024);
+    }
+    Ok(size)
+}
+
+fn gzip(data: &[u8]) -> Result<Vec<u8>> {
+    let mut encoder = GzBuilder::new().write(Vec::new(), Compression::best());
+    encoder.write_all(data)?;
+    Ok(encoder.finish()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debian_versions_sort_prereleases_first() {
+        assert_eq!(deb_version("0.1.0"), "0.1.0");
+        assert_eq!(deb_version("0.2.0-alpha.1"), "0.2.0~alpha.1");
+        assert_eq!(deb_version("0.2.0-rc-1"), "0.2.0~rc-1");
+    }
+
+    #[test]
+    fn unit_points_at_the_package_binary() {
+        let root = crate::workspace_root().unwrap();
+        let text = unit(&root, "/usr/lib/clash-gpui/clash-gpui-service").unwrap();
+        assert!(text.contains("\nExecStart=/usr/lib/clash-gpui/clash-gpui-service run\n"), "{text}");
+        assert!(!text.contains("@BINARY@"));
+    }
+
+    #[test]
+    fn tree_sets_modes_and_lists_files() {
+        let dir = std::env::temp_dir().join(format!("cg-xtask-tree-{}", std::process::id()));
+        let tree = Tree { root: dir.join("pkg") };
+        tree.put("usr/bin/a", "a", 0o755).unwrap();
+        tree.put("usr/share/b", vec![0; 1025], 0o644).unwrap();
+        tree.fix_dirs().unwrap();
+        let files = tree.files().unwrap();
+        assert_eq!(files, [PathBuf::from("usr/bin/a"), PathBuf::from("usr/share/b")]);
+        // 两个文件 1 + 2 KiB，三个目录
+        assert_eq!(installed_size(&tree.root, &files).unwrap(), 6);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &str| fs::metadata(tree.root.join(path)).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode("usr/bin/a"), mode("usr/share/b"), mode("usr/bin")), (0o755, 0o644, 0o755));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

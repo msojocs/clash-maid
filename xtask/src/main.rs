@@ -5,6 +5,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+mod bundle;
 mod fetch;
 mod licenses;
 
@@ -19,7 +20,10 @@ commands:
   fetch-core --update
                      pin the latest stable mihomo in packaging/mihomo.json
   fetch-geo [--out <dir>]
-                     download the bundled geo data and check it against the published sha256";
+                     download the bundled geo data and check it against the published sha256
+  bundle --format deb|tar [--target <triple>] [--cores <dir>] [--resources <dir>] [--out <dir>]
+                     build the release programs and package them with the cores and geo data from
+                     fetch-core / fetch-geo, or from the given directories; writes to target/bundle";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -49,6 +53,23 @@ fn main() -> Result<()> {
         }
         ["fetch-geo"] => fetch::fetch_geo(None),
         ["fetch-geo", "--out", out] => fetch::fetch_geo(Some(PathBuf::from(out))),
+        ["bundle", rest @ ..] => {
+            let (mut format, mut target, mut cores, mut resources, mut out) = (None, None, None, None, None);
+            let mut rest = rest.iter().copied();
+            while let Some(arg) = rest.next() {
+                let mut value = || rest.next().with_context(|| format!("{arg} needs a value"));
+                match arg {
+                    "--format" => format = Some(bundle::Format::parse(value()?)?),
+                    "--target" => target = Some(value()?.to_owned()),
+                    "--cores" => cores = Some(PathBuf::from(value()?)),
+                    "--resources" => resources = Some(PathBuf::from(value()?)),
+                    "--out" => out = Some(PathBuf::from(value()?)),
+                    _ => return fail(),
+                }
+            }
+            let format = format.context("--format is required")?;
+            bundle::bundle(bundle::Options { format, target, cores, resources, out })
+        }
         _ => fail(),
     }
 }

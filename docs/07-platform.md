@@ -577,23 +577,25 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 ### 10.3 Linux
 
 - **构建基线**：在 Ubuntu 22.04 容器中构建，glibc 基线为 2.35。Debian 12、Ubuntu 22.04 及更新的发行版都可以运行；RHEL 9（glibc 2.34）不支持。
-- **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader 和 EGL，这两项不会被自动识别，需要在包元数据中手工声明。
+- **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader、EGL 和 Wayland 的库，它们不会被自动识别，需要在包元数据中手工声明；deb 中是 `libvulkan1, libegl1, libwayland-client0, libwayland-egl1`。deb 另外推荐（Recommends）`pkexec | policykit-1`（安装服务时提权）和 `xdg-utils`（打开网页、登记 URL scheme）。
 - **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-gpui`）：
 
 ```text
 /usr/bin/clash-gpui
 /usr/lib/clash-gpui/clash-gpui-service
 /usr/lib/clash-gpui/cores/{mihomo,mihomo-alpha}
-/usr/lib/clash-gpui/resources/              # geo 数据、默认 PAC 等
+/usr/lib/clash-gpui/resources/              # geo 数据
 /usr/lib/clash-gpui/install-kind
 /usr/lib/systemd/system/clash-gpui-service.service   # 默认不启用（03-service.md §7）
 /usr/share/applications/io.github.msojocs.clash_gpui.desktop
-/usr/share/icons/hicolor/*/apps/io.github.msojocs.clash_gpui*.{png,svg}   # 应用图标与托盘 symbolic 图标
+/usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_gpui.{png,svg}
 /usr/share/metainfo/io.github.msojocs.clash_gpui.metainfo.xml
 /usr/share/polkit-1/actions/io.github.msojocs.clash_gpui.policy
+/usr/share/doc/clash-gpui/{copyright,THIRD-PARTY-LICENSES.txt.gz}
 ```
 
-- **安装脚本**：`postinst` 执行 `systemctl daemon-reload`（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-gpui-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
+- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-gpui-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
+- **tar.gz**：解压后是一个 `clash-gpui/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
 - **AppImage**：使用静态链接的新版 type2 runtime，不依赖宿主的 libfuse2。内含 mihomo 和服务二进制；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-gpui-service/`。
 - **渲染**：GPUI 在 Linux 上通过 wgpu 渲染，优先 Vulkan，不可用时回退到 GL/GLES；它可能跳过软件渲染的适配器。多显卡机器可以用环境变量 `ZED_DEVICE_ID` 指定显卡。虚拟机、只有 llvmpipe 的环境、NVIDIA 闭源驱动、X11 和 Wayland 的组合，需要在 M0 实测（[08-roadmap.md](08-roadmap.md)）。找不到可用的图形适配器时，把错误写到 stderr 和日志，并尽量通过 D-Bus 发一条通知，而不是静默退出。
 - Flatpak 和 Snap 不支持（[01-overview.md](01-overview.md#22-非目标)）。
@@ -603,6 +605,6 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 | 命令 | 作用 |
 | --- | --- |
 | `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据，默认放到 `target/cores/`、`target/resources/`（开发构建也在这两处查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC；geo 数据用同一发布中的 `.sha256sum` 校验 |
-| `cargo xtask bundle --target <triple> --format nsis\|zip\|deb\|rpm\|appimage\|tar` | 生成安装包，写入 `install-kind` 和 `.portable` 标记；附带本项目和 mihomo 的 `LICENSE`，以及第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` |
+| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--resources <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核和 geo 数据默认取 `fetch-core`、`fetch-geo` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-gpui_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-gpui_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |

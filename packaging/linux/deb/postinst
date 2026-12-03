@@ -1,0 +1,7 @@
+#!/bin/sh
+# 服务默认不启用，只让 systemd 读到包里的 unit（docs/03-service.md §7）
+set -e
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi

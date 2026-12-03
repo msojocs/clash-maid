@@ -1,0 +1,13 @@
+Clash GPUI bundles the following programs and data. Each keeps its own license.
+
+mihomo (cores/mihomo, cores/mihomo-alpha)
+  https://github.com/MetaCubeX/mihomo
+  Unmodified release builds. GNU General Public License version 3, see LICENSE.mihomo.
+
+Geo data (resources/Country.mmdb, resources/ASN.mmdb, resources/GeoIP.dat, resources/GeoSite.dat)
+  https://github.com/MetaCubeX/meta-rules-dat
+  Downloaded unmodified from the releases of that project, which compiles them from several
+  upstream lists and IP databases. See that project and its sources for their terms.
+
+Rust crates linked into clash-gpui and clash-gpui-service
+  See THIRD-PARTY-LICENSES.txt.
