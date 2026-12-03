@@ -1,7 +1,7 @@
 name: Release
 
-# 推送 v<version> tag 时构建全部安装包，建立草稿发布；在网页上检查并发布后，生成 latest.json
-# 上传到该发布和 updater-alpha（docs/07-platform.md §9.1、docs/08-roadmap.md §3）
+# 推送 v<version> tag 时构建全部安装包：预发布版本直接发布，正式版建立草稿，在网页上检查并发布；
+# 发布后生成 latest.json 上传到该发布和 updater-alpha（docs/07-platform.md §9.1、docs/08-roadmap.md §3）
 on:
   push:
     tags: ["v*"]
@@ -115,12 +115,15 @@ jobs:
           # 每晚构建的产物保留一周，其余用仓库的默认值
           retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
 
-  draft:
+  # 版本号带 `-` 的预发布版本直接发布，正式版建立草稿
+  publish:
     needs: [linux, windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    outputs:
+      prerelease: ${{ steps.create.outputs.prerelease }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -135,26 +138,36 @@ jobs:
             [ "$file" = "$asset" ] || mv -- "$file" "$asset"
           done
           sha256sum -- * > SHA256SUMS
-      - name: Create a draft release
+      - name: Create the release
+        id: create
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          prerelease=()
-          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" bundle/* --draft "${prerelease[@]}" \
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            kind=(--prerelease)
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            kind=(--draft)
+          fi
+          gh release create "$GITHUB_REF_NAME" bundle/* "${kind[@]}" \
             --verify-tag --title "Clash Maid ${GITHUB_REF_NAME#v}" --generate-notes
 
-  # 发布后的说明才是最终版本，所以这时才生成清单；签名在 M5 加在这里
+  # 发布后的说明才是最终版本，所以这时才生成清单；签名在 M5 加在这里。
+  # 用 GITHUB_TOKEN 发布不会触发 release 事件，所以预发布版本在上面的 job 之后接着生成
   manifest:
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    needs: publish
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) ||
+        (needs.publish.result == 'success' && needs.publish.outputs.prerelease == 'true'))
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

@@ -93,9 +93,9 @@ tests/golden/<case>/
 **发布步骤**
 
 1. 修改 `Cargo.toml` 中的版本，在 metainfo 中加上该版本的 `<release>`（`bundle` 会检查），提交后推送 `v<version>` tag。
-2. `release.yml` 检查 tag 与版本一致，在 Linux 的 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，在 Windows 上生成 x64 的安装程序和便携版 zip，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到草稿发布；版本号带 `-` 的标记为预发布。
-3. 在网页上检查产物、编辑发布说明，然后发布。
-4. 发布触发 `manifest` job：下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。
+2. `release.yml` 检查 tag 与版本一致，在 Linux 的 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，在 Windows 上生成 x64 的安装程序和便携版 zip，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到发布。版本号带 `-` 的预发布版本直接发布并标记为预发布，发布说明自动生成；正式版建立草稿。
+3. 正式版在网页上检查产物、编辑发布说明，然后发布。
+4. `manifest` job：下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。正式版由发布事件触发；预发布版本用 `GITHUB_TOKEN` 发布，不会触发事件，所以在同一次运行中接着执行。
 
 Alpha 版本也按这些步骤发布，版本号写成 `0.2.0-alpha.1` 这样的预发布版本。它被标记为预发布，不会成为 latest，所以只有 Alpha 渠道（读取 `updater-alpha` 下的清单）收到更新提示。
 
