@@ -1,12 +1,10 @@
 name: Release
 
-# 推送 v<version> tag 时构建全部安装包：预发布版本直接发布，正式版建立草稿，在网页上检查并发布；
-# 发布后生成 latest.json 上传到该发布和 updater-alpha（docs/07-platform.md §9.1、docs/08-roadmap.md §3）
+# 推送 v<version> tag 时构建全部安装包并直接发布，再生成 latest.json 上传到该发布和 updater-alpha
+# （docs/07-platform.md §9.1、docs/08-roadmap.md §3）
 on:
   push:
     tags: ["v*"]
-  release:
-    types: [published]
   # 每晚构建 main，只在它有新提交时；与手动运行一样只构建，产物留在 artifact 中
   schedule:
     - cron: "17 18 * * *"
@@ -20,9 +18,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # 是否构建安装包：每晚构建与上一次成功的每晚构建比较，没有新提交时跳过；发布事件只生成清单
+  # 是否构建安装包：每晚构建与上一次成功的每晚构建比较，没有新提交时跳过
   changed:
-    if: github.event_name != 'release'
     runs-on: ubuntu-22.04
     permissions:
       actions: read
@@ -115,15 +112,13 @@ jobs:
           # 每晚构建的产物保留一周，其余用仓库的默认值
           retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
 
-  # 版本号带 `-` 的预发布版本直接发布，正式版建立草稿
+  # 版本号带 `-` 的标记为预发布，不会成为 latest
   publish:
     needs: [linux, windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-    outputs:
-      prerelease: ${{ steps.create.outputs.prerelease }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -139,35 +134,25 @@ jobs:
           done
           sha256sum -- * > SHA256SUMS
       - name: Create the release
-        id: create
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            kind=(--prerelease)
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            kind=(--draft)
-          fi
-          gh release create "$GITHUB_REF_NAME" bundle/* "${kind[@]}" \
+          prerelease=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" bundle/* "${prerelease[@]}" \
             --verify-tag --title "Clash Maid ${GITHUB_REF_NAME#v}" --generate-notes
 
-  # 发布后的说明才是最终版本，所以这时才生成清单；签名在 M5 加在这里。
-  # 用 GITHUB_TOKEN 发布不会触发 release 事件，所以预发布版本在上面的 job 之后接着生成
+  # 签名在 M5 加在这里
   manifest:
     needs: publish
-    if: >-
-      !cancelled() && (
-        (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')) ||
-        (needs.publish.result == 'success' && needs.publish.outputs.prerelease == 'true'))
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.event.release.tag_name || github.ref_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
