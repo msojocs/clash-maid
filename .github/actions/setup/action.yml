@@ -1,0 +1,31 @@
+name: Setup
+description: Install the Linux build libraries and the Rust toolchain in rust-toolchain.toml, and restore the cargo cache
+
+inputs:
+  packaging:
+    description: Also install the tools used by `cargo xtask bundle` on Linux
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # 链接时需要 xcb 和 xkbcommon；Wayland、EGL、Vulkan 在运行时 dlopen（docs/07-platform.md §10.3）
+    - name: Install the build libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev
+
+    - name: Install the packaging tools
+      if: runner.os == 'Linux' && inputs.packaging == 'true'
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends dpkg-dev rpm squashfs-tools
+
+    # 不带参数时安装 rust-toolchain.toml 指定的版本和组件
+    - name: Install Rust
+      shell: bash
+      run: rustup toolchain install
+
+    - uses: Swatinem/rust-cache@v2

@@ -1,0 +1,115 @@
+name: Release
+
+# 推送 v<version> tag 时构建全部安装包，建立草稿发布；在网页上检查并发布后，生成 latest.json
+# 上传到该发布和 updater-alpha（docs/07-platform.md §9.1、docs/08-roadmap.md §3）
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  # 只构建，产物留在 artifact 中
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    name: linux (${{ matrix.arch }})
+    if: github.event_name != 'release'
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    # glibc 基线是 Ubuntu 22.04 的 2.35（docs/07-platform.md §10.3）
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          packaging: "true"
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Download mihomo
+        run: cargo xtask fetch-core
+      - name: Bundle
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          for format in deb rpm tar appimage; do
+            cargo xtask bundle --format "$format"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: target/bundle/*
+          if-no-files-found: error
+
+  draft:
+    needs: linux
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: bundle
+          merge-multiple: true
+      # 先改成 GitHub 保存附件时用的名字，SHA256SUMS 才能直接校验下载的文件
+      - name: Write SHA256SUMS
+        working-directory: bundle
+        run: |
+          for file in *; do
+            asset=$(printf '%s' "$file" | tr -c 'A-Za-z0-9._+-' '.')
+            [ "$file" = "$asset" ] || mv -- "$file" "$asset"
+          done
+          sha256sum -- * > SHA256SUMS
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" bundle/* --draft "${prerelease[@]}" \
+            --verify-tag --title "Clash Master ${GITHUB_REF_NAME#v}" --generate-notes
+
+  # 发布后的说明才是最终版本，所以这时才生成清单；签名在 M5 加在这里
+  manifest:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Write latest.json
+        run: |
+          gh release download "$TAG" --dir target/release-assets --pattern '*.deb' --pattern '*.rpm' \
+            --pattern '*.tar.gz' --pattern '*.AppImage'
+          gh release view "$TAG" --json body --jq .body > target/release-notes.md
+          cargo xtask release-manifest --dir target/release-assets --notes target/release-notes.md \
+            --out target/latest.json
+      - name: Upload latest.json
+        run: |
+          gh release upload "$TAG" target/latest.json --clobber
+          # Alpha 渠道读取固定 tag 下的清单，正式版也发到这里
+          if ! gh release view updater-alpha > /dev/null 2>&1; then
+            gh release create updater-alpha --prerelease --title "Alpha channel manifest" \
+              --notes "latest.json for the Alpha update channel; the release workflow updates it."
+          fi
+          gh release upload updater-alpha target/latest.json --clobber

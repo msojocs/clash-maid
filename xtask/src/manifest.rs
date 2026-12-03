@@ -65,12 +65,13 @@ fn artifacts(version: &str) -> Vec<(String, String)> {
 fn manifest(dir: &Path, version: &str, notes: &str, pub_date: &str) -> Result<Value> {
     let mut found = Map::new();
     for (key, name) in artifacts(version) {
-        let path = dir.join(&name);
-        if !path.is_file() {
+        // 从发布页下载的附件已经按 GitHub 的规则改了名字
+        let asset = asset_name(&name);
+        let Some(path) = [dir.join(&name), dir.join(&asset)].into_iter().find(|path| path.is_file()) else {
             continue;
-        }
+        };
         let (sha256, size) = hash(&path)?;
-        let url = format!("{REPOSITORY}/releases/download/v{version}/{}", asset_name(&name));
+        let url = format!("{REPOSITORY}/releases/download/v{version}/{asset}");
         found.insert(key, json!({ "url": url, "sha256": sha256, "size": size }));
     }
     ensure!(!found.is_empty(), "{} has no packages of {version}; run `cargo xtask bundle` first", dir.display());
@@ -119,7 +120,8 @@ mod tests {
         fs::write(dir.join("clash-master_0.2.0~alpha.1_amd64.deb"), "deb").unwrap();
         fs::write(dir.join("clash-master_0.2.0-alpha.1_linux-aarch64.tar.gz"), "tar!").unwrap();
         fs::write(dir.join("clash-master_0.2.0-alpha.1_x86_64.AppImage"), "image").unwrap();
-        fs::write(dir.join("clash-master-0.2.0~alpha.1-1.aarch64.rpm"), "rpm").unwrap();
+        // 发布页上的名字
+        fs::write(dir.join("clash-master-0.2.0.alpha.1-1.aarch64.rpm"), "rpm").unwrap();
         // 其他版本的不算
         fs::write(dir.join("clash-master_0.1.0_amd64.deb"), "old").unwrap();
 

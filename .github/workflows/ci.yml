@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  lint:
+    name: lint (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # 有大量 cfg 代码，两个平台都要检查
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      # 不用 RUSTFLAGS，它会覆盖 .cargo/config.toml 中 Windows 的 rustflags
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Third-party licenses
+        if: runner.os == 'Linux'
+        run: cargo xtask licenses --check
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            exe: ""
+          - os: windows-latest
+            exe: .exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      # 集成测试用真实的内核和服务；服务以普通权限运行在临时目录里
+      - name: Download mihomo
+        run: cargo xtask fetch-core --no-alpha
+      - name: Build the service
+        run: cargo build --locked -p clash-master-service
+      - name: Test
+        run: cargo test --workspace --locked
+        env:
+          CG_TEST_MIHOMO: ${{ github.workspace }}/target/cores/mihomo${{ matrix.exe }}
+          CG_TEST_SERVICE: ${{ github.workspace }}/target/debug/clash-master-service${{ matrix.exe }}

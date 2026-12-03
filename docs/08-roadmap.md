@@ -88,6 +88,14 @@ tests/golden/<case>/
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 Linux 的 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、依赖方向检查、Windows 安装包、alpha 和 fuzz 尚未实现。
+
+**发布步骤**
+
+1. 修改 `Cargo.toml` 中的版本，在 metainfo 中加上该版本的 `<release>`（`bundle` 会检查），提交后推送 `v<version>` tag。
+2. `release.yml` 检查 tag 与版本一致，在 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到草稿发布；版本号带 `-` 的标记为预发布。
+3. 在网页上检查产物、编辑发布说明，然后发布。
+4. 发布触发 `manifest` job：下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。
 
 ## 4. 风险与对策
 
