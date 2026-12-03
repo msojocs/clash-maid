@@ -1,10 +1,10 @@
-# Clash Master 设计文档
+# Clash Maid 设计文档
 
 > 基于 **Rust + GPUI Kit** 的 mihomo 桌面客户端，支持 **Windows** 与 **Linux**（macOS 暂不支持）。
 > 功能对标 [clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)，但界面层完全用原生 Rust（GPU 渲染）实现，不依赖 WebView。
 
 - 状态：设计草案 v0.1（2026-12-02）
-- 产品名：Clash Master；二进制名：`clash-master`；应用 ID：`io.github.msojocs.clash_master`；仓库：<https://github.com/msojocs/clash-master>
+- 产品名：Clash Maid；二进制名：`clash-maid`；应用 ID：`io.github.msojocs.clash_maid`；仓库：<https://github.com/msojocs/clash-maid>
 - 许可证：GPL-3.0。clash-verge-rev 只作为架构和功能的参考，本项目的代码、测试用例和图标等资源全部独立编写。
 
 ## 文档目录
@@ -27,7 +27,7 @@
 ## 一图看懂
 
 ```text
-┌──────────────────────────── clash-master 进程 ─────────────────────────────┐
+┌───────────────────────────── clash-maid 进程 ──────────────────────────────┐
 │  GPUI 主线程（UI）                       tokio 运行时（后台 IO）            │
 │  ┌─────────────────────────┐  命令/查询   ┌──────────────────────────────┐ │
 │  │ Window + Pages (gpui-kit)│ ──────────▶ │ AppCore                      │ │
@@ -41,7 +41,7 @@
                      unix socket / named pipe（无 TCP）     │
             ┌───────────────────────────────┬──────────────┴───────────┐
             ▼ Sidecar 模式（普通权限）        ▼ Service 模式（TUN）        │
-       mihomo 子进程                 clash-master-service（root/SYSTEM）     │
+       mihomo 子进程                 clash-maid-service（root/SYSTEM）       │
                                          └─ mihomo 子进程 ◀───────────────┘
 ```
 

@@ -106,9 +106,9 @@ mod tests {
     fn readable_by_the_core_extractor() {
         let core = b"MZ core ".repeat(1000);
         let entries = [
-            ("clash-master/".to_owned(), None),
-            ("clash-master/.portable".to_owned(), Some(Vec::new())),
-            ("clash-master/cores/mihomo.exe".to_owned(), Some(core.clone())),
+            ("clash-maid/".to_owned(), None),
+            ("clash-maid/.portable".to_owned(), Some(Vec::new())),
+            ("clash-maid/cores/mihomo.exe".to_owned(), Some(core.clone())),
         ];
         let data = zip(&entries, 1_796_301_296).unwrap();
         // 压缩过

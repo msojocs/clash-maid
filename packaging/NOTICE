@@ -1,22 +1,22 @@
-Clash Master bundles the following programs. Each keeps its own license.
+Clash Maid bundles the following programs. Each keeps its own license.
 
 mihomo (cores/mihomo, cores/mihomo-alpha; mihomo.exe and mihomo-alpha.exe on Windows)
   https://github.com/MetaCubeX/mihomo
   Unmodified release builds. GNU General Public License version 3, see LICENSE.mihomo
   (LICENSE.mihomo.txt on Windows).
 
-Rust crates linked into clash-master and clash-master-service
+Rust crates linked into clash-maid and clash-maid-service
   See THIRD-PARTY-LICENSES.txt.
 
 AppImage runtime (only in the .AppImage, in front of the file system image)
   https://github.com/AppImage/type2-runtime
   Unmodified release build; the version is the one in packaging/linux/appimage-runtime.json
-  of the Clash Master source. MIT License; it statically links musl libc, libfuse (LGPL 2.1),
+  of the Clash Maid source. MIT License; it statically links musl libc, libfuse (LGPL 2.1),
   squashfuse, libzstd, zlib and mimalloc. See LICENSE.appimage-runtime; the source of the
   runtime and of these libraries is available from the project above.
 
 Geo data (not bundled)
-  Clash Master does not ship any geo data. Before the core first starts it downloads
+  Clash Maid does not ship any geo data. Before the core first starts it downloads
   Country.mmdb (from geoip.metadb), ASN.mmdb (from GeoLite2-ASN.mmdb), GeoIP.dat and
   GeoSite.dat on your computer from the releases of
   https://github.com/MetaCubeX/meta-rules-dat or its jsDelivr mirror; afterwards the core

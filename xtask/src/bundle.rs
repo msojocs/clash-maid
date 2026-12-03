@@ -19,13 +19,13 @@ const HOMEPAGE: &str = env!("CARGO_PKG_REPOSITORY");
 /// 相对仓库根目录
 const LINUX: &str = "packaging/linux";
 const NOTICE: &str = "packaging/NOTICE";
-const NSIS_SCRIPT: &str = "packaging/windows/clash-master.nsi";
+const NSIS_SCRIPT: &str = "packaging/windows/clash-maid.nsi";
 /// 与 `cg_config::paths::PORTABLE_MARKER` 相同；不为一个常量依赖 cg-config
 const PORTABLE_MARKER: &str = ".portable";
-const UNIT_TEMPLATE: &str = "crates/service/dist/clash-master-service.service.in";
-const RPM_SPEC: &str = "packaging/linux/rpm/clash-master.spec.in";
+const UNIT_TEMPLATE: &str = "crates/service/dist/clash-maid-service.service.in";
+const RPM_SPEC: &str = "packaging/linux/rpm/clash-maid.spec.in";
 /// 软件包中的 `<install>`，服务的 `install` 认这个位置（docs/03-service.md §7）
-const PACKAGE_INSTALL_DIR: &str = "usr/lib/clash-master";
+const PACKAGE_INSTALL_DIR: &str = "usr/lib/clash-maid";
 const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
 /// 与 crates/app/build.rs 嵌入 exe 的图标相同
 const WINDOWS_ICON_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
@@ -35,7 +35,7 @@ const DEB_DLOPEN: &str = "libvulkan1, libegl1, libwayland-client0, libwayland-eg
 /// 安装服务用 pkexec（Ubuntu 22.04 上在 policykit-1 里），打开网页和登记 URL scheme 用 xdg-utils
 const DEB_RECOMMENDS: &str = "pkexec | policykit-1, xdg-utils";
 const DEB_DESCRIPTION: &str = "Proxy client for the mihomo core
- Clash Master is a desktop client for the mihomo proxy core. It imports and
+ Clash Maid is a desktop client for the mihomo proxy core. It imports and
  updates subscriptions, switches proxies, shows the connections, rules and
  logs, and sets the system proxy or the TUN mode.";
 
@@ -127,7 +127,7 @@ pub fn bundle(options: Options) -> Result<()> {
 fn build(root: &Path, target: Option<&str>) -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.current_dir(root).args(["build", "--release", "--locked", "-p", "clash-master", "-p", "clash-master-service"]);
+    cmd.current_dir(root).args(["build", "--release", "--locked", "-p", "clash-maid", "-p", "clash-maid-service"]);
     if let Some(target) = target {
         cmd.args(["--target", target]);
     }
@@ -167,8 +167,8 @@ impl Inputs {
         let built = "the release build did not produce it";
         Ok(Self {
             exe,
-            app: file(release.join(format!("clash-master{exe}")), built)?,
-            service: file(release.join(format!("clash-master-service{exe}")), built)?,
+            app: file(release.join(format!("clash-maid{exe}")), built)?,
+            service: file(release.join(format!("clash-maid-service{exe}")), built)?,
             cores: core_files,
             core_license: file(cores.join("LICENSE"), &fetch_core)?,
         })
@@ -261,7 +261,7 @@ fn set_mode(_: &Path, _: u32) -> Result<()> {
 /// `<install>` 中的文件：服务程序、内核和 install-kind
 fn install_files(tree: &Tree, dir: &str, inputs: &Inputs, kind: InstallKind) -> Result<()> {
     let at = |name: &str| if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
-    tree.copy(&at(&format!("clash-master-service{}", inputs.exe)), &inputs.service, 0o755)?;
+    tree.copy(&at(&format!("clash-maid-service{}", inputs.exe)), &inputs.service, 0o755)?;
     for (name, path) in &inputs.cores {
         tree.copy(&at(&format!("cores/{name}{}", inputs.exe)), path, 0o755)?;
     }
@@ -277,14 +277,14 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     let linux = root.join(LINUX);
 
     // dpkg-shlibdeps 要在有 debian/control 的目录里运行，包的内容按惯例放在 debian/<包名>/
-    let tree = Tree { root: work.join("debian/clash-master") };
+    let tree = Tree { root: work.join("debian/clash-maid") };
     fs::create_dir_all(&tree.root).with_context(|| format!("creating {}", tree.root.display()))?;
-    fs::write(work.join("debian/control"), "Source: clash-master\n\nPackage: clash-master\nArchitecture: any\n")
+    fs::write(work.join("debian/control"), "Source: clash-maid\n\nPackage: clash-maid\nArchitecture: any\n")
         .context("writing debian/control")?;
     package_files(root, &tree, inputs, InstallKind::Deb)?;
-    tree.copy("usr/share/doc/clash-master/copyright", &linux.join("deb/copyright"), 0o644)?;
+    tree.copy("usr/share/doc/clash-maid/copyright", &linux.join("deb/copyright"), 0o644)?;
     let licenses = fs::read(root.join(crate::licenses::OUTPUT)).context("reading the third-party licenses")?;
-    tree.put("usr/share/doc/clash-master/THIRD-PARTY-LICENSES.txt.gz", gzip(&licenses)?, 0o644)?;
+    tree.put("usr/share/doc/clash-maid/THIRD-PARTY-LICENSES.txt.gz", gzip(&licenses)?, 0o644)?;
 
     // 先于 DEBIAN/ 统计，它不算包的内容
     let files = tree.files()?;
@@ -292,9 +292,9 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     let size = installed_size(&tree.root, &files)?;
     // dpkg-shlibdeps 靠 DEBIAN/ 认出包的根目录
     fs::create_dir(tree.root.join("DEBIAN")).context("creating DEBIAN")?;
-    let depends = shlibdeps(work, &["usr/bin/clash-master", &format!("{PACKAGE_INSTALL_DIR}/clash-master-service")])?;
+    let depends = shlibdeps(work, &["usr/bin/clash-maid", &format!("{PACKAGE_INSTALL_DIR}/clash-maid-service")])?;
     let control = format!(
-        "Package: clash-master\n\
+        "Package: clash-maid\n\
          Version: {version}\n\
          Architecture: {deb_arch}\n\
          Maintainer: {MAINTAINER}\n\
@@ -313,7 +313,7 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     tree.copy("DEBIAN/prerm", &linux.join("deb/prerm"), 0o755)?;
     tree.fix_dirs()?;
 
-    let file = out.join(format!("clash-master_{}_{deb_arch}.deb", package_version(VERSION)));
+    let file = out.join(format!("clash-maid_{}_{deb_arch}.deb", package_version(VERSION)));
     let status = Command::new("dpkg-deb")
         .args(["--root-owner-group", "-Zxz", "--build"])
         .arg(&tree.root)
@@ -328,7 +328,7 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
 fn rpm(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
     let tree = Tree { root: work.join("root") };
     package_files(root, &tree, inputs, InstallKind::Rpm)?;
-    let licenses = "usr/share/licenses/clash-master";
+    let licenses = "usr/share/licenses/clash-maid";
     tree.copy(&format!("{licenses}/LICENSE"), &root.join("LICENSE"), 0o644)?;
     tree.copy(&format!("{licenses}/LICENSE.mihomo"), &inputs.core_license, 0o644)?;
     tree.copy(&format!("{licenses}/THIRD-PARTY-LICENSES.txt"), &root.join(crate::licenses::OUTPUT), 0o644)?;
@@ -353,7 +353,7 @@ fn rpm(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
         ensure!(spec.contains(placeholder), "{RPM_SPEC} has no {placeholder}");
         spec = spec.replace(placeholder, &value);
     }
-    let spec_path = work.join("clash-master.spec");
+    let spec_path = work.join("clash-maid.spec");
     fs::write(&spec_path, spec).with_context(|| format!("writing {}", spec_path.display()))?;
 
     let topdir = work.join("rpmbuild");
@@ -373,13 +373,13 @@ fn rpm(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
 }
 
 pub fn rpm_name(version: &str, arch: &str) -> String {
-    format!("clash-master-{}-1.{arch}.rpm", package_version(version))
+    format!("clash-maid-{}-1.{arch}.rpm", package_version(version))
 }
 
-/// 解压后是一个 `clash-master/` 目录，程序和 `<install>` 在同一层
+/// 解压后是一个 `clash-maid/` 目录，程序和 `<install>` 在同一层
 fn tar(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
-    let tree = Tree { root: work.join("clash-master") };
-    tree.copy("clash-master", &inputs.app, 0o755)?;
+    let tree = Tree { root: work.join("clash-maid") };
+    tree.copy("clash-maid", &inputs.app, 0o755)?;
     install_files(&tree, "", inputs, InstallKind::Tar)?;
     tree.copy("LICENSE", &root.join("LICENSE"), 0o644)?;
     tree.copy("LICENSE.mihomo", &inputs.core_license, 0o644)?;
@@ -387,13 +387,13 @@ fn tar(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     tree.copy("NOTICE", &root.join(NOTICE), 0o644)?;
     tree.fix_dirs()?;
 
-    let file = out.join(format!("clash-master_{VERSION}_linux-{arch}.tar.gz"));
+    let file = out.join(format!("clash-maid_{VERSION}_linux-{arch}.tar.gz"));
     let part = file.with_extension("part");
     let output = fs::File::create(&part).with_context(|| format!("creating {}", part.display()))?;
     // GNU tar；gzip 的 -n 不记录时间
     let mut child = Command::new("tar")
         .current_dir(work)
-        .args(["--create", "--file=-", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "clash-master"])
+        .args(["--create", "--file=-", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "clash-maid"])
         .stdout(Stdio::piped())
         .spawn()
         .context("failed to run tar")?;
@@ -412,16 +412,16 @@ fn appimage(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -
     let linux = root.join(LINUX);
     let metainfo = metainfo(&linux)?;
     let tree = Tree { root: work.join("AppDir") };
-    tree.copy("usr/bin/clash-master", &inputs.app, 0o755)?;
+    tree.copy("usr/bin/clash-maid", &inputs.app, 0o755)?;
     install_files(&tree, PACKAGE_INSTALL_DIR, inputs, InstallKind::AppImage)?;
     desktop_files(&tree, &linux, &metainfo)?;
-    let doc = "usr/share/doc/clash-master";
+    let doc = "usr/share/doc/clash-maid";
     tree.copy(&format!("{doc}/LICENSE"), &root.join("LICENSE"), 0o644)?;
     tree.copy(&format!("{doc}/LICENSE.mihomo"), &inputs.core_license, 0o644)?;
     tree.put(&format!("{doc}/LICENSE.appimage-runtime"), &runtime.license, 0o644)?;
     tree.copy(&format!("{doc}/THIRD-PARTY-LICENSES.txt"), &root.join(crate::licenses::OUTPUT), 0o644)?;
     tree.copy(&format!("{doc}/NOTICE"), &root.join(NOTICE), 0o644)?;
-    tree.link("AppRun", "usr/bin/clash-master")?;
+    tree.link("AppRun", "usr/bin/clash-maid")?;
     tree.copy(&format!("{APP_ID}.desktop"), &linux.join(format!("{APP_ID}.desktop")), 0o644)?;
     tree.put(&format!("{APP_ID}.png"), icon::png(icon::APP_COLOR, 256), 0o644)?;
     tree.link(".DirIcon", &format!("{APP_ID}.png"))?;
@@ -447,12 +447,12 @@ fn appimage(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -
 }
 
 pub fn appimage_name(version: &str, arch: &str) -> String {
-    format!("clash-master_{version}_{arch}.AppImage")
+    format!("clash-maid_{version}_{arch}.AppImage")
 }
 
 /// Windows 的安装目录：程序、服务、内核、install-kind 和许可证，许可证加上 `.txt` 方便用记事本打开
 fn windows_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -> Result<()> {
-    tree.copy("clash-master.exe", &inputs.app, 0o755)?;
+    tree.copy("clash-maid.exe", &inputs.app, 0o755)?;
     install_files(tree, "", inputs, kind)?;
     tree.copy("LICENSE.txt", &root.join("LICENSE"), 0o644)?;
     tree.copy("LICENSE.mihomo.txt", &inputs.core_license, 0o644)?;
@@ -464,7 +464,7 @@ fn windows_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -
 fn nsis(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
     let tree = Tree { root: work.join("files") };
     windows_files(root, &tree, inputs, InstallKind::Nsis)?;
-    let icon_file = work.join("clash-master.ico");
+    let icon_file = work.join("clash-maid.ico");
     fs::write(&icon_file, icon::ico(icon::APP_COLOR, &WINDOWS_ICON_SIZES)).context("writing the icon")?;
     let wizard_file = work.join("wizard.bmp");
     fs::write(&wizard_file, wizard_bitmap()).context("writing the wizard bitmap")?;
@@ -555,15 +555,15 @@ fn makensis() -> PathBuf {
     "makensis".into()
 }
 
-/// 解压后是一个 `clash-master/` 目录，带 `.portable` 标记和空的 `data/`（docs/04-config.md §1）
+/// 解压后是一个 `clash-maid/` 目录，带 `.portable` 标记和空的 `data/`（docs/04-config.md §1）
 fn portable(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
-    let tree = Tree { root: work.join("clash-master") };
+    let tree = Tree { root: work.join("clash-maid") };
     windows_files(root, &tree, inputs, InstallKind::Portable)?;
     tree.put(PORTABLE_MARKER, "", 0o644)?;
     fs::create_dir_all(tree.root.join("data")).context("creating data")?;
 
     let (files, dirs) = walk(&tree.root)?;
-    let mut entries = vec![("clash-master/".to_owned(), None)];
+    let mut entries = vec![("clash-maid/".to_owned(), None)];
     for dir in dirs {
         entries.push((format!("{}/", zip_name(work, &dir)?), None));
     }
@@ -588,11 +588,11 @@ fn zip_name(base: &Path, path: &Path) -> Result<String> {
 }
 
 pub fn setup_name(version: &str, arch: &str) -> String {
-    format!("clash-master_{version}_{}-setup.exe", windows_arch(arch))
+    format!("clash-maid_{version}_{}-setup.exe", windows_arch(arch))
 }
 
 pub fn portable_name(version: &str, arch: &str) -> String {
-    format!("clash-master_{version}_{}-portable.zip", windows_arch(arch))
+    format!("clash-maid_{version}_{}-portable.zip", windows_arch(arch))
 }
 
 /// Windows 上习惯的架构名
@@ -626,10 +626,10 @@ fn utf8(path: &Path) -> Result<&str> {
 fn package_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -> Result<()> {
     let linux = root.join(LINUX);
     let metainfo = metainfo(&linux)?;
-    tree.copy("usr/bin/clash-master", &inputs.app, 0o755)?;
+    tree.copy("usr/bin/clash-maid", &inputs.app, 0o755)?;
     install_files(tree, PACKAGE_INSTALL_DIR, inputs, kind)?;
-    let service = format!("/{PACKAGE_INSTALL_DIR}/clash-master-service");
-    tree.put("usr/lib/systemd/system/clash-master-service.service", unit(root, &service)?, 0o644)?;
+    let service = format!("/{PACKAGE_INSTALL_DIR}/clash-maid-service");
+    tree.put("usr/lib/systemd/system/clash-maid-service.service", unit(root, &service)?, 0o644)?;
     desktop_files(tree, &linux, &metainfo)?;
     tree.copy(&format!("usr/share/polkit-1/actions/{APP_ID}.policy"), &linux.join(format!("{APP_ID}.policy")), 0o644)
 }
@@ -674,7 +674,7 @@ fn shlibdeps(work: &Path, binaries: &[&str]) -> Result<String> {
     let mut cmd = Command::new("dpkg-shlibdeps");
     cmd.current_dir(work).arg("-O");
     for binary in binaries {
-        cmd.arg(format!("-edebian/clash-master/{binary}"));
+        cmd.arg(format!("-edebian/clash-maid/{binary}"));
     }
     let output = cmd.output().context("failed to run dpkg-shlibdeps; it is in dpkg-dev")?;
     std::io::stderr().write_all(&output.stderr)?;
@@ -719,13 +719,13 @@ mod tests {
         assert_eq!(package_version("0.1.0"), "0.1.0");
         assert_eq!(package_version("0.2.0-alpha.1"), "0.2.0~alpha.1");
         assert_eq!(package_version("0.2.0-rc-1"), "0.2.0~rc-1");
-        assert_eq!(rpm_name("0.2.0-alpha.1", "aarch64"), "clash-master-0.2.0~alpha.1-1.aarch64.rpm");
+        assert_eq!(rpm_name("0.2.0-alpha.1", "aarch64"), "clash-maid-0.2.0~alpha.1-1.aarch64.rpm");
     }
 
     #[test]
     fn windows_names_and_versions() {
-        assert_eq!(setup_name("0.2.0-alpha.1", "x86_64"), "clash-master_0.2.0-alpha.1_x64-setup.exe");
-        assert_eq!(portable_name("0.1.0", "aarch64"), "clash-master_0.1.0_arm64-portable.zip");
+        assert_eq!(setup_name("0.2.0-alpha.1", "x86_64"), "clash-maid_0.2.0-alpha.1_x64-setup.exe");
+        assert_eq!(portable_name("0.1.0", "aarch64"), "clash-maid_0.1.0_arm64-portable.zip");
         assert_eq!(numeric_version("0.1.0"), "0.1.0.0");
         assert_eq!(numeric_version("0.2.0-alpha.1"), "0.2.0.0");
         assert_eq!(numeric_version("1.2.3+build.5"), "1.2.3.0");
@@ -749,8 +749,8 @@ mod tests {
     #[test]
     fn unit_points_at_the_package_binary() {
         let root = crate::workspace_root().unwrap();
-        let text = unit(&root, "/usr/lib/clash-master/clash-master-service").unwrap();
-        assert!(text.contains("\nExecStart=/usr/lib/clash-master/clash-master-service run\n"), "{text}");
+        let text = unit(&root, "/usr/lib/clash-maid/clash-maid-service").unwrap();
+        assert!(text.contains("\nExecStart=/usr/lib/clash-maid/clash-maid-service run\n"), "{text}");
         assert!(!text.contains("@BINARY@"));
     }
 

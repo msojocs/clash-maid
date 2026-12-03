@@ -57,7 +57,7 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 | 内核生命周期 | `CoreManager` 加多把锁，规定锁顺序，用代次计数器防止竞态 | **单 actor 状态机**：所有命令串行执行，状态通过 `watch` 发布（[02-core.md](02-core.md)） |
 | 配置事务 | `Draft<T>` 加 `DraftTransaction` 的多层草稿 | `ConfigStore<T>`：ArcSwap 快照、原子落盘、Effect 差分（[04-config.md](04-config.md)） |
 | 增强管道 | Seq → 默认配置 → TUN → DNS → Merge/Script → 强制字段 → 清理 | **保持语义与文件格式兼容**，拆成可单测的阶段 |
-| 特权服务 | clash-verge-service-ipc，Windows/Linux 通用 | 参考其信任模型自研 `clash-master-service`，协议更小（[03-service.md](03-service.md)） |
+| 特权服务 | clash-verge-service-ipc，Windows/Linux 通用 | 参考其信任模型自研 `clash-maid-service`，协议更小（[03-service.md](03-service.md)） |
 | deep link | `clash://install-config` 直接导入 | 先弹窗**让用户确认**后再导入，防止被动注入订阅 |
 | 轻量模式 | 销毁 WebView 窗口以节省内存 | 关闭窗口时**直接销毁窗口**（GPUI 在 Windows/Linux 上本来就不能隐藏窗口），数据模型常驻内存 |
 | 单实例 | 文件锁 + 127.0.0.1 HTTP（warp）+ token | 本地 socket / 命名管道，不监听 TCP |
@@ -112,7 +112,7 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 │   cg-platform 系统代理 / 自启 / 单实例 / URL scheme / 托盘 / 热键 / 权限 │
 │   cg-service-ipc  与特权服务通信的协议与客户端                        │
 └───────────────────────────────────────────────────────────────────┘
-            独立进程：clash-master-service（cg-service）、mihomo
+            独立进程：clash-maid-service（cg-service）、mihomo
 ```
 
 ### 5.2 设计原则
@@ -126,12 +126,12 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 ## 6. 工程结构
 
 ```text
-clash-master/
+clash-maid/
 ├── Cargo.toml                  # [workspace] + [workspace.dependencies]
 ├── rust-toolchain.toml
 ├── .cargo/config.toml          # Windows 栈大小、静态 CRT 等
 ├── crates/
-│   ├── app/                    # [bin] clash-master
+│   ├── app/                    # [bin] clash-maid
 │   │   ├── src/main.rs         # 入口：单实例检查 → 日志 → AppCore → GPUI Application
 │   │   ├── src/app/            # bootstrap、全局状态、actions、快捷键表、窗口管理
 │   │   ├── src/models/         # Entity 模型：settings / profiles / proxies / connections / logs / traffic / runstate
@@ -143,7 +143,7 @@ clash-master/
 │   ├── mihomo/                 # cg-mihomo：REST/WS 客户端（纯库）
 │   ├── config/                 # cg-config：模型、ConfigStore、迁移、enhance、script
 │   ├── platform/               # cg-platform：sysproxy / autostart / single_instance / scheme / tray / hotkey / elevation / paths
-│   ├── service/                # [bin] clash-master-service
+│   ├── service/                # [bin] clash-maid-service
 │   └── service-ipc/            # cg-service-ipc：协议类型 + 客户端
 ├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC、第三方许可证清单
 ├── packaging/                  # NSIS 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
@@ -248,7 +248,7 @@ UI 侧的 `app::models` 为每类快照维护一个 `Entity<XxxModel>`。启动�
 - `ErrorKind` 对应一个 i18n key（例如 `error.core.start_failed`），UI 通过 `e.localized()` 显示，`detail` 放进可展开的详情。
 - 错误展示：窗口存在时用 `window.push_notification`（应用内 toast）；没有窗口时，重要错误（内核崩溃、订阅更新失败）用系统通知，其余只写日志。
 - 日志文件放在 `<data>/logs/`：
-  - `app.log`：tracing，按大小滚动，默认单个 8 MB、保留 5 个旧文件；级别跟随设置，环境变量 `CLASH_MASTER_LOG`（写法同 `RUST_LOG`）可以覆盖；
+  - `app.log`：tracing，按大小滚动，默认单个 8 MB、保留 5 个旧文件；级别跟随设置，环境变量 `CLASH_MAID_LOG`（写法同 `RUST_LOG`）可以覆盖；
   - `core.log`：mihomo 的 stdout/stderr，单独滚动，限制与 `app.log` 相同；
   - 启动时删除超过保留天数（默认 7 天）的旧文件，正在写的文件不删；
   - `service.log`：只由服务写入，保存在服务自己的目录中，UI 通过 IPC 读取。

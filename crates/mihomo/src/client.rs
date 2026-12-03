@@ -77,7 +77,7 @@ impl Target {
             .no_proxy()
             .connect_timeout(CONNECT_TIMEOUT)
             .pool_idle_timeout(Duration::from_secs(30))
-            .user_agent(concat!("clash-master/", env!("CARGO_PKG_VERSION")));
+            .user_agent(concat!("clash-maid/", env!("CARGO_PKG_VERSION")));
         let builder = match &endpoint {
             #[cfg(unix)]
             Endpoint::Unix(path) => builder.unix_socket(path.clone()),

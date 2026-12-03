@@ -1240,7 +1240,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "clash-master"
+name = "clash-maid"
 version = "0.1.0-beta.1"
 dependencies = [
  "anyhow",
@@ -1270,7 +1270,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "clash-master-service"
+name = "clash-maid-service"
 version = "0.1.0-beta.1"
 dependencies = [
  "cg-service-ipc",

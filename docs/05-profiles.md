@@ -95,7 +95,7 @@ ProfileService 负责订阅的增删改查，接口一律返回 `CoreTask`：
 
 - **客户端**：每种代理策略各一个 `reqwest::Client`（rustls），按需创建。开启 gzip/brotli 解压，最多跟随 10 次重定向，超时取 `option.timeout_seconds`（默认 20 秒）；连接 15 秒没有建立就换下一种策略，不等到整个请求超时。
 - **User-Agent**：
-  - 默认值为 `clash-master/v{版本} (mihomo; clash.meta)`。常见的机场面板通过 UA 中的 `clash`、`meta`、`mihomo` 等关键字决定返回什么格式，这个默认值能命中“Clash Meta”格式。
+  - 默认值为 `clash-maid/v{版本} (mihomo; clash.meta)`。常见的机场面板通过 UA 中的 `clash`、`meta`、`mihomo` 等关键字决定返回什么格式，这个默认值能命中“Clash Meta”格式。
   - 也可以在设置中修改全局默认 UA，或者在单个订阅上覆盖。UI 提供几个常用预设，包括 `clash-verge/v2.x`，供只认 CVR UA 的服务使用。
 - **下载策略与回退**：
   - 先使用用户设置的策略（直连、`self_proxy`，或者 `with_proxy`）。失败后按 `直连 → 内核代理 → 系统代理` 的顺序依次尝试，跳过已经试过的策略和当前不可用的策略（例如内核没有运行时跳过内核代理）。
@@ -145,7 +145,7 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 | --- | --- |
 | 订阅页的 URL 输入框 | 粘贴后回车导入。提供“从剪贴板粘贴”按钮，但**不会在后台自动读取剪贴板** |
 | 文件 | 通过 GPUI 的 `prompt_for_paths` 打开文件对话框（可多选），也可以把 `.yaml` / `.yml` 文件拖到窗口上（GPUI 的 `on_drop::<ExternalPaths>`）。都作为 local 项导入 |
-| deep link | `clash://install-config?url=<编码后的 URL>&name=<名称>`，以及等价的 `clash-master://install-config?...` |
+| deep link | `clash://install-config?url=<编码后的 URL>&name=<名称>`，以及等价的 `clash-maid://install-config?...` |
 | 托盘 / 主页 | “更新当前订阅”“更新全部订阅” |
 
 **deep link 的处理流程：**

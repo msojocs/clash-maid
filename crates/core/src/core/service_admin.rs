@@ -15,7 +15,7 @@ use crate::error::{CoreError, ErrorKind, Result};
 use crate::geo::GEO_FILES;
 
 /// 开发用：服务的所有文件放在这个目录下（服务程序的 `--root`），以普通权限运行，不提权
-pub const ROOT_ENV: &str = "CLASH_MASTER_SERVICE_ROOT";
+pub const ROOT_ENV: &str = "CLASH_MAID_SERVICE_ROOT";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceAction {
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn install_passes_the_core_and_geo_data() {
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("clash-master-service");
+        let program = dir.path().join("clash-maid-service");
         fs::write(&program, "service").unwrap();
         let core = dir.path().join("mihomo");
         fs::write(&core, "core").unwrap();
@@ -307,7 +307,7 @@ mod tests {
         let mount = dir.path().join("mount");
         fs::create_dir_all(mount.join("cores")).unwrap();
         fs::create_dir_all(mount.join("resources")).unwrap();
-        fs::write(mount.join("clash-master-service"), "service").unwrap();
+        fs::write(mount.join("clash-maid-service"), "service").unwrap();
         fs::write(mount.join("cores/mihomo"), "core").unwrap();
         fs::write(mount.join("resources/Country.mmdb"), "mmdb").unwrap();
         fs::write(mount.join("resources/other.txt"), "x").unwrap();
@@ -315,14 +315,14 @@ mod tests {
         fs::create_dir(&staging).unwrap();
         fs::write(staging.join("stale"), "x").unwrap();
         let admin =
-            ServiceAdmin { program: mount.join("clash-master-service"), staging: Some(staging.clone()), root: None };
+            ServiceAdmin { program: mount.join("clash-maid-service"), staging: Some(staging.clone()), root: None };
         let files = ServiceFiles {
             core: Some((CoreChannel::Stable, mount.join("cores/mihomo"))),
             geo: Some(mount.join("resources")),
         };
 
         let prepared = admin.prepare(ServiceAction::Install, &files, "1000").unwrap();
-        assert_eq!(prepared.program, staging.join("clash-master-service"));
+        assert_eq!(prepared.program, staging.join("clash-maid-service"));
         let args = args(&prepared);
         assert_eq!(args[4], staging.join("mihomo").to_string_lossy());
         assert_eq!(args[10], staging.join("geo").to_string_lossy());
@@ -332,7 +332,7 @@ mod tests {
         assert!(!staging.join("stale").exists());
 
         let prepared = admin.prepare_core(CoreChannel::Alpha, &mount.join("cores/mihomo")).unwrap();
-        assert_eq!(prepared.program, staging.join("clash-master-service"));
+        assert_eq!(prepared.program, staging.join("clash-maid-service"));
         assert_eq!(prepared.args[5], staging.join("mihomo"));
         assert!(!staging.join("geo").exists());
 
@@ -349,7 +349,7 @@ mod tests {
             failure(&exit(1, "error: cannot copy the geo data: denied")),
             "the service program failed: cannot copy the geo data: denied"
         );
-        let usage = "error: install needs --allow <user>\n\nusage: clash-master-service <command> [options]";
+        let usage = "error: install needs --allow <user>\n\nusage: clash-maid-service <command> [options]";
         assert_eq!(failure(&exit(2, usage)), "the service program failed: install needs --allow <user>");
         assert_eq!(failure(&exit(3, "")), "the service program exited with code 3");
         assert_eq!(failure(&exit(1, "panicked")), "the service program failed: panicked");

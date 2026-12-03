@@ -9,7 +9,7 @@
 | **M0 技术验证** | 用一次性原型验证高风险点，详见下表 | 每一项都有明确结论。不可行的项，先更新本设计文档再进入 M1 |
 | **M1 最小可用**（Sidecar） | `cg-mihomo`；CoreManager（仅 Sidecar，含渠道切换、内核升级、GeoData 更新）；ConfigStore 与 Effects；增强管道及黄金样本测试；ProfileService（URL / 文件导入、更新回退、定时更新、deep link 与 URL scheme）；代理页（节点选择、延迟测试、排序与筛选、Provider）；订阅页；基础设置页；系统代理（Windows、GNOME 系、KDE，含 PAC 与守护）；托盘；单实例；开机自启；日志 | P0 功能全部可用；不使用 TUN 的情况下，可以替代 CVR 完成日常使用 |
 | **M2 功能补齐** | 主页、连接、日志、规则、测试页；Merge / Script 编辑器与试运行；规则、节点、代理组可视化编辑；DNS 覆写；完整的设置页；全局快捷键（Windows、X11，以及 Wayland 下的 `--action`）；系统通知；从 CVR 迁移；`zh-CN` 与 `en` 翻译补全 | P1 中除 TUN 以外的功能全部可用 |
-| **M3 TUN 与服务** | `clash-master-service`（SCM、systemd）；IPC 与信任模型；安装、修复、卸载界面；服务模式；服务模式下的内核升级；Windows 防火墙规则；服务代码的安全审查 | 普通用户在 Windows 和 Linux 上都能一键开启 TUN；§2 中服务相关的负面用例全部通过 |
+| **M3 TUN 与服务** | `clash-maid-service`（SCM、systemd）；IPC 与信任模型；安装、修复、卸载界面；服务模式；服务模式下的内核升级；Windows 防火墙规则；服务代码的安全审查 | 普通用户在 Windows 和 Linux 上都能一键开启 TUN；§2 中服务相关的负面用例全部通过 |
 | **M4 发布** | 全部打包格式（[07-platform.md](07-platform.md#10-打包与分发)）；更新检查与提示（只提示并给出下载链接）；崩溃兜底与诊断包导出；用户文档；公开 Beta，然后发布 1.0 | 发布前按 §2.5 的手工矩阵测试一遍，没有 P0 级问题 |
 | **M5 增强**（P2） | 按安装方式原地自动更新（[07-platform.md](07-platform.md#9-应用自动更新)）；Wayland portal 全局快捷键；配置补全与悬停文档；本地与 WebDAV 备份；UWP 回环豁免；logind inhibitor；Linux 能力模式；流媒体解锁检测；链式代理与 Tunnels；命令面板；分享链接订阅自动转换；其余语言；Windows arm64；OpenRC | 按需排期 |
 
@@ -119,7 +119,7 @@ Alpha 版本也按这些步骤发布，版本号写成 `0.2.0-alpha.1` 这样的
 
 1. **Linux 能力模式**：是否实现 `setcap` 方案作为服务模式的替代（[03-service.md](03-service.md#9-备选linux-能力模式p2)）。
 2. **默认端口**：目前与 CVR 相同（mixed 端口 7897），好处是迁移后浏览器插件等外部配置不用改，坏处是两者同时运行时会冲突。另一种做法是首次启动时检测到冲突就换一个随机端口。
-3. **默认 User-Agent**：`clash-master/v{版本} (mihomo; clash.meta)` 是否会被只认白名单 UA 的机场拒绝？是否应该默认使用 `clash-verge/v2.x`？需要在 Beta 期间收集反馈（[05-profiles.md](05-profiles.md#41-请求)）。
+3. **默认 User-Agent**：`clash-maid/v{版本} (mihomo; clash.meta)` 是否会被只认白名单 UA 的机场拒绝？是否应该默认使用 `clash-verge/v2.x`？需要在 Beta 期间收集反馈（[05-profiles.md](05-profiles.md#41-请求)）。
 4. **Windows 数据目录**：目前与 CVR 一样放在漫游的 `%APPDATA%` 下。但 `cores/`（内核约 30 MB）和 `logs/` 放在漫游配置文件中并不合适，在域环境中会拖慢登录。考虑把这两个目录移到 `%LOCALAPPDATA%`（[04-config.md](04-config.md#1-数据目录)）。
 5. **软件源**：是否提供 APT / RPM 仓库（例如 OBS、Copr），让 deb / rpm 用户可以通过系统更新升级。
 6. **最低系统版本**：Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。Windows 已定为 Windows 10 1803（[07-platform.md](07-platform.md#102-windows)）。

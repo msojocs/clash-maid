@@ -1,4 +1,4 @@
-//! clash-master-service：以 root / LocalSystem 运行 mihomo 的特权服务（docs/03-service.md）
+//! clash-maid-service：以 root / LocalSystem 运行 mihomo 的特权服务（docs/03-service.md）
 
 mod check;
 mod cli;

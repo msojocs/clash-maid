@@ -1,7 +1,7 @@
 # 模糊测试（docs/08-roadmap.md §2.3）：`cargo +nightly fuzz run <目标>`，需要 cargo-fuzz。
 # 单独的工作区，不影响主程序的依赖和锁文件
 [package]
-name = "clash-master-fuzz"
+name = "clash-maid-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "GPL-3.0-only"

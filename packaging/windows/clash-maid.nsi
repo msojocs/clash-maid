@@ -1,4 +1,4 @@
-; Clash Master 的安装程序（docs/07-platform.md §10.2），由 `cargo xtask bundle --format nsis` 调用 makensis 生成。
+; Clash Maid 的安装程序（docs/07-platform.md §10.2），由 `cargo xtask bundle --format nsis` 调用 makensis 生成。
 ; 按当前用户安装，不需要管理员权限。xtask 传入这些符号：
 ;   VERSION     应用版本，例如 0.2.0-alpha.1
 ;   VI_VERSION  四段数字的版本，例如 0.2.0.0
@@ -24,9 +24,9 @@ SetCompressor /SOLID lzma
 !include Win\COM.nsh
 !include Win\Propkey.nsh
 
-!define APP_NAME "Clash Master"
-!define APP_EXE "clash-master.exe"
-!define SERVICE_EXE "clash-master-service.exe"
+!define APP_NAME "Clash Maid"
+!define APP_EXE "clash-maid.exe"
+!define SERVICE_EXE "clash-maid-service.exe"
 !define SHORTCUT "${APP_NAME}.lnk"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
 ; 应用自己写入的开机自启和 URL scheme（crates/platform/src/autostart.rs、scheme.rs）
@@ -34,10 +34,10 @@ SetCompressor /SOLID lzma
 !define APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 ; gpui 为通知登记的 AUMID
 !define AUMID_KEY "Software\Classes\AppUserModelId\${APP_ID}"
-!define SERVICE_KEY "SYSTEM\CurrentControlSet\Services\clash-master-service"
+!define SERVICE_KEY "SYSTEM\CurrentControlSet\Services\clash-maid-service"
 ; 正式版的数据目录（crates/config/src/paths.rs）
-!define DATA_DIR "$APPDATA\clash-master"
-!define COPYRIGHT "Copyright (C) 2026 The clash-master contributors"
+!define DATA_DIR "$APPDATA\clash-maid"
+!define COPYRIGHT "Copyright (C) 2026 The clash-maid contributors"
 
 ; VT_LPWSTR 的 PROPVARIANT：类型、保留字段和字符串指针
 !if ${NSIS_PTR_SIZE} > 4
@@ -48,7 +48,7 @@ SetCompressor /SOLID lzma
 
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\clash-master"
+InstallDir "$LOCALAPPDATA\Programs\clash-maid"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${APP_NAME} ${VERSION}"
 
@@ -84,8 +84,8 @@ LangString StillRunning ${LANG_ENGLISH} "${APP_NAME} is still running. Quit it f
 LangString StillRunning ${LANG_SIMPCHINESE} "${APP_NAME} 仍在运行。请从托盘菜单退出它，然后点击“重试”。"
 LangString RemoveService ${LANG_ENGLISH} "The TUN service is installed. Remove it as well? This needs administrator permission."
 LangString RemoveService ${LANG_SIMPCHINESE} "已安装 TUN 服务，是否一并卸载？这需要管理员权限。"
-LangString ServiceLeft ${LANG_ENGLISH} "The TUN service was not removed. To remove it later, run $\"$PROGRAMFILES64\clash-master-service\${SERVICE_EXE} uninstall$\" as administrator."
-LangString ServiceLeft ${LANG_SIMPCHINESE} "TUN 服务没有卸载。以后可以以管理员身份运行 $\"$PROGRAMFILES64\clash-master-service\${SERVICE_EXE} uninstall$\" 卸载它。"
+LangString ServiceLeft ${LANG_ENGLISH} "The TUN service was not removed. To remove it later, run $\"$PROGRAMFILES64\clash-maid-service\${SERVICE_EXE} uninstall$\" as administrator."
+LangString ServiceLeft ${LANG_SIMPCHINESE} "TUN 服务没有卸载。以后可以以管理员身份运行 $\"$PROGRAMFILES64\clash-maid-service\${SERVICE_EXE} uninstall$\" 卸载它。"
 
 VIProductVersion ${VI_VERSION}
 VIFileVersion ${VI_VERSION}
@@ -201,7 +201,7 @@ Section "${APP_NAME}" SecProgram
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "The clash-master contributors"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "The clash-maid contributors"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "${HOMEPAGE}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -273,7 +273,7 @@ Section "un.${APP_NAME}" UnSecProgram
     DeleteRegValue HKCU "${RUN_KEY}" "${APP_ID}"
     DeleteRegValue HKCU "${APPROVED_KEY}" "${APP_ID}"
   ${EndIf}
-  !insertmacro REMOVE_SCHEME "clash-master"
+  !insertmacro REMOVE_SCHEME "clash-maid"
   !insertmacro REMOVE_SCHEME "clash"
   DeleteRegKey HKCU "${AUMID_KEY}"
 
@@ -295,7 +295,7 @@ Section "un.${APP_NAME}" UnSecProgram
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd
 
-; 默认保留。环境变量 CLASH_MASTER_DATA_DIR 指定的目录和便携版的数据不归这里管
+; 默认保留。环境变量 CLASH_MAID_DATA_DIR 指定的目录和便携版的数据不归这里管
 Section /o "un.$(UserData)" UnSecData
   RMDir /r "${DATA_DIR}"
 SectionEnd

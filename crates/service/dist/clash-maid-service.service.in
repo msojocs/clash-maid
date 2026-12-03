@@ -1,8 +1,8 @@
-# clash-master-service: runs mihomo as root for the TUN mode of clash-master.
-# Written by `clash-master-service install` or shipped by the package; @BINARY@ is the service binary.
+# clash-maid-service: runs mihomo as root for the TUN mode of clash-maid.
+# Written by `clash-maid-service install` or shipped by the package; @BINARY@ is the service binary.
 [Unit]
-Description=clash-master service
-Documentation=https://github.com/msojocs/clash-master
+Description=clash-maid service
+Documentation=https://github.com/msojocs/clash-maid
 After=network.target
 
 [Service]
@@ -14,11 +14,11 @@ RestartSec=2
 # The service stops mihomo itself; the rest of the cgroup is killed only after the timeout.
 KillMode=mixed
 TimeoutStopSec=20
-StateDirectory=clash-master-service
+StateDirectory=clash-maid-service
 StateDirectoryMode=0700
-RuntimeDirectory=clash-master-service
+RuntimeDirectory=clash-maid-service
 RuntimeDirectoryMode=0755
-LogsDirectory=clash-master-service
+LogsDirectory=clash-maid-service
 LogsDirectoryMode=0700
 # Not strict: the iptables commands run for mihomo's `iptables` option may need to create /run/xtables.lock.
 ProtectSystem=full
@@ -26,7 +26,7 @@ ProtectHome=yes
 PrivateTmp=yes
 # mihomo runs with the owner's configuration and API: keep its built-in core upgrade from replacing
 # the trusted cores, and keep `ntp.write-to-system` from changing the system clock.
-ReadOnlyPaths=-/var/lib/clash-master-service/cores
+ReadOnlyPaths=-/var/lib/clash-maid-service/cores
 # TUN needs CAP_NET_ADMIN and /dev/net/tun, the find-process mode reads other users' /proc entries and
 # the ebpf option needs CAP_BPF / CAP_SYS_ADMIN, so devices, /proc and those capabilities stay available.
 CapabilityBoundingSet=~CAP_SYS_TIME CAP_WAKE_ALARM CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_PACCT \

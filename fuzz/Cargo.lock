@@ -81,7 +81,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "clash-master-fuzz"
+name = "clash-maid-fuzz"
 version = "0.0.0"
 dependencies = [
  "cg-service-ipc",

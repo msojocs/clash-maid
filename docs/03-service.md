@@ -1,4 +1,4 @@
-# 03 · 特权服务（clash-master-service）
+# 03 · 特权服务（clash-maid-service）
 
 ## 1. 为什么需要服务
 
@@ -13,16 +13,16 @@ TUN 模式需要特权：Linux 上创建 tun 设备、改路由需要 `CAP_NET_A
 
 ## 2. 组件与命令行
 
-`crates/service` 编译出单一二进制 `clash-master-service`：
+`crates/service` 编译出单一二进制 `clash-maid-service`：
 
 ```text
-clash-master-service run                     # 服务入口（由 SCM / systemd 调用）
-clash-master-service install   --allow <uid|SID> [--core <path> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
-clash-master-service repair    <与 install 相同的参数>   # 先 uninstall（清空全部状态），再 install
-clash-master-service uninstall
-clash-master-service allow-user <uid|SID> | deny-user <uid|SID>
-clash-master-service core install --channel <c> --from <path> --sha256 <hex>
-clash-master-service status                  # 供排障使用，输出可读文本
+clash-maid-service run                     # 服务入口（由 SCM / systemd 调用）
+clash-maid-service install   --allow <uid|SID> [--core <path> --sha256 <hex>] [--channel stable|alpha] [--geo <dir>]
+clash-maid-service repair    <与 install 相同的参数>   # 先 uninstall（清空全部状态），再 install
+clash-maid-service uninstall
+clash-maid-service allow-user <uid|SID> | deny-user <uid|SID>
+clash-maid-service core install --channel <c> --from <path> --sha256 <hex>
+clash-maid-service status                  # 供排障使用，输出可读文本
 ```
 
 除 `run` 与 `status` 外，所有子命令都要求以管理员或 root 身份运行，否则直接报错。
@@ -35,13 +35,13 @@ clash-master-service status                  # 供排障使用，输出可读文
 
 | 项目 | Windows | Linux |
 | --- | --- | --- |
-| 服务管理器 | SCM，服务名 `clash-master-service`（显示名 Clash Master Service），以 LocalSystem 身份运行，自动启动；前两次失败后自动重启 | systemd：`clash-master-service.service`，`Type=notify`，`Restart=on-failure`，`KillMode=mixed`（模板在 `crates/service/dist/`）；OpenRC 列为 P2 |
-| 服务二进制 | `%ProgramFiles%\clash-master-service\clash-master-service.exe` | 软件包安装时为 `/usr/lib/clash-master/clash-master-service`；AppImage / tar 包安装时为 `/usr/local/lib/clash-master-service/clash-master-service` |
-| 可信内核目录 | `%ProgramFiles%\clash-master-service\cores\` | `/var/lib/clash-master-service/cores/`（root:root，0755） |
-| 状态目录 | `%ProgramData%\clash-master-service\`（ACL 只允许 SYSTEM 和 Administrators，不继承上级；目录已存在而所有者不是这两者时拒绝安装） | `/var/lib/clash-master-service/`（0700） |
-| 所有者工作目录 | `%ProgramData%\clash-master-service\owners\<SID>\` | `/var/lib/clash-master-service/owners/<uid>/` |
-| IPC 入口 | `\\.\pipe\clash-master-service` | `/run/clash-master-service/service.sock`（0666，靠 `SO_PEERCRED` 鉴权） |
-| 日志 | `%ProgramData%\clash-master-service\logs\` | journald 加 `/var/log/clash-master-service/` |
+| 服务管理器 | SCM，服务名 `clash-maid-service`（显示名 Clash Maid Service），以 LocalSystem 身份运行，自动启动；前两次失败后自动重启 | systemd：`clash-maid-service.service`，`Type=notify`，`Restart=on-failure`，`KillMode=mixed`（模板在 `crates/service/dist/`）；OpenRC 列为 P2 |
+| 服务二进制 | `%ProgramFiles%\clash-maid-service\clash-maid-service.exe` | 软件包安装时为 `/usr/lib/clash-maid/clash-maid-service`；AppImage / tar 包安装时为 `/usr/local/lib/clash-maid-service/clash-maid-service` |
+| 可信内核目录 | `%ProgramFiles%\clash-maid-service\cores\` | `/var/lib/clash-maid-service/cores/`（root:root，0755） |
+| 状态目录 | `%ProgramData%\clash-maid-service\`（ACL 只允许 SYSTEM 和 Administrators，不继承上级；目录已存在而所有者不是这两者时拒绝安装） | `/var/lib/clash-maid-service/`（0700） |
+| 所有者工作目录 | `%ProgramData%\clash-maid-service\owners\<SID>\` | `/var/lib/clash-maid-service/owners/<uid>/` |
+| IPC 入口 | `\\.\pipe\clash-maid-service` | `/run/clash-maid-service/service.sock`（0666，靠 `SO_PEERCRED` 鉴权） |
+| 日志 | `%ProgramData%\clash-maid-service\logs\` | journald 加 `/var/log/clash-maid-service/` |
 
 **关键约束：服务二进制和内核都不能放在普通用户可写的位置。** 应用如果按用户安装（例如 `%LOCALAPPDATA%\Programs`、AppImage），安装服务时必须把服务二进制和内核**复制**到上表的受保护目录，再从那里注册。否则普通用户替换掉这个文件，就能以 SYSTEM 或 root 身份执行任意代码。
 
@@ -88,7 +88,7 @@ clash-master-service status                  # 供排障使用，输出可读文
    - **TCP 控制器**：所有者在设置中开启的 `external-controller`（默认关闭）来自配置，服务不覆盖它（mihomo 的 `-ext-ctl` 传空值不会关闭它）。开启后，以 root 运行的内核的 API 只靠 secret 保护；主程序开启时生成随机 secret，secret 为空时警告。
    - **依赖 mihomo 的路径检查**：第 3 条依赖 mihomo 自己的 `SAFE_PATHS` 检查，某个版本的检查有缺陷时，配置仍可能让它读写工作目录之外的文件。缓解措施是服务只运行管理员批准的内核，换内核同样要提权。
    - **Windows 的目录位置**：服务的目录和 `netsh` 都从系统查询（`SHGetKnownFolderPath`、`GetSystemDirectoryW`），不读环境变量，因为提权运行的 `install` 继承的是调用者的环境变量。
-   - **抢占管道名（Windows）**：服务停止期间，普通用户可以先创建同名的 IPC 管道。主程序连接时检查管道的所有者（§6.2），不会把配置交给它，服务也因 `FILE_FLAG_FIRST_PIPE_INSTANCE` 无法启动，结果只是拒绝服务。内核的控制器管道同理：被抢先创建时内核的控制器无法监听，主程序连上的是假控制器，只会得到错误的数据；主程序经控制器发出的只有切换节点、修改模式这类操作和配置文件的路径，不含节点密码。Linux 的 `/run/clash-master-service/` 只有 root 可写，没有这个问题。
+   - **抢占管道名（Windows）**：服务停止期间，普通用户可以先创建同名的 IPC 管道。主程序连接时检查管道的所有者（§6.2），不会把配置交给它，服务也因 `FILE_FLAG_FIRST_PIPE_INSTANCE` 无法启动，结果只是拒绝服务。内核的控制器管道同理：被抢先创建时内核的控制器无法监听，主程序连上的是假控制器，只会得到错误的数据；主程序经控制器发出的只有切换节点、修改模式这类操作和配置文件的路径，不含节点密码。Linux 的 `/run/clash-maid-service/` 只有 root 可写，没有这个问题。
 
 ## 5. 控制器通道
 
@@ -96,7 +96,7 @@ clash-master-service status                  # 供排障使用，输出可读文
 
 **Linux**
 
-- socket 位于 `/run/clash-master-service/owners/<uid>/mihomo.sock`。
+- socket 位于 `/run/clash-maid-service/owners/<uid>/mihomo.sock`。
 - **这个目录必须归 root 所有，且所有者不可写。** mihomo 启动时会先 `unlink`，再 `bind`，最后 `chmod 0666`（`os.Chmod` 会跟随符号链接）。如果目录可被用户写入，用户就可以在 `bind` 和 `chmod` 之间把 socket 换成指向系统文件的符号链接，从而提权。
 - 目录模式为 `root:root 0700`，再通过 POSIX ACL 只给所有者 uid 授予执行（搜索）权限 `u:<uid>:--x`，这样所有者能连上 socket，其他用户进不了目录。
 - 文件系统不支持 ACL 时，退化为 `root:<所有者主组> 0750`。如果所有者的主组是共享组（例如 openSUSE 默认的 `users`），服务拒绝启动并报告原因。
@@ -104,7 +104,7 @@ clash-master-service status                  # 供排障使用，输出可读文
 
 **Windows**
 
-- 管道名为 `\\.\pipe\clash-master-svc-mihomo-<sha256(SID)前 8 位>`。
+- 管道名为 `\\.\pipe\clash-maid-svc-mihomo-<sha256(SID)前 8 位>`。
 - 服务启动 mihomo 时设置 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;<所有者 SID>)(A;;GA;;;SY)`。
 
 服务在 `StartCore` 的响应中返回控制器地址，主程序用这个地址构建 `MihomoClient`。
@@ -173,7 +173,7 @@ pub enum ErrorCode {
 
 - 每个连接必须先完成 `Hello` 握手。协议版本不一致时，服务在 `HelloAck` 中报告自己的协议和版本后断开，主程序把服务状态标为 `ServiceHealth::VersionMismatch`，并提示用户更新服务。因此 `Hello` / `HelloAck` 的形状在任何版本中都不能改。
 - `GetStatus` 不要求授权，供排障使用；它只告诉调用方自己是否被授权、当前所有者是不是自己，不透露其他用户的身份。
-- Windows 上客户端连上默认管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。`--root` 开发模式的管道由普通用户创建，不做这项检查。Linux 上 `/run/clash-master-service/` 只有 root 能创建，不存在这个问题。
+- Windows 上客户端连上默认管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。`--root` 开发模式的管道由普通用户创建，不做这项检查。Linux 上 `/run/clash-maid-service/` 只有 root 能创建，不存在这个问题。
 - `StartCore` 在控制器能连上之后才返回，主程序拿到 `Started` 就可以直接使用控制器。
 - `GetCoreLogs` 只返回给最近一次启动内核的用户。换所有者时服务清空日志，新所有者看不到上一个人的日志（其中可能有节点地址）。
 - bundle 的路径规则（`cg-service-ipc::bundle`）：每段都是普通文件名，不能有 `.`、`..`、空段、盘符、反斜杠、控制字符和 Windows 设备名；按不区分大小写去重；`config.yaml`、`check.yaml` 由服务自己写，bundle 不能占用。
@@ -192,13 +192,13 @@ pub enum ErrorCode {
 ```mermaid
 sequenceDiagram
     participant U as 用户
-    participant A as clash-master
+    participant A as clash-maid
     participant E as 提权（UAC / pkexec）
-    participant S as clash-master-service
+    participant S as clash-maid-service
     U->>A: 打开 TUN / 点击“安装服务”
     A->>U: 说明对话框（将以管理员身份安装系统服务）
     U->>A: 确认
-    A->>E: clash-master-service install --allow <me> --core <内核> --sha256 <h> --channel <c> --geo <dir>
+    A->>E: clash-maid-service install --allow <me> --core <内核> --sha256 <h> --channel <c> --geo <dir>
     E->>S: 以管理员 / root 身份执行
     S->>S: 复制自身与内核到受保护目录 → 写 manifest 与 allowed_users → 注册并启动服务
     S-->>A: 退出码 0
@@ -209,27 +209,27 @@ sequenceDiagram
 **应用一侧**（`cg-core::core::service_admin`，入口 `AppCore::manage_service`）
 
 - 交给服务的内核是设置中所选通道当前解析到的那个（用户升级的副本或内置内核，见 [02-core.md](02-core.md#11-分发与定位)），附上它的 sha256 和 `--channel`；geo 数据所在的内核工作目录用 `--geo` 传入，之前先把缺少的文件下载好（[02-core.md](02-core.md#101-geo-数据)）；服务只复制认识的文件名。卸载不带文件。
-- AppImage：root 读不到当前用户的 FUSE 挂载目录，所以先把服务程序、内核和 geo 数据复制到 `$XDG_RUNTIME_DIR/clash-master/service-install/`（0700），提权运行那里的副本，结束后删除。
+- AppImage：root 读不到当前用户的 FUSE 挂载目录，所以先把服务程序、内核和 geo 数据复制到 `$XDG_RUNTIME_DIR/clash-maid/service-install/`（0700），提权运行那里的副本，结束后删除。
 - 提权见 [07-platform.md](07-platform.md#72-提权)。用户取消认证时什么都不做；服务程序失败时显示它输出的 `error: …` 那一行（Windows 上经 UAC 拿不到输出，只有退出码）。没有认证代理时给出手动命令，暂存的文件保留给这条命令，用户运行后点“重新检查”。
 - 安装、修复、卸载期间服务会停止，内核的租约随之断开。这段时间里断开不算崩溃，不发通知，立即重新启动内核（服务不可用时按 [02-core.md](02-core.md#2-运行模式) 暂时直接运行），服务就绪后再迁回。给出手动命令时这个窗口保持 10 分钟。
-- 开发：设置 `CLASH_MASTER_SERVICE_ROOT=<dir>` 时以普通权限运行 `clash-master-service --root <dir> …`，不提权。这种安装不会启动服务，需要另外运行 `clash-master-service --root <dir> run`，并用 `CLASH_MASTER_SERVICE_ENDPOINT=<dir>/run/service.sock` 让应用连接它。
+- 开发：设置 `CLASH_MAID_SERVICE_ROOT=<dir>` 时以普通权限运行 `clash-maid-service --root <dir> …`，不提权。这种安装不会启动服务，需要另外运行 `clash-maid-service --root <dir> run`，并用 `CLASH_MAID_SERVICE_ENDPOINT=<dir>/run/service.sock` 让应用连接它。
 
 **Windows**
 
-- 应用内安装：`ShellExecuteExW` 以 `runas` 提权运行安装目录中的 `clash-master-service.exe install ...`，然后等待进程结束并读取退出码。
+- 应用内安装：`ShellExecuteExW` 以 `runas` 提权运行安装目录中的 `clash-maid-service.exe install ...`，然后等待进程结束并读取退出码。
 - 安装程序目前只按当前用户安装，不提供“安装 TUN 服务”选项（[07-platform.md](07-platform.md#101-产物)）。
-- `install` 先停止已有的服务（运行中的二进制和内核不能替换），把自己复制到 `%ProgramFiles%\clash-master-service\`，创建或更新服务配置，再启动并等待进入运行状态。中途失败时尝试启动原来的服务。
-- `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-master-service-core`，stable 和 alpha 的两个文件各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
+- `install` 先停止已有的服务（运行中的二进制和内核不能替换），把自己复制到 `%ProgramFiles%\clash-maid-service\`，创建或更新服务配置，再启动并等待进入运行状态。中途失败时尝试启动原来的服务。
+- `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-maid-service-core`，stable 和 alpha 的两个文件各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
 - `uninstall` 停止并删除服务、防火墙规则、状态目录和程序目录。从程序目录里的那份二进制执行时，它删不掉自己，会提示在退出后手动删除，所以应用的卸载程序询问用户后，提权执行安装目录中的那份（静默卸载时不执行，[07-platform.md](07-platform.md#102-windows)）。
 
 **Linux**
 
-- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-master/clash-master-service` 和 `/usr/lib/systemd/system/clash-master-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-master/clash-master-service install --allow <uid> …`。`install` 发现自己就是包里的二进制、且包里的 unit 存在时，不复制文件，只授权并启用服务；以前用复制方式装过的话，先删掉那份文件和 `/etc` 下会盖住包里 unit 的那份 unit。
-- 通过 AppImage 或 tar 包安装时：`install` 会把二进制复制到 `/usr/local/lib/clash-master-service/`，由模板生成 unit 写到 `/etc/systemd/system/`。
+- 通过 deb/rpm 安装时：包里自带 `/usr/lib/clash-maid/clash-maid-service` 和 `/usr/lib/systemd/system/clash-maid-service.service`，但**默认不启用**。应用内“安装服务”执行 `pkexec /usr/lib/clash-maid/clash-maid-service install --allow <uid> …`。`install` 发现自己就是包里的二进制、且包里的 unit 存在时，不复制文件，只授权并启用服务；以前用复制方式装过的话，先删掉那份文件和 `/etc` 下会盖住包里 unit 的那份 unit。
+- 通过 AppImage 或 tar 包安装时：`install` 会把二进制复制到 `/usr/local/lib/clash-maid-service/`，由模板生成 unit 写到 `/etc/systemd/system/`。
 - 两种方式最后都执行 `daemon-reload`、`enable` 和 `restart`。unit 是 `Type=notify`，`restart` 在服务就绪后才返回，失败时 `install` 报错。
 - 没有 `pkexec`（无 polkit 代理）时，不代为收集 sudo 密码，而是展示一条可复制的 `sudo ...` 命令，让用户在终端中执行。
 - `uninstall` 执行 `disable --now`，删除复制安装的文件、状态目录（授权名单、可信内核、所有者工作目录）和日志。包里的文件只由包管理器删除，`uninstall` 不碰。
-- deb 的 `prerm`（参数为 `remove` 时）和 rpm 的 `%preun`（`$1 -eq 0` 时）调用 `clash-master-service uninstall`；升级软件包时不调用，服务继续使用原来的状态。
+- deb 的 `prerm`（参数为 `remove` 时）和 rpm 的 `%preun`（`$1 -eq 0` 时）调用 `clash-maid-service uninstall`；升级软件包时不调用，服务继续使用原来的状态。
 
 **升级**：主程序版本升级后，如果握手返回 `ProtocolMismatch`，或者服务版本低于主程序内置的版本，就提示“更新服务”，再执行一遍 `install`。`install` 是幂等的：停止服务、替换文件、保留 `allowed_users`、重新启动。
 
@@ -238,7 +238,7 @@ sequenceDiagram
 ## 8. 服务内部结构
 
 ```text
-clash-master-service run
+clash-maid-service run
  ├─ ServiceHost       Windows：service_dispatcher + 控制处理器（Stop / PreShutdown），日志写 logs\service.log
  │                    Linux：sd_notify(READY=1 / STOPPING=1)；处理 SIGTERM / SIGINT
  ├─ IpcServer         接受连接 → 鉴权 → 每个连接一个任务处理 Request
@@ -255,8 +255,8 @@ clash-master-service run
 另一种方案是不安装服务，直接给内核加文件能力：
 
 ```sh
-install -o root -g root -m 0755 mihomo /usr/local/lib/clash-master/cap/mihomo
-setcap cap_net_admin,cap_net_raw,cap_net_bind_service=+ep /usr/local/lib/clash-master/cap/mihomo
+install -o root -g root -m 0755 mihomo /usr/local/lib/clash-maid/cap/mihomo
+setcap cap_net_admin,cap_net_raw,cap_net_bind_service=+ep /usr/local/lib/clash-maid/cap/mihomo
 ```
 
 - **优点**：没有常驻进程；内核以普通用户身份运行，主程序可以像 Sidecar 一样直接管理它。

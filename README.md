@@ -1,6 +1,6 @@
-# Clash Master
+# Clash Maid
 
-Clash Master 是 [mihomo](https://github.com/MetaCubeX/mihomo) 的桌面客户端，支持 Windows 和 Linux。界面用 Rust 和 [GPUI Kit](https://gpui-kit.com) 编写，由 GPU 渲染，不依赖 WebView。
+Clash Maid 是 [mihomo](https://github.com/MetaCubeX/mihomo) 的桌面客户端，支持 Windows 和 Linux。界面用 Rust 和 [GPUI Kit](https://gpui-kit.com) 编写，由 GPU 渲染，不依赖 WebView。
 
 > 项目处于开发阶段，尚未发布正式版本。
 
@@ -49,13 +49,13 @@ cargo xtask fetch-core
 cargo run
 ```
 
-开发构建的数据目录是 `clash-master-dev`，与正式版分开。
+开发构建的数据目录是 `clash-maid-dev`，与正式版分开。
 
 打包用 `cargo xtask bundle --format <格式>`，格式有 `deb`、`rpm`、`tar`、`appimage`（Linux）和 `nsis`、`zip`（Windows），详见 [docs/07-platform.md](docs/07-platform.md)；不带参数运行 `cargo xtask` 可以看到全部命令。Windows 的发布包要在 Windows 上构建。
 
 ## 许可证
 
-Clash Master 按 [GNU GPL v3](LICENSE)（仅第 3 版）发布。
+Clash Maid 按 [GNU GPL v3](LICENSE)（仅第 3 版）发布。
 
 - 发布包中内置的 mihomo 内核同样以 GPL-3.0 发布，许可证随包附带。
 - Geo 数据不随发布包分发，由用户的电脑从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 下载。

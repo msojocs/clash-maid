@@ -13,7 +13,7 @@
 %global clamp_mtime_to_source_date_epoch 1
 %endif
 
-Name:           clash-master
+Name:           clash-maid
 Version:        @VERSION@
 Release:        1
 Summary:        Proxy client for the mihomo core
@@ -29,7 +29,7 @@ Recommends:     polkit
 Recommends:     xdg-utils
 
 %description
-Clash Master is a desktop client for the mihomo proxy core. It imports and
+Clash Maid is a desktop client for the mihomo proxy core. It imports and
 updates subscriptions, switches proxies, shows the connections, rules and
 logs, and sets the system proxy or the TUN mode.
 
@@ -45,8 +45,8 @@ fi
 
 %preun
 # 卸载（$1 为 0）时停止并删除 TUN 服务和它的状态；升级时不动，服务继续使用原来的状态
-if [ "$1" -eq 0 ] && [ -x /usr/lib/clash-master/clash-master-service ]; then
-    /usr/lib/clash-master/clash-master-service uninstall || :
+if [ "$1" -eq 0 ] && [ -x /usr/lib/clash-maid/clash-maid-service ]; then
+    /usr/lib/clash-maid/clash-maid-service uninstall || :
 fi
 
 %postun

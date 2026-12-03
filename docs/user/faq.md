@@ -2,10 +2,10 @@
 
 ## 反馈问题
 
-在 [GitHub Issues](https://github.com/msojocs/clash-master/issues) 中报告问题，请写明系统版本、安装方式和复现步骤，并附上诊断包：
+在 [GitHub Issues](https://github.com/msojocs/clash-maid/issues) 中报告问题，请写明系统版本、安装方式和复现步骤，并附上诊断包：
 
 1. 打开“设置 → 高级 → 导出诊断信息”，点击“导出”。
-2. 诊断包保存在“下载”目录，文件名是 `clash-master-diagnostics-<日期>-<时间>.zip`。
+2. 诊断包保存在“下载”目录，文件名是 `clash-maid-diagnostics-<日期>-<时间>.zip`。
 
 诊断包中有系统信息、各组件的版本、运行状态、设置和生成的内核配置、应用日志的最后 2 MB、内核日志的最后 1 MB，以及最近 5 份崩溃日志。导出时会去掉密码、密钥、链接中的 token 和访问过的网站，用户目录写成 `~`。上传前仍然建议打开看一眼。
 
@@ -16,11 +16,11 @@
 - `app.log`：应用日志；`core.log`：内核日志。每份最大 8 MB，最多保留 5 份，超过 7 天的删除。
 - `panic-<日期>-<时间>.log`：应用崩溃时写入。
 
-需要更详细的日志时，在“设置 → 高级”中把应用日志级别调到 debug，或者用环境变量 `CLASH_MASTER_LOG=debug` 启动。
+需要更详细的日志时，在“设置 → 高级”中把应用日志级别调到 debug，或者用环境变量 `CLASH_MAID_LOG=debug` 启动。
 
 ## 启动和崩溃
 
-**提示“Clash Master 上次运行时出错了”**：应用上次崩溃了，详细信息写在日志目录的 `panic-*.log` 中。按提示导出诊断信息并[反馈](#反馈问题)。
+**提示“Clash Maid 上次运行时出错了”**：应用上次崩溃了，详细信息写在日志目录的 `panic-*.log` 中。按提示导出诊断信息并[反馈](#反馈问题)。
 
 **提示“内核意外退出，正在重启”**：内核崩溃后应用会自动重启它；1 分钟内崩溃超过 3 次就不再重启，提示“内核启动失败”。这时可以在通知中点“查看日志”，找到原因后点“重试”。常见原因：
 
@@ -28,14 +28,14 @@
 - 订阅的配置有错误。换一个订阅试试，或者在“订阅”页中检查增强项（扩展配置、扩展脚本）。
 - 杀毒软件删除或拦截了内核程序（`cores/mihomo.exe`），见 [Windows](#windows)。
 
-**Linux 上窗口打不开或一闪而过**：Clash Master 用 GPU 渲染界面，需要可用的 Vulkan 或 OpenGL 驱动。
+**Linux 上窗口打不开或一闪而过**：Clash Maid 用 GPU 渲染界面，需要可用的 Vulkan 或 OpenGL 驱动。
 
-- 在终端中运行 `clash-master`，查看输出的错误。
+- 在终端中运行 `clash-maid`，查看输出的错误。
 - 虚拟机和没有显卡驱动的环境可能无法运行，请安装显卡驱动或启用虚拟机的 3D 加速。
-- 多显卡的电脑可以用环境变量 `ZED_DEVICE_ID` 指定显卡，值是 `lspci -nn` 中方括号里冒号后面的设备号，例如 `ZED_DEVICE_ID=0x1234 clash-master`。
+- 多显卡的电脑可以用环境变量 `ZED_DEVICE_ID` 指定显卡，值是 `lspci -nn` 中方括号里冒号后面的设备号，例如 `ZED_DEVICE_ID=0x1234 clash-maid`。
 - AppImage 无法启动时，先确认系统有 FUSE，或者加上 `--appimage-extract-and-run` 运行，见[安装与卸载](install.md#appimage)。
 
-**看不到托盘图标**：Linux 上托盘图标需要桌面支持 StatusNotifierItem。KDE、Xfce、Cinnamon 等一般直接支持；GNOME 需要安装 AppIndicator 扩展（例如 Ubuntu 自带的 “Ubuntu AppIndicators”）。没有托盘时，关闭窗口只会把它最小化；静默启动 10 秒后仍然没有托盘图标的话，会打开窗口。再次运行 `clash-master` 也会显示已经在运行的窗口。
+**看不到托盘图标**：Linux 上托盘图标需要桌面支持 StatusNotifierItem。KDE、Xfce、Cinnamon 等一般直接支持；GNOME 需要安装 AppIndicator 扩展（例如 Ubuntu 自带的 “Ubuntu AppIndicators”）。没有托盘时，关闭窗口只会把它最小化；静默启动 10 秒后仍然没有托盘图标的话，会打开窗口。再次运行 `clash-maid` 也会显示已经在运行的窗口。
 
 ## 端口被占用
 
@@ -69,7 +69,7 @@
 ## Windows
 
 - **SmartScreen 提示“Windows 已保护你的电脑”**：程序没有代码签名，下载量少的新版本尤其容易出现。点击“更多信息”，然后点击“仍要运行”。可以先按[安装与卸载](install.md#下载)中的方法核对 sha256。
-- **杀毒软件报毒或删除了文件**：代理内核（mihomo）常被误报。可以把安装目录（默认 `%LOCALAPPDATA%\Programs\clash-master`）加入杀毒软件的排除列表。
+- **杀毒软件报毒或删除了文件**：代理内核（mihomo）常被误报。可以把安装目录（默认 `%LOCALAPPDATA%\Programs\clash-maid`）加入杀毒软件的排除列表。
 - **系统版本不支持**：需要 Windows 10 1803 或更高版本，更早的系统上安装程序会提示后退出。
 
 ## Geo 数据下载失败
@@ -88,15 +88,15 @@
 
 ## 全局快捷键不起作用
 
-- **Wayland**：Wayland 不允许应用注册全局快捷键，这些快捷键只在窗口内有效。在桌面的快捷键设置中绑定设置页给出的命令（`clash-master --action <名称>`）即可。
+- **Wayland**：Wayland 不允许应用注册全局快捷键，这些快捷键只在窗口内有效。在桌面的快捷键设置中绑定设置页给出的命令（`clash-maid --action <名称>`）即可。
 - 设置页显示“未生效：该快捷键已被其他程序占用”时，换一个组合键。
 
 ## 卸载后留下的东西
 
 - 数据目录（订阅、设置和日志）默认保留，位置见[安装与卸载](install.md#数据位置)，不再需要时手工删除。
-- TUN 服务：Windows 安装版和 deb、rpm 卸载时会处理；其他方式需要先在应用中卸载服务。Windows 上服务程序在 `C:\Program Files\clash-master-service\`，Linux 上（AppImage、tar.gz 安装的）在 `/usr/local/lib/clash-master-service/`。
-- Linux 的 AppImage 和 tar.gz 集成过桌面的，菜单项在 `~/.local/share/applications/io.github.msojocs.clash_master.desktop`。
-- 开机自启打开过的：Windows 卸载程序会删除注册表项；Linux 上在卸载前关闭开机自启，或者删除 `~/.config/autostart/io.github.msojocs.clash_master.desktop`。
+- TUN 服务：Windows 安装版和 deb、rpm 卸载时会处理；其他方式需要先在应用中卸载服务。Windows 上服务程序在 `C:\Program Files\clash-maid-service\`，Linux 上（AppImage、tar.gz 安装的）在 `/usr/local/lib/clash-maid-service/`。
+- Linux 的 AppImage 和 tar.gz 集成过桌面的，菜单项在 `~/.local/share/applications/io.github.msojocs.clash_maid.desktop`。
+- 开机自启打开过的：Windows 卸载程序会删除注册表项；Linux 上在卸载前关闭开机自启，或者删除 `~/.config/autostart/io.github.msojocs.clash_maid.desktop`。
 
 ## 已知的限制
 

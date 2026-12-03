@@ -33,7 +33,7 @@ fn package_version(lock: &str, name: &str) -> Option<String> {
 fn windows_resources() {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     let ico = icon::ico(icon::APP_COLOR, &[16, 20, 24, 32, 40, 48, 64, 256]);
-    std::fs::write(out.join("clash-master.ico"), ico).expect("writing the icon");
+    std::fs::write(out.join("clash-maid.ico"), ico).expect("writing the icon");
 
     let version = env!("CARGO_PKG_VERSION");
     let numeric = [env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"), env!("CARGO_PKG_VERSION_PATCH")]
@@ -43,7 +43,7 @@ fn windows_resources() {
     let flags = if version.contains('-') { "0x2" } else { "0x0" };
     // 不引用 windows.h，常量直接写数值：VOS_NT_WINDOWS32、VFT_APP；英语（美国）、Unicode
     let rc = format!(
-        r#"1 ICON "clash-master.ico"
+        r#"1 ICON "clash-maid.ico"
 
 1 VERSIONINFO
 FILEVERSION {numeric}
@@ -58,12 +58,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Clash Master"
+            VALUE "FileDescription", "Clash Maid"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "clash-master"
-            VALUE "LegalCopyright", "Copyright (C) 2026 The clash-master contributors, GPL-3.0-only"
-            VALUE "OriginalFilename", "clash-master.exe"
-            VALUE "ProductName", "Clash Master"
+            VALUE "InternalName", "clash-maid"
+            VALUE "LegalCopyright", "Copyright (C) 2026 The clash-maid contributors, GPL-3.0-only"
+            VALUE "OriginalFilename", "clash-maid.exe"
+            VALUE "ProductName", "Clash Maid"
             VALUE "ProductVersion", "{version}"
         END
     END
@@ -74,7 +74,7 @@ BEGIN
 END
 "#
     );
-    let rc_file = out.join("clash-master.rc");
+    let rc_file = out.join("clash-maid.rc");
     std::fs::write(&rc_file, rc).expect("writing the resource script");
     // 图标按 OUT_DIR 查找，embed-resource 会把它加入搜索路径
     embed_resource::compile(&rc_file, embed_resource::NONE).manifest_required().expect("compiling the resources");

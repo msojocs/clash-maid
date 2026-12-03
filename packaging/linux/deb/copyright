@@ -1,15 +1,15 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: clash-master
-Upstream-Contact: https://github.com/msojocs/clash-master/issues
-Source: https://github.com/msojocs/clash-master
+Upstream-Name: clash-maid
+Upstream-Contact: https://github.com/msojocs/clash-maid/issues
+Source: https://github.com/msojocs/clash-maid
 
 Files: *
-Copyright: 2026 The clash-master contributors
+Copyright: 2026 The clash-maid contributors
 License: GPL-3
 Comment: The Rust crates linked into the programs and their licenses are listed in
- /usr/share/doc/clash-master/THIRD-PARTY-LICENSES.txt.gz.
+ /usr/share/doc/clash-maid/THIRD-PARTY-LICENSES.txt.gz.
 
-Files: usr/lib/clash-master/cores/*
+Files: usr/lib/clash-maid/cores/*
 Copyright: The mihomo contributors
 License: GPL-3
 Comment: Unmodified release builds of mihomo, https://github.com/MetaCubeX/mihomo.

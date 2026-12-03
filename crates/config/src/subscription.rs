@@ -13,7 +13,7 @@ pub const MAX_BODY_BYTES: usize = 32 << 20;
 
 /// 默认 User-Agent。常见面板按 UA 中的 `clash`、`meta`、`mihomo` 决定返回格式。
 pub fn default_user_agent() -> String {
-    format!("clash-master/v{} (mihomo; clash.meta)", env!("CARGO_PKG_VERSION"))
+    format!("clash-maid/v{} (mihomo; clash.meta)", env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

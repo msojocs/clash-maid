@@ -80,9 +80,9 @@ jobs:
       - name: Download mihomo
         run: cargo xtask fetch-core --no-alpha
       - name: Build the service
-        run: cargo build --locked -p clash-master-service
+        run: cargo build --locked -p clash-maid-service
       - name: Test
         run: cargo test --workspace --locked
         env:
           CG_TEST_MIHOMO: ${{ github.workspace }}/target/cores/mihomo${{ matrix.exe }}
-          CG_TEST_SERVICE: ${{ github.workspace }}/target/debug/clash-master-service${{ matrix.exe }}
+          CG_TEST_SERVICE: ${{ github.workspace }}/target/debug/clash-maid-service${{ matrix.exe }}

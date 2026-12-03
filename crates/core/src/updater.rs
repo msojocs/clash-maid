@@ -20,7 +20,7 @@ use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
 use crate::profiles::scheduler::PeriodicJob;
 use crate::runtime::RuntimeConfig;
 
-pub const RELEASES: &str = "https://github.com/msojocs/clash-master/releases";
+pub const RELEASES: &str = "https://github.com/msojocs/clash-maid/releases";
 /// Alpha 渠道的清单放在这个固定 tag 下，发布稳定版时也更新它
 const ALPHA_TAG: &str = "updater-alpha";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");

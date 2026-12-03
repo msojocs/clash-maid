@@ -1,4 +1,4 @@
-//! clash-master：基于 GPUI Kit 的 mihomo 桌面客户端（docs/01-overview.md）
+//! clash-maid：基于 GPUI Kit 的 mihomo 桌面客户端（docs/01-overview.md）
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -56,7 +56,7 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("clash-master: {e:#}");
+            eprintln!("clash-maid: {e:#}");
             tracing::error!("{e:#}");
             ExitCode::FAILURE
         }

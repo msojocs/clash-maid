@@ -19,7 +19,7 @@
 
 系统通知和打开文件、目录、URL 直接使用 GPUI 的内置能力（§7），不在 `cg-platform` 里再封装。
 
-`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。定为 `io.github.msojocs.clash_master`，与仓库 `github.com/msojocs/clash-master` 对应。最后一段用下划线，是因为 D-Bus 和 `.desktop` 文件 ID 的规范不建议使用连字符。它决定了 `.desktop` 文件名、AUMID、托盘 id 和 polkit 策略名，发布后不再修改。
+`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。定为 `io.github.msojocs.clash_maid`，与仓库 `github.com/msojocs/clash-maid` 对应。最后一段用下划线，是因为 D-Bus 和 `.desktop` 文件 ID 的规范不建议使用连字符。它决定了 `.desktop` 文件名、AUMID、托盘 id 和 polkit 策略名，发布后不再修改。
 
 **线程约定**
 
@@ -69,7 +69,7 @@ pub trait TrayBackend {
 ### 1.2 菜单布局
 
 ```text
-Clash Master · 规则 · 我的机场            （禁用的标题行：当前模式与订阅）
+Clash Maid · 规则 · 我的机场              （禁用的标题行：当前模式与订阅）
 显示主窗口
 ──────────
 ◉ 规则模式   ○ 全局模式   ○ 直连模式
@@ -111,7 +111,7 @@ Clash Master · 规则 · 我的机场            （禁用的标题行：当前
 ### 1.4 Windows 后端
 
 - **图标**：使用多尺寸 `.ico`（16、20、24、32 px，对应 100%–200% 缩放）。深浅色跟随**任务栏**的颜色，也就是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme`，而不是应用主题用的 `AppsUseLightTheme`。用一个后台线程对该键执行 `RegNotifyChangeKeyValue`，变化后通知主线程换图标。
-- **tooltip**：Windows 限制为 127 个 UTF-16 字符，超出部分截断。内容示例：`Clash Master · 我的机场\n香港 01\n↑ 1.2 MB/s  ↓ 3.4 MB/s`。
+- **tooltip**：Windows 限制为 127 个 UTF-16 字符，超出部分截断。内容示例：`Clash Maid · 我的机场\n香港 01\n↑ 1.2 MB/s  ↓ 3.4 MB/s`。
 - **Explorer 重启**：tray-icon 会处理 `TaskbarCreated` 消息并重新添加图标，我们不需要额外处理。
 - **不设置 `with_guid`**：Windows 会把托盘图标的 GUID 与可执行文件路径绑定，便携版移动目录或自动更新改名后，再用同一个 GUID 注册会失败。
 - 菜单重建时调用 `set_menu` 整体替换，不逐项修改。
@@ -267,7 +267,7 @@ TUN 本身由 mihomo 实现，客户端负责的是“谁来启动内核”（[0
 
 Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有 X11 窗口获得焦点时才能收到按键，等于不可用。所以检测到 Wayland 会话（GPUI 的合成器是 Wayland，或者设置了 `WAYLAND_DISPLAY`）时不注册系统热键，“全局快捷键”开关灰显，绑定只在窗口内生效（§4.1）。
 
-- **M2：命令行动作**。`clash-master --action <name>` 通过单实例通道（§6）把动作转发给正在运行的实例，然后立即退出。设置页的快捷键页面在 Wayland 下改为显示每个动作对应的命令（可以一键复制），并说明如何在桌面环境中绑定：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键 → 自定义快捷键）、Sway（`bindsym … exec clash-master --action toggle-system-proxy`）、Hyprland（`bind = …, exec, clash-master --action …`）。
+- **M2：命令行动作**。`clash-maid --action <name>` 通过单实例通道（§6）把动作转发给正在运行的实例，然后立即退出。设置页的快捷键页面在 Wayland 下改为显示每个动作对应的命令（可以一键复制），并说明如何在桌面环境中绑定：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键 → 自定义快捷键）、Sway（`bindsym … exec clash-maid --action toggle-system-proxy`）、Hyprland（`bind = …, exec, clash-maid --action …`）。
 - **M5：xdg-desktop-portal GlobalShortcuts**。使用 `ashpd 0.13`：
   1. 非沙箱程序先调用 `ashpd::register_host_app(APP_ID)`，让 portal 把本进程和 `APP_ID.desktop` 对应起来；
   2. `GlobalShortcuts::create_session()`，再用 `bind_shortcuts` 提交动作列表，按键只作为建议值（`preferred_trigger`），由系统弹窗让用户确认；
@@ -292,12 +292,12 @@ Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有
 ### 6.1 命令行
 
 ```text
-clash-master [选项] [URL]
+clash-maid [选项] [URL]
   --silent              启动时不打开主窗口（开机自启使用）
   --show                显示主窗口（没有参数时的默认行为）
   --action <NAME>       让正在运行的实例执行一个动作，例如 toggle-system-proxy
   --quit                让正在运行的实例退出
-  URL                   clash://install-config?... 或 clash-master://install-config?...
+  URL                   clash://install-config?... 或 clash-maid://install-config?...
 
 隐藏选项：
   --relaunch            重启或更新后由旧进程拉起；抢锁失败时重试最多 10 秒，而不是转发给旧实例
@@ -310,8 +310,8 @@ clash-master [选项] [URL]
 
 1. **选举**：对 `<data>/.instance.lock` 加独占锁（标准库的 `File::try_lock`），锁在进程整个生命周期内保持。锁以数据目录为单位，因此便携版和安装版可以各自运行一个实例（端口是否冲突由用户负责），同一个数据目录则绝不会被两个进程同时使用。
 2. **主实例**：删除可能残留的 socket 文件（持有锁时这样做是安全的），然后监听：
-   - Linux：运行期目录中的 `instance.sock`，与 `mihomo.sock` 位于同一个 0700 目录。默认数据目录的运行期目录是 `$XDG_RUNTIME_DIR/clash-master`，便携版和 `CLASH_MASTER_DATA_DIR` 指定的数据目录用 `<data>/run`，所以不同数据目录不会冲突；
-   - Windows：`\\.\pipe\clash-master-instance-<hash(用户 SID ‖ 数据目录)前 8 位>`，用 tokio 的命名管道创建，设置只允许当前用户访问的 DACL，并拒绝远程客户端。
+   - Linux：运行期目录中的 `instance.sock`，与 `mihomo.sock` 位于同一个 0700 目录。默认数据目录的运行期目录是 `$XDG_RUNTIME_DIR/clash-maid`，便携版和 `CLASH_MAID_DATA_DIR` 指定的数据目录用 `<data>/run`，所以不同数据目录不会冲突；
+   - Windows：`\\.\pipe\clash-maid-instance-<hash(用户 SID ‖ 数据目录)前 8 位>`，用 tokio 的命名管道创建，设置只允许当前用户访问的 DACL，并拒绝远程客户端。
 3. **第二实例**：加锁失败后连接 socket，发送一行 JSON，例如 `{"v":1,"argv":["--action","toggle-tun"]}`，等待 `{"ok":true}` 回复后以 0 退出。主实例可能正在启动、还没开始监听，所以连接失败时重试，总共 3 秒，超时以非 0 退出，并把错误写到 stderr。
    `--quit` 收到回复后还要等主实例释放锁（最多 20 秒），超时以非 0 退出。安装和卸载程序靠这一点确认文件不再被占用。数据目录不存在时说明从没运行过，直接以 0 退出，不创建目录。
 4. **主实例处理**：`--show` → `ShowWindow`；`--action` → 对应 Action；`--quit` → `Quit`；URL → deep link 流程（[05-profiles.md](05-profiles.md#6-导入入口)）。
@@ -320,31 +320,31 @@ Wayland 不允许程序自己抢占焦点。从第二实例或托盘唤起时，
 
 ### 6.3 URL scheme
 
-- `clash-master://` 始终注册。
+- `clash-maid://` 始终注册。
 - `clash://`：首次启动时，如果系统中还没有程序注册它，就注册；如果已被其他程序（例如 CVR）注册，就不抢。设置页提供“设为 clash:// 的默认处理程序”按钮。
 
 **Windows**（启动时检查并修正路径，卸载程序负责删除）：
 
 ```text
-HKCU\Software\Classes\clash-master
-    (默认)        = "URL:Clash Master"
+HKCU\Software\Classes\clash-maid
+    (默认)        = "URL:Clash Maid"
     URL Protocol  = ""
     DefaultIcon\(默认)         = "<exe>",0
     shell\open\command\(默认)  = "<exe>" "%1"
 ```
 
-**Linux**：软件包把 `.desktop` 文件安装到 `/usr/share/applications/`；AppImage 和 tar 包由设置页的“集成到桌面”写到 `~/.local/share/applications/`，然后执行 `update-desktop-database`，以及 `xdg-mime default <APP_ID>.desktop x-scheme-handler/clash-master`（需要时再加上 `clash`）。
+**Linux**：软件包把 `.desktop` 文件安装到 `/usr/share/applications/`；AppImage 和 tar 包由设置页的“集成到桌面”写到 `~/.local/share/applications/`，然后执行 `update-desktop-database`，以及 `xdg-mime default <APP_ID>.desktop x-scheme-handler/clash-maid`（需要时再加上 `clash`）。
 
 ```ini
 [Desktop Entry]
 Type=Application
-Name=Clash Master
-Exec=clash-master %u
-Icon=io.github.msojocs.clash_master
+Name=Clash Maid
+Exec=clash-maid %u
+Icon=io.github.msojocs.clash_maid
 Categories=Network;
 Terminal=false
-StartupWMClass=io.github.msojocs.clash_master
-MimeType=x-scheme-handler/clash-master;x-scheme-handler/clash;
+StartupWMClass=io.github.msojocs.clash_maid
+MimeType=x-scheme-handler/clash-maid;x-scheme-handler/clash;
 ```
 
 `StartupWMClass` 必须和窗口的 `app_id`（[06-ui.md](06-ui.md#2-窗口模型)）一致，任务栏才能把窗口和图标对应起来。
@@ -393,7 +393,7 @@ pub enum ElevationError {
 - **已经提权**：直接运行，不再弹认证（Windows 加 `CREATE_NO_WINDOW`）。
 - **Windows**：`ShellExecuteExW`，`lpVerb = "runas"`，`fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`，`nShow = SW_HIDE`，然后等待进程句柄并取退出码。在阻塞线程上调用，调用前初始化 COM。返回 `ERROR_CANCELLED`（1223）时为 `Cancelled`。参数按 `CommandLineToArgvW` 的规则加引号。runas 拿不到子进程的输出，失败时只能报告退出码。
 - **Linux**：`pkexec <program> <args>`（程序用绝对路径），stderr 一并收集。退出码 126 表示用户关闭了认证对话框（`Cancelled`）；127 表示未授权或认证失败，这时再看 stderr 中是否有 “No authentication agent”，有就返回 `NoAgent`。系统里没有 `pkexec` 时也返回 `NoAgent`。sudo 命令里的每个词按 POSIX shell 规则加单引号。
-- **polkit 策略**：deb/rpm 包安装 `/usr/share/polkit-1/actions/<APP_ID>.policy`，为 `/usr/lib/clash-master/clash-master-service` 设置 `org.freedesktop.policykit.exec.path`，并要求 `auth_admin`（不缓存）。这样认证对话框显示的是“Clash Master 需要管理 TUN 服务”，而不是 pkexec 的通用文案。AppImage 和 tar 包没有这个文件，只能显示通用文案。
+- **polkit 策略**：deb/rpm 包安装 `/usr/share/polkit-1/actions/<APP_ID>.policy`，为 `/usr/lib/clash-maid/clash-maid-service` 设置 `org.freedesktop.policykit.exec.path`，并要求 `auth_admin`（不缓存）。这样认证对话框显示的是“Clash Maid 需要管理 TUN 服务”，而不是 pkexec 的通用文案。AppImage 和 tar 包没有这个文件，只能显示通用文案。
 - 主程序以 root 身份启动时（Linux），给出警告：Wayland 下基本无法显示，数据也会写到 `/root` 中。
 
 ### 7.3 UWP 回环豁免（Windows，P2）
@@ -518,7 +518,7 @@ M4 只实现了检查与提示（§9.2）：读取清单，有新版本时提示
   "notes": "## 新功能\n- ...",
   "service_protocol": 1,
   "artifacts": {
-    "windows-x86_64-setup":    { "url": "https://…/clash-master_0.3.0_x64-setup.exe", "sha256": "…", "size": 21345678 },
+    "windows-x86_64-setup":    { "url": "https://…/clash-maid_0.3.0_x64-setup.exe", "sha256": "…", "size": 21345678 },
     "windows-x86_64-portable": { "url": "…", "sha256": "…", "size": 0 },
     "linux-x86_64-appimage":   { "url": "…", "sha256": "…", "size": 0 },
     "linux-x86_64-deb":        { "url": "…", "sha256": "…", "size": 0 },
@@ -529,7 +529,7 @@ M4 只实现了检查与提示（§9.2）：读取清单，有新版本时提示
 ```
 
 - **验证**（M5）：用 `minisign-verify` 校验签名。程序内置两把公钥（主钥和备用钥），任意一把验证通过即可，便于轮换密钥。下载的安装包按清单中的 `sha256` 校验，清单本身已经签过名，所以安装包不需要单独签名。原地更新必须先通过签名校验。
-- **M4 读取的字段**：清单还没有校验，只读取 `version`、`pub_date`、`notes`（超过 32 KiB 截断）和 `service_protocol`，其余字段忽略。链接总是本项目的发布页 `https://github.com/msojocs/clash-master/releases/tag/v<version>`，`version` 会拼进链接，所以必须是语义化版本（可以带 `v` 前缀）。
+- **M4 读取的字段**：清单还没有校验，只读取 `version`、`pub_date`、`notes`（超过 32 KiB 截断）和 `service_protocol`，其余字段忽略。链接总是本项目的发布页 `https://github.com/msojocs/clash-maid/releases/tag/v<version>`，`version` 会拼进链接，所以必须是语义化版本（可以带 `v` 前缀）。
 - **拒绝降级**：`version` 必须大于当前版本，防止重放旧清单。按语义化版本的优先级比较：预发布版本早于同号的正式版，构建元数据不参与比较。
 - **地址**：稳定版使用 GitHub Releases 的 `releases/latest/download/latest.json`；Alpha 版使用固定 tag `updater-alpha` 下的同名文件。发布稳定版时也更新 `updater-alpha` 下的清单，让 Alpha 渠道的用户收到更新的正式版。两个渠道的版本都发布在 `v<version>` tag 下。当前版本是预发布版本（如 `0.1.0-beta.1`）时，不论设置都读取 Alpha 渠道的清单：稳定版的清单收不到下一个预发布版本，在第一个正式版发布之前也不存在。清单限制为 256 KiB。
 - **下载策略**：与订阅相同的策略回退（[05-profiles.md](05-profiles.md#41-请求)），但内核在运行时先走内核代理（有些网络直连 GitHub 很慢），之后是直连和系统代理。
@@ -549,7 +549,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 | 安装方式 | 更新方式 |
 | --- | --- |
 | NSIS 安装包 | 下载 setup.exe 并校验 → 走完整的 `Quit` 流程（恢复系统代理、停止内核）→ 以 `/S` 静默运行安装程序。安装程序完成后用 `--relaunch` 重新启动应用 |
-| Windows 便携版 | 下载 zip → 解压到 `<exe 目录>/.update/` → 把正在运行的 exe 重命名为 `clash-master.exe.old`（Windows 允许重命名运行中的 exe）→ 移入新文件 → `Quit` → 以 `--relaunch` 启动新版本 |
+| Windows 便携版 | 下载 zip → 解压到 `<exe 目录>/.update/` → 把正在运行的 exe 重命名为 `clash-maid.exe.old`（Windows 允许重命名运行中的 exe）→ 移入新文件 → `Quit` → 以 `--relaunch` 启动新版本 |
 | AppImage | 把新文件下载到 `$APPIMAGE` 所在目录的临时文件 → `chmod +x` → `rename` 覆盖 `$APPIMAGE`（当前进程已经挂载了旧文件，不受影响）→ `Quit` → `--relaunch` |
 | tar 包 | 与便携版相同。Linux 上重命名正在运行的可执行文件是安全的 |
 | deb / rpm | 下载安装包 → 通知用户 → 用 `xdg-open` 交给系统的软件中心安装，同时给出 `sudo apt install ./…deb` 或 `sudo dnf install ./…rpm` 命令。不自己调用 pkexec 安装 |
@@ -565,13 +565,13 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
-| Windows x64（arm64 后续） | `clash-master_<ver>_x64-setup.exe` | NSIS。按当前用户安装到 `%LOCALAPPDATA%\Programs\clash-master`，不需要管理员权限。“为所有用户安装”和在安装程序中勾选“安装 TUN 服务”暂不提供，TUN 服务在应用中安装（[03-service.md](03-service.md#7-安装升级卸载)） |
-| | `clash-master_<ver>_x64-portable.zip` | 解压后是一个 `clash-master/` 目录，带 `.portable` 标记，数据放在其中的 `data/` 下（[04-config.md](04-config.md#1-数据目录)） |
+| Windows x64（arm64 后续） | `clash-maid_<ver>_x64-setup.exe` | NSIS。按当前用户安装到 `%LOCALAPPDATA%\Programs\clash-maid`，不需要管理员权限。“为所有用户安装”和在安装程序中勾选“安装 TUN 服务”暂不提供，TUN 服务在应用中安装（[03-service.md](03-service.md#7-安装升级卸载)） |
+| | `clash-maid_<ver>_x64-portable.zip` | 解压后是一个 `clash-maid/` 目录，带 `.portable` 标记，数据放在其中的 `data/` 下（[04-config.md](04-config.md#1-数据目录)） |
 | Linux x64 / arm64 | `.deb` | Debian 12+、Ubuntu 22.04+ |
 | | `.rpm` | Fedora、openSUSE Tumbleweed |
 | | `.AppImage` | 通用 |
 | | `.tar.gz` | 通用，适合手工安装 |
-| | AUR `clash-master-bin` | 提供 PKGBUILD，由社区维护 |
+| | AUR `clash-maid-bin` | 提供 PKGBUILD，由社区维护 |
 
 ### 10.2 Windows
 
@@ -579,16 +579,16 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 - **在 Windows 上构建**：GPUI 的 release 构建用 Windows SDK 的 `fxc` 预编译着色器，从 Linux 交叉编译时没有这一步，构建会失败。本地测试时可以设置 `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`，改为运行时编译着色器，这样的包不能发布。
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。
-- **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-master.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Master”），由 `crates/app/build.rs` 用 `cg_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
-- **安装程序**：脚本是 `packaging/windows/clash-master.nsi`。`bundle` 按安装后的布局准备好文件，生成图标和完成页的图片，传入版本等参数调用 makensis。界面有英语和简体中文，按系统界面语言选择。页面依次是组件（程序、桌面快捷方式）、安装位置（升级时跳过，沿用原来的位置）、安装和完成（可以勾选启动程序）；升级时，用户删掉的桌面快捷方式不再建回来。卸载信息写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<APP_ID>`。安装和卸载都支持 `/S` 静默运行。
+- **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-maid.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Maid”），由 `crates/app/build.rs` 用 `cg_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
+- **安装程序**：脚本是 `packaging/windows/clash-maid.nsi`。`bundle` 按安装后的布局准备好文件，生成图标和完成页的图片，传入版本等参数调用 makensis。界面有英语和简体中文，按系统界面语言选择。页面依次是组件（程序、桌面快捷方式）、安装位置（升级时跳过，沿用原来的位置）、安装和完成（可以勾选启动程序）；升级时，用户删掉的桌面快捷方式不再建回来。卸载信息写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<APP_ID>`。安装和卸载都支持 `/S` 静默运行。
 - 开始菜单和桌面快捷方式通过 `IPropertyStore` 设置 `System.AppUserModel.ID = APP_ID`（§7.1）。
-- 安装和卸载之前先执行 `clash-master.exe --quit`，它等主实例退出后才返回；然后检查程序、服务程序和内核文件是否仍被占用，每 0.5 秒一次，10 秒后提示用户从托盘退出程序再重试（静默运行时直接放弃，退出码为 2）。
+- 安装和卸载之前先执行 `clash-maid.exe --quit`，它等主实例退出后才返回；然后检查程序、服务程序和内核文件是否仍被占用，每 0.5 秒一次，10 秒后提示用户从托盘退出程序再重试（静默运行时直接放弃，退出码为 2）。
 - **卸载**：
-  - 装了 TUN 服务时询问是否一并卸载，同意后以 `runas` 运行安装目录中的 `clash-master-service.exe uninstall`（需要 UAC）；静默卸载时保留服务。没有卸载掉时给出手动卸载的命令。
-  - 删除开机自启的 `Run` 值和 `StartupApproved` 记录、`clash-master` 和 `clash` 两个 URL scheme，都只在它们指向本次安装时删除；删除 AUMID 注册表项。
+  - 装了 TUN 服务时询问是否一并卸载，同意后以 `runas` 运行安装目录中的 `clash-maid-service.exe uninstall`（需要 UAC）；静默卸载时保留服务。没有卸载掉时给出手动卸载的命令。
+  - 删除开机自启的 `Run` 值和 `StartupApproved` 记录、`clash-maid` 和 `clash` 两个 URL scheme，都只在它们指向本次安装时删除；删除 AUMID 注册表项。
   - 只逐个删除安装的文件，安装目录中别的文件保留。
-  - 数据目录 `%APPDATA%\clash-master` 是否删除由用户在卸载程序的组件页中选择，默认保留；`CLASH_MASTER_DATA_DIR` 指定的目录和便携版的数据不删除。
-- **便携版**：zip 解压后是一个 `clash-master/` 目录，其中有程序、服务程序、`cores/`、`install-kind`、`.portable` 标记、空的 `data/` 目录和许可证文件。zip 由 `bundle` 自己写出，不依赖外部工具。
+  - 数据目录 `%APPDATA%\clash-maid` 是否删除由用户在卸载程序的组件页中选择，默认保留；`CLASH_MAID_DATA_DIR` 指定的目录和便携版的数据不删除。
+- **便携版**：zip 解压后是一个 `clash-maid/` 目录，其中有程序、服务程序、`cores/`、`install-kind`、`.portable` 标记、空的 `data/` 目录和许可证文件。zip 由 `bundle` 自己写出，不依赖外部工具。
 - Windows 上附带的文本文件加 `.txt` 后缀：`LICENSE.txt`、`LICENSE.mihomo.txt`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE.txt`。
 - 不做 Authenticode 代码签名。因此首次运行安装包时，SmartScreen 会提示“Windows 已保护你的电脑”，需要点“更多信息 → 仍要运行”；安装服务时，UAC 对话框中的发布者显示为“未知”。发布说明和安装文档中写明这两处提示，发布页同时列出每个产物的 sha256。
 
@@ -596,26 +596,26 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 - **构建基线**：在 Ubuntu 22.04 容器中构建，glibc 基线为 2.35。Debian 12、Ubuntu 22.04 及更新的发行版都可以运行；RHEL 9（glibc 2.34）不支持。
 - **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader、EGL 和 Wayland 的库，它们不会被自动识别，需要在包元数据中手工声明；deb 中是 `libvulkan1, libegl1, libwayland-client0, libwayland-egl1`，rpm 中按 soname 写成 `libvulkan.so.1()(64bit)` 等，不依赖各发行版的包名。deb 另外推荐（Recommends）`pkexec | policykit-1`（安装服务时提权）和 `xdg-utils`（打开网页、登记 URL scheme），rpm 推荐 `polkit` 和 `xdg-utils`。
-- **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-master`）：
+- **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-maid`）：
 
 ```text
-/usr/bin/clash-master
-/usr/lib/clash-master/clash-master-service
-/usr/lib/clash-master/cores/{mihomo,mihomo-alpha}
-/usr/lib/clash-master/install-kind
-/usr/lib/systemd/system/clash-master-service.service   # 默认不启用（03-service.md §7）
-/usr/share/applications/io.github.msojocs.clash_master.desktop
-/usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_master.{png,svg}
-/usr/share/metainfo/io.github.msojocs.clash_master.metainfo.xml
-/usr/share/polkit-1/actions/io.github.msojocs.clash_master.policy
-/usr/share/doc/clash-master/{copyright,THIRD-PARTY-LICENSES.txt.gz}             # deb
-/usr/share/licenses/clash-master/{LICENSE,LICENSE.mihomo,THIRD-PARTY-LICENSES.txt,NOTICE}   # rpm
+/usr/bin/clash-maid
+/usr/lib/clash-maid/clash-maid-service
+/usr/lib/clash-maid/cores/{mihomo,mihomo-alpha}
+/usr/lib/clash-maid/install-kind
+/usr/lib/systemd/system/clash-maid-service.service   # 默认不启用（03-service.md §7）
+/usr/share/applications/io.github.msojocs.clash_maid.desktop
+/usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_maid.{png,svg}
+/usr/share/metainfo/io.github.msojocs.clash_maid.metainfo.xml
+/usr/share/polkit-1/actions/io.github.msojocs.clash_maid.policy
+/usr/share/doc/clash-maid/{copyright,THIRD-PARTY-LICENSES.txt.gz}             # deb
+/usr/share/licenses/clash-maid/{LICENSE,LICENSE.mihomo,THIRD-PARTY-LICENSES.txt,NOTICE}   # rpm
 ```
 
-- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-master-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。rpm 中对应 `%post`、`%postun`（都是 `daemon-reload`）和 `%preun`（参数为 `0` 时才卸载服务）。
-- **rpm**：spec 模板是 `packaging/linux/rpm/clash-master.spec.in`，`bundle` 填入版本和文件清单后交给 `rpmbuild` 打包已经构建好的文件，不从源码构建，也不生成 debuginfo 包（release 构建已去掉调试信息）。`Release` 固定为 `1`，不带发行版后缀，同一个包用于各发行版；只拥有 `/usr/lib/clash-master` 等自己的目录，`hicolor` 等目录属于系统的包。载荷用 zstd 压缩，需要 rpm 4.14 以上。设置了 `SOURCE_DATE_EPOCH` 时，用它作为构建时间和文件时间的上限。
-- **tar.gz**：解压后是一个 `clash-master/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
-- **AppImage**：使用静态链接的新版 type2 runtime（版本和各架构的 sha256 记录在 `packaging/linux/appimage-runtime.json`），不依赖宿主的 libfuse2，但仍需要 FUSE（`fusermount3` 或 `fusermount`）；没有 FUSE 的环境可以用 `--appimage-extract-and-run` 运行。文件系统是 zstd 压缩的 squashfs，布局与软件包相同（`usr/bin/clash-master` 加 `usr/lib/clash-master/`），根目录的 `AppRun` 是指向 `usr/bin/clash-master` 的符号链接，另有桌面文件和图标。程序根据 runtime 设置的 `APPIMAGE`、`APPDIR` 环境变量认出自己运行在 AppImage 中。内含 mihomo 和服务二进制，不含 polkit 策略；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-master-service/`。runtime 的许可证（MIT，另列出静态链接的库）放在 `usr/share/doc/clash-master/LICENSE.appimage-runtime`。
+- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-maid-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。rpm 中对应 `%post`、`%postun`（都是 `daemon-reload`）和 `%preun`（参数为 `0` 时才卸载服务）。
+- **rpm**：spec 模板是 `packaging/linux/rpm/clash-maid.spec.in`，`bundle` 填入版本和文件清单后交给 `rpmbuild` 打包已经构建好的文件，不从源码构建，也不生成 debuginfo 包（release 构建已去掉调试信息）。`Release` 固定为 `1`，不带发行版后缀，同一个包用于各发行版；只拥有 `/usr/lib/clash-maid` 等自己的目录，`hicolor` 等目录属于系统的包。载荷用 zstd 压缩，需要 rpm 4.14 以上。设置了 `SOURCE_DATE_EPOCH` 时，用它作为构建时间和文件时间的上限。
+- **tar.gz**：解压后是一个 `clash-maid/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
+- **AppImage**：使用静态链接的新版 type2 runtime（版本和各架构的 sha256 记录在 `packaging/linux/appimage-runtime.json`），不依赖宿主的 libfuse2，但仍需要 FUSE（`fusermount3` 或 `fusermount`）；没有 FUSE 的环境可以用 `--appimage-extract-and-run` 运行。文件系统是 zstd 压缩的 squashfs，布局与软件包相同（`usr/bin/clash-maid` 加 `usr/lib/clash-maid/`），根目录的 `AppRun` 是指向 `usr/bin/clash-maid` 的符号链接，另有桌面文件和图标。程序根据 runtime 设置的 `APPIMAGE`、`APPDIR` 环境变量认出自己运行在 AppImage 中。内含 mihomo 和服务二进制，不含 polkit 策略；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-maid-service/`。runtime 的许可证（MIT，另列出静态链接的库）放在 `usr/share/doc/clash-maid/LICENSE.appimage-runtime`。
 - **渲染**：GPUI 在 Linux 上通过 wgpu 渲染，优先 Vulkan，不可用时回退到 GL/GLES；它可能跳过软件渲染的适配器。多显卡机器可以用环境变量 `ZED_DEVICE_ID` 指定显卡。虚拟机、只有 llvmpipe 的环境、NVIDIA 闭源驱动、X11 和 Wayland 的组合，需要在 M0 实测（[08-roadmap.md](08-roadmap.md)）。找不到可用的图形适配器时，把错误写到 stderr 和日志，并尽量通过 D-Bus 发一条通知，而不是静默退出。
 - Flatpak 和 Snap 不支持（[01-overview.md](01-overview.md#22-非目标)）。
 
@@ -624,6 +624,6 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 | 命令 | 作用 |
 | --- | --- |
 | `cargo xtask fetch-core` | 下载内置的 mihomo，默认放到 `target/cores/`（开发构建也在这里查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC。geo 数据不随安装包分发，由应用在本机下载（[02-core.md](02-core.md#101-geo-数据)） |
-| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，nsis 和 zip 用于 Windows 目标，其余用于 Linux 目标。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`、`clash-master-<ver>-1.x86_64.rpm`（这两种包的预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`、`clash-master_<ver>_x86_64.AppImage`、`clash-master_<ver>_x64-setup.exe` 和 `clash-master_<ver>_x64-portable.zip`；设置了 `SOURCE_DATE_EPOCH` 时，用它作为包内文件的时间。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库；打 rpm 需要 `rpmbuild`（Debian/Ubuntu 上在 `rpm` 包里）；打 AppImage 需要 `mksquashfs`（squashfs-tools，支持 zstd），runtime 下载到 `target/downloads/` 并按记录的 sha256 校验；打 NSIS 安装包需要 makensis 3（CI 中固定为 3.13），依次查找环境变量 `MAKENSIS`、`%ProgramFiles(x86)%\NSIS` 和 PATH |
+| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，nsis 和 zip 用于 Windows 目标，其余用于 Linux 目标。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-maid_<ver>_amd64.deb`、`clash-maid-<ver>-1.x86_64.rpm`（这两种包的预发布版本号中的 `-` 换成 `~`）、`clash-maid_<ver>_linux-x86_64.tar.gz`、`clash-maid_<ver>_x86_64.AppImage`、`clash-maid_<ver>_x64-setup.exe` 和 `clash-maid_<ver>_x64-portable.zip`；设置了 `SOURCE_DATE_EPOCH` 时，用它作为包内文件的时间。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库；打 rpm 需要 `rpmbuild`（Debian/Ubuntu 上在 `rpm` 包里）；打 AppImage 需要 `mksquashfs`（squashfs-tools，支持 zstd），runtime 下载到 `target/downloads/` 并按记录的 sha256 校验；打 NSIS 安装包需要 makensis 3（CI 中固定为 3.13），依次查找环境变量 `MAKENSIS`、`%ProgramFiles(x86)%\NSIS` 和 PATH |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest [--notes <file>] [--dir <dir>] [--out <file>]` | 汇总产物目录（默认 `target/bundle/`）中本版本各平台产物的 sha256 和大小，生成 `latest.json`（§9.1）；`--notes` 是 Markdown 格式的更新说明，`pub_date` 取 `SOURCE_DATE_EPOCH`，没有设置时取当前时间。下载地址用 GitHub 保存附件时的文件名（字母、数字和 `._+-` 以外的字符换成 `.`，例如预发布 deb、rpm 版本号中的 `~`），产物目录中的文件用原名或这个名字都可以。用 CI 中的私钥签名在 M5 实现 |

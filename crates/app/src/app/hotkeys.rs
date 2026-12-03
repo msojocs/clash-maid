@@ -596,8 +596,8 @@ mod tests {
 
     #[test]
     fn action_commands() {
-        let command = action_command(Path::new("/usr/bin/clash-master"), Command::ToggleTun);
-        assert_eq!(command, "/usr/bin/clash-master --action toggle-tun");
+        let command = action_command(Path::new("/usr/bin/clash-maid"), Command::ToggleTun);
+        assert_eq!(command, "/usr/bin/clash-maid --action toggle-tun");
         let command = action_command(Path::new("/home/a b/clash.AppImage"), Command::Quit);
         assert_eq!(command, "\"/home/a b/clash.AppImage\" --action quit");
     }

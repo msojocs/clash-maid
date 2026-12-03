@@ -89,13 +89,13 @@ impl Install {
     }
 }
 
-/// Linux 软件包（以及 AppImage 内部）的布局是 `<prefix>/bin/clash-master` 加 `<prefix>/lib/clash-master/`；
+/// Linux 软件包（以及 AppImage 内部）的布局是 `<prefix>/bin/clash-maid` 加 `<prefix>/lib/clash-maid/`；
 /// 其他情况下就是可执行文件所在的目录
 fn install_dir(exe_dir: &Path) -> PathBuf {
     if exe_dir.file_name().is_some_and(|n| n == "bin")
         && let Some(prefix) = exe_dir.parent()
     {
-        let lib = prefix.join("lib").join("clash-master");
+        let lib = prefix.join("lib").join("clash-maid");
         if lib.is_dir() {
             return lib;
         }
@@ -127,11 +127,11 @@ mod tests {
     fn package_layout() {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path().join("usr");
-        let lib = prefix.join("lib").join("clash-master");
+        let lib = prefix.join("lib").join("clash-maid");
         fs::create_dir_all(prefix.join("bin")).unwrap();
         fs::create_dir_all(&lib).unwrap();
         fs::write(lib.join(INSTALL_KIND_FILE), "deb\n").unwrap();
-        let exe = prefix.join("bin").join("clash-master");
+        let exe = prefix.join("bin").join("clash-maid");
 
         let install = Install::detect_from(&exe, None, None);
         assert_eq!(install.kind, InstallKind::Deb);
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn portable_layout() {
         let tmp = tempfile::tempdir().unwrap();
-        let exe = tmp.path().join("clash-master.exe");
+        let exe = tmp.path().join("clash-maid.exe");
         fs::write(tmp.path().join(INSTALL_KIND_FILE), "portable").unwrap();
         let install = Install::detect_from(&exe, None, None);
         assert_eq!(install.kind, InstallKind::Portable);
@@ -156,17 +156,17 @@ mod tests {
     #[test]
     fn appimage_needs_both_variables() {
         let mount = Path::new("/tmp/.mount_abc");
-        let exe = mount.join("usr/bin/clash-master");
-        let image = Some(OsString::from("/home/u/Apps/clash-master.AppImage"));
+        let exe = mount.join("usr/bin/clash-maid");
+        let image = Some(OsString::from("/home/u/Apps/clash-maid.AppImage"));
 
         let install = Install::detect_from(&exe, image.clone(), Some(mount.into()));
         assert_eq!(install.kind, InstallKind::AppImage);
-        assert_eq!(install.launcher, Path::new("/home/u/Apps/clash-master.AppImage"));
+        assert_eq!(install.launcher, Path::new("/home/u/Apps/clash-maid.AppImage"));
         assert_eq!(install.exe, exe);
 
         // 从别的 AppImage 启动，继承了它的变量
-        let install = Install::detect_from(Path::new("/opt/clash-master/clash-master"), image, Some(mount.into()));
+        let install = Install::detect_from(Path::new("/opt/clash-maid/clash-maid"), image, Some(mount.into()));
         assert_eq!(install.kind, InstallKind::Unknown);
-        assert_eq!(install.launcher, Path::new("/opt/clash-master/clash-master"));
+        assert_eq!(install.launcher, Path::new("/opt/clash-maid/clash-maid"));
     }
 }

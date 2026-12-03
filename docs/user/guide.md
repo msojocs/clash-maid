@@ -1,6 +1,6 @@
 # 使用指南
 
-本文按第一次使用的顺序介绍 Clash Master 的主要功能。安装方法见[安装与卸载](install.md)，遇到问题先看[常见问题](faq.md)。
+本文按第一次使用的顺序介绍 Clash Maid 的主要功能。安装方法见[安装与卸载](install.md)，遇到问题先看[常见问题](faq.md)。
 
 ## 第一次启动
 
@@ -16,8 +16,8 @@
 
 - 把订阅链接粘贴到“订阅链接”输入框，点击“导入”；或者点击“从剪贴板粘贴”。
 - 点击“导入文件”，或者把 `.yaml` / `.yml` 文件拖进窗口，导入本地配置；“新建本地”创建一个空的本地配置。
-- 机场网页上的“一键导入”链接也可以用：`clash://install-config?url=<订阅地址>&name=<名称>` 或 `clash-master://install-config?…`。
-  - Windows 上应用每次启动时登记这两种链接；如果 `clash://` 已经被别的客户端占用，只登记 `clash-master://`，不和它抢。
+- 机场网页上的“一键导入”链接也可以用：`clash://install-config?url=<订阅地址>&name=<名称>` 或 `clash-maid://install-config?…`。
+  - Windows 上应用每次启动时登记这两种链接；如果 `clash://` 已经被别的客户端占用，只登记 `clash-maid://`，不和它抢。
   - Linux 上 deb、rpm 安装的桌面文件已经声明了这两种链接；AppImage 和 tar.gz 要先在“设置 → 常规 → 桌面 → 集成到桌面”中点击“集成”，之后同样只在 `clash://` 没有被占用时登记它。
 
 订阅的细节：
@@ -25,7 +25,7 @@
 - 点击订阅卡片切换当前订阅，切换后立即生效。
 - 默认按服务器建议的间隔自动更新，服务器没有给出时每 1440 分钟（一天）更新一次；在订阅的信息对话框中修改，`0` 表示不定时更新。
 - 下载时依次尝试直连、经内核代理、经系统代理，前一种失败才用下一种；超时 20 秒。
-- 默认的 User-Agent 是 `clash-master/v<版本> (mihomo; clash.meta)`。如果机场只接受特定客户端，可以在订阅的信息中修改。
+- 默认的 User-Agent 是 `clash-maid/v<版本> (mihomo; clash.meta)`。如果机场只接受特定客户端，可以在订阅的信息中修改。
 - 证书有问题的订阅可以打开“跳过证书校验”，但这样做不安全，只在确认地址可信时使用。
 
 ### 增强
@@ -61,12 +61,12 @@
 
 ## TUN 模式
 
-TUN 模式创建一块虚拟网卡，接管所有程序的流量，包括不遵循系统代理的程序。它需要管理员（root）权限，所以由一个系统服务 `clash-master-service` 以特权启动内核。服务只负责启动和停止内核，并且只运行安装时登记过的内核文件。
+TUN 模式创建一块虚拟网卡，接管所有程序的流量，包括不遵循系统代理的程序。它需要管理员（root）权限，所以由一个系统服务 `clash-maid-service` 以特权启动内核。服务只负责启动和停止内核，并且只运行安装时登记过的内核文件。
 
 **安装服务**：在“设置 → TUN → 系统服务”中点击“安装服务”，或者直接打开“TUN 模式”，按提示安装。
 
-- Windows：弹出用户账户控制（UAC）对话框。程序没有代码签名，对话框中的发布者显示为“未知”。服务程序会被复制到 `C:\Program Files\clash-master-service\`。
-- Linux：通过 `pkexec` 弹出系统的认证对话框。没有图形认证程序（polkit 认证代理）时，应用会显示一条 `sudo` 命令，复制到终端中运行，完成后点击“重新检查”。AppImage 和 tar.gz 会把服务程序复制到 `/usr/local/lib/clash-master-service/`；deb、rpm 直接使用软件包中的程序。
+- Windows：弹出用户账户控制（UAC）对话框。程序没有代码签名，对话框中的发布者显示为“未知”。服务程序会被复制到 `C:\Program Files\clash-maid-service\`。
+- Linux：通过 `pkexec` 弹出系统的认证对话框。没有图形认证程序（polkit 认证代理）时，应用会显示一条 `sudo` 命令，复制到终端中运行，完成后点击“重新检查”。AppImage 和 tar.gz 会把服务程序复制到 `/usr/local/lib/clash-maid-service/`；deb、rpm 直接使用软件包中的程序。
 
 服务安装好后，内核自动交给服务运行，之后打开 TUN 模式不再需要输入密码。
 
@@ -98,7 +98,7 @@ TUN 的参数在“设置 → TUN”中：协议栈（默认 Mixed）、网卡�
 
 全局快捷键在“设置 → 快捷键”中设置，默认都没有设置。可以绑定的操作有：显示或隐藏窗口、关闭窗口、切换系统代理、切换 TUN 模式、规则模式、全局模式、直连模式、重新读取设置、重启内核、更新当前订阅、更新全部订阅、关闭全部连接、复制代理环境变量、退出。快捷键需要和 `Ctrl`、`Alt` 或 `Super` 一起按，`F13`–`F24` 可以单独使用。
 
-Wayland 不允许应用注册全局快捷键，在 Wayland 会话中这些快捷键只在窗口内有效。设置页会给出对应的命令（`clash-master --action <名称>`），可以在 GNOME、KDE、Sway、Hyprland 等桌面的快捷键设置中绑定这条命令。
+Wayland 不允许应用注册全局快捷键，在 Wayland 会话中这些快捷键只在窗口内有效。设置页会给出对应的命令（`clash-maid --action <名称>`），可以在 GNOME、KDE、Sway、Hyprland 等桌面的快捷键设置中绑定这条命令。
 
 ## 设置一览
 
@@ -116,7 +116,7 @@ Wayland 不允许应用注册全局快捷键，在 Wayland 会话中这些快捷
 | 高级 | 延迟测试、切换节点后断开旧连接、内置修正、应用日志级别；打开数据目录和日志目录、导出诊断信息、重新读取设置、从 Clash Verge Rev 导入、重置设置 |
 | 关于 | 版本、检查更新、许可证和第三方许可证、源代码、Geo 数据的来源 |
 
-- **开机自启**：Windows 写入当前用户的 `Run` 注册表项，Linux 写入 `~/.config/autostart/io.github.msojocs.clash_master.desktop`，都以 `--silent` 启动，即只显示托盘图标。静默启动时如果 10 秒内托盘图标没有出现（例如桌面没有托盘），仍然会打开窗口。
+- **开机自启**：Windows 写入当前用户的 `Run` 注册表项，Linux 写入 `~/.config/autostart/io.github.msojocs.clash_maid.desktop`，都以 `--silent` 启动，即只显示托盘图标。静默启动时如果 10 秒内托盘图标没有出现（例如桌面没有托盘），仍然会打开窗口。
 - **重置设置**只恢复应用设置的默认值，订阅、端口号和 DNS 覆写的内容不受影响。
 - 内核更新从 [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) 的发布页下载，保存在数据目录的 `cores/` 中；新版应用内置的内核更新时，自动改用内置的。
 
@@ -145,7 +145,7 @@ Wayland 不允许应用注册全局快捷键，在 Wayland 会话中这些快捷
 ## 命令行
 
 ```text
-clash-master [选项] [链接]
+clash-maid [选项] [链接]
 ```
 
 | 选项 | 作用 |
@@ -157,7 +157,7 @@ clash-master [选项] [链接]
 | `-h`、`--help` | 显示帮助 |
 | `-V`、`--version` | 显示版本 |
 
-不带选项的参数当作导入链接处理，例如 `clash-master "clash://install-config?url=…"`。应用已经在运行时，这些参数交给正在运行的实例处理，新进程随即退出。
+不带选项的参数当作导入链接处理，例如 `clash-maid "clash://install-config?url=…"`。应用已经在运行时，这些参数交给正在运行的实例处理，新进程随即退出。
 
 `--action` 可用的名称：`quit`、`show-window`、`toggle-window`、`close-main-window`、`toggle-system-proxy`、`toggle-tun`、`resume-sysproxy-guard`、`install-service`、`take-over-service`、`mode-rule`、`mode-global`、`mode-direct`、`restart-core`、`reload-config`、`update-current-profile`、`update-all-profiles`、`close-all-connections`、`copy-proxy-env`、`go-home`、`go-proxies`、`go-profiles`、`go-connections`、`go-rules`、`go-logs`、`go-tests`、`open-settings`。
 
@@ -165,6 +165,6 @@ clash-master [选项] [链接]
 
 | 变量 | 作用 |
 | --- | --- |
-| `CLASH_MASTER_DATA_DIR` | 使用指定的数据目录 |
-| `CLASH_MASTER_LOG` | 应用日志的过滤规则，格式与 `RUST_LOG` 相同（例如 `debug`、`cg_core=trace`），优先于设置中的日志级别 |
+| `CLASH_MAID_DATA_DIR` | 使用指定的数据目录 |
+| `CLASH_MAID_LOG` | 应用日志的过滤规则，格式与 `RUST_LOG` 相同（例如 `debug`、`cg_core=trace`），优先于设置中的日志级别 |
 | `ZED_DEVICE_ID` | Linux 多显卡时指定用于渲染的显卡（GPUI 读取） |

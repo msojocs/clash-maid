@@ -104,8 +104,8 @@ mod systemd {
 
     use super::*;
 
-    const UNIT_NAME: &str = "clash-master-service.service";
-    const UNIT_TEMPLATE: &str = include_str!("../dist/clash-master-service.service.in");
+    const UNIT_NAME: &str = "clash-maid-service.service";
+    const UNIT_TEMPLATE: &str = include_str!("../dist/clash-maid-service.service.in");
 
     /// 服务二进制和 unit 的位置
     #[derive(Debug)]
@@ -126,7 +126,7 @@ mod systemd {
         pub fn system(exe: PathBuf) -> Self {
             Self {
                 exe,
-                package_binary: PathBuf::from("/usr/lib/clash-master").join(BINARY_NAME),
+                package_binary: PathBuf::from("/usr/lib/clash-maid").join(BINARY_NAME),
                 package_unit: Path::new("/usr/lib/systemd/system").join(UNIT_NAME),
                 program: Path::new("/usr/local/lib").join(crate::layout::SERVICE_NAME),
                 unit: Path::new("/etc/systemd/system").join(UNIT_NAME),
@@ -265,8 +265,8 @@ mod systemd {
                 target.skipped.as_deref().unwrap(),
                 [
                     "systemctl daemon-reload",
-                    "systemctl enable clash-master-service.service",
-                    "systemctl restart clash-master-service.service"
+                    "systemctl enable clash-maid-service.service",
+                    "systemctl restart clash-maid-service.service"
                 ]
             );
             assert!(AllowedUsers::load(&layout.allowed_users()).unwrap().contains(&UserId::parse("1000").unwrap()));
@@ -293,7 +293,7 @@ mod systemd {
             uninstall(&layout, &mut target).await.unwrap();
             assert_eq!(
                 target.skipped.as_deref().unwrap(),
-                ["systemctl disable --now clash-master-service.service", "systemctl daemon-reload"]
+                ["systemctl disable --now clash-maid-service.service", "systemctl daemon-reload"]
             );
             for path in [&target.unit, &target.program, &layout.state, &layout.cores, &layout.logs] {
                 assert!(!path.exists(), "{}", path.display());
@@ -326,15 +326,15 @@ mod systemd {
 
             target.skipped = Some(Vec::new());
             uninstall(&layout, &mut target).await.unwrap();
-            assert_eq!(target.skipped.as_deref().unwrap(), ["systemctl disable --now clash-master-service.service"]);
+            assert_eq!(target.skipped.as_deref().unwrap(), ["systemctl disable --now clash-maid-service.service"]);
             assert!(target.package_binary.exists() && target.package_unit.exists());
             assert!(!layout.state.exists());
         }
 
         #[test]
         fn writes_the_unit() {
-            let text = unit(Path::new("/usr/lib/clash-master/clash-master-service")).unwrap();
-            assert!(text.contains("\nExecStart=/usr/lib/clash-master/clash-master-service run\n"));
+            let text = unit(Path::new("/usr/lib/clash-maid/clash-maid-service")).unwrap();
+            assert!(text.contains("\nExecStart=/usr/lib/clash-maid/clash-maid-service run\n"));
             assert!(!text.contains("@BINARY@"));
             for path in ["relative/x", "/opt/my app/x", "/opt/%h/x", "/opt/$X/x"] {
                 assert!(unit(Path::new(path)).is_err(), "{path}");
@@ -359,10 +359,10 @@ mod scm {
     use super::*;
     use crate::layout::SERVICE_NAME;
 
-    const DISPLAY_NAME: &str = "Clash Master Service";
-    const DESCRIPTION: &str = "Runs the mihomo core of clash-master with administrator rights for the TUN mode.";
+    const DISPLAY_NAME: &str = "Clash Maid Service";
+    const DESCRIPTION: &str = "Runs the mihomo core of clash-maid with administrator rights for the TUN mode.";
     /// 同名的两条入站规则，分别放行 stable 和 alpha 内核（docs/07-platform.md §3）
-    const FIREWALL_RULE: &str = "clash-master-service-core";
+    const FIREWALL_RULE: &str = "clash-maid-service-core";
     const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
     const ERROR_SERVICE_MARKED_FOR_DELETE: i32 = 1072;
     const ACCESS: ServiceAccess = ServiceAccess::QUERY_STATUS

@@ -34,9 +34,9 @@ mihomo 发行包的命名规则是 `mihomo-{os}-{arch}[-{variant}]-{version}.{ex
 
 ```rust
 pub enum RunMode {
-    /// 普通权限子进程，由 clash-master 直接管理
+    /// 普通权限子进程，由 clash-maid 直接管理
     Sidecar,
-    /// 由 clash-master-service（SYSTEM/root）代为启动，可使用 TUN
+    /// 由 clash-maid-service（SYSTEM/root）代为启动，可使用 TUN
     Service,
 }
 ```
@@ -200,8 +200,8 @@ mihomo 对 unix socket 和命名管道上的请求**不校验 secret**（见 `hu
 
 | 平台 | 地址 | 访问控制 |
 | --- | --- | --- |
-| Linux | `$XDG_RUNTIME_DIR/clash-master/mihomo.sock`；没有 `XDG_RUNTIME_DIR` 时用 `<data>/run/mihomo.sock` | mihomo 会把 socket `chmod 0666`，所以**由父目录 0700 兜底**。注意路径长度不能超过 107 字节（`sun_path` 限制），`XDG_RUNTIME_DIR` 一般能满足 |
-| Windows | `\\.\pipe\clash-master-mihomo-<sha256(user SID)前 8 位>` | mihomo 默认的 SDDL 是 `D:PAI(A;OICI;GWGR;;;BU)(A;OICI;GWGR;;;SY)`，允许所有用户访问。启动时设置环境变量 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;<当前用户 SID>)(A;;GA;;;SY)`，只允许当前用户和 SYSTEM 访问 |
+| Linux | `$XDG_RUNTIME_DIR/clash-maid/mihomo.sock`；没有 `XDG_RUNTIME_DIR` 时用 `<data>/run/mihomo.sock` | mihomo 会把 socket `chmod 0666`，所以**由父目录 0700 兜底**。注意路径长度不能超过 107 字节（`sun_path` 限制），`XDG_RUNTIME_DIR` 一般能满足 |
+| Windows | `\\.\pipe\clash-maid-mihomo-<sha256(user SID)前 8 位>` | mihomo 默认的 SDDL 是 `D:PAI(A;OICI;GWGR;;;BU)(A;OICI;GWGR;;;SY)`，允许所有用户访问。启动时设置环境变量 `LISTEN_NAMEDPIPE_SDDL=D:PAI(A;;GA;;;<当前用户 SID>)(A;;GA;;;SY)`，只允许当前用户和 SYSTEM 访问 |
 | 服务模式 | 由服务按所有者分配，见 [03-service.md](03-service.md#5-控制器通道) | 服务为所有者创建专属目录或管道，并设置相应 ACL |
 
 ### 7.2 可选的 TCP 控制器
@@ -323,7 +323,7 @@ impl StreamHub {
    .old 保留到下次升级
 5. 服务也在用这个通道时（服务登记了这个通道的其他版本，或者还没有登记、但按设置会经服务运行它），
    第 4 步换好用户副本之后、重启之前，发起提权（UAC / pkexec）运行
-   `clash-master-service core install --channel <c> --from <用户副本> --sha256 <hash>`，
+   `clash-maid-service core install --channel <c> --from <用户副本> --sha256 <hash>`，
    由管理员确认后，服务把内核复制进受保护目录并登记，之后照常重启内核
 ```
 

@@ -97,8 +97,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let at: jiff::Timestamp = "2026-12-03T10:20:30.5+08:00".parse().unwrap();
         let now = at.to_zoned_datetime(jiff::tz::TimeZone::system());
-        let text = format("clash-master 1.2.3", &now, "main", "src/main.rs:1:2", "boom", &"   0: main");
-        assert!(text.starts_with("clash-master 1.2.3 ("), "{text}");
+        let text = format("clash-maid 1.2.3", &now, "main", "src/main.rs:1:2", "boom", &"   0: main");
+        assert!(text.starts_with("clash-maid 1.2.3 ("), "{text}");
         assert!(text.contains("\nthread 'main' panicked at src/main.rs:1:2:\nboom\n\n   0: main\n"), "{text}");
         let path = save(dir.path(), &now, "first\n").unwrap();
         assert_eq!(save(dir.path(), &now, "second\n").unwrap(), path);

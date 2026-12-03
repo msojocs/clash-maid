@@ -58,9 +58,9 @@ fn artifacts(version: &str) -> Vec<(String, String)> {
         .flat_map(|(arch, deb_arch)| {
             [
                 (format!("linux-{arch}-appimage"), crate::bundle::appimage_name(version, arch)),
-                (format!("linux-{arch}-deb"), format!("clash-master_{deb}_{deb_arch}.deb")),
+                (format!("linux-{arch}-deb"), format!("clash-maid_{deb}_{deb_arch}.deb")),
                 (format!("linux-{arch}-rpm"), crate::bundle::rpm_name(version, arch)),
-                (format!("linux-{arch}-tar"), format!("clash-master_{version}_linux-{arch}.tar.gz")),
+                (format!("linux-{arch}-tar"), format!("clash-maid_{version}_linux-{arch}.tar.gz")),
             ]
         })
         .chain(windows)
@@ -121,14 +121,14 @@ mod tests {
     fn collects_the_packages_of_this_version() {
         let dir = std::env::temp_dir().join(format!("cg-xtask-manifest-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("clash-master_0.2.0~alpha.1_amd64.deb"), "deb").unwrap();
-        fs::write(dir.join("clash-master_0.2.0-alpha.1_linux-aarch64.tar.gz"), "tar!").unwrap();
-        fs::write(dir.join("clash-master_0.2.0-alpha.1_x86_64.AppImage"), "image").unwrap();
+        fs::write(dir.join("clash-maid_0.2.0~alpha.1_amd64.deb"), "deb").unwrap();
+        fs::write(dir.join("clash-maid_0.2.0-alpha.1_linux-aarch64.tar.gz"), "tar!").unwrap();
+        fs::write(dir.join("clash-maid_0.2.0-alpha.1_x86_64.AppImage"), "image").unwrap();
         // 发布页上的名字
-        fs::write(dir.join("clash-master-0.2.0.alpha.1-1.aarch64.rpm"), "rpm").unwrap();
-        fs::write(dir.join("clash-master_0.2.0-alpha.1_x64-setup.exe"), "setup").unwrap();
+        fs::write(dir.join("clash-maid-0.2.0.alpha.1-1.aarch64.rpm"), "rpm").unwrap();
+        fs::write(dir.join("clash-maid_0.2.0-alpha.1_x64-setup.exe"), "setup").unwrap();
         // 其他版本的不算
-        fs::write(dir.join("clash-master_0.1.0_amd64.deb"), "old").unwrap();
+        fs::write(dir.join("clash-maid_0.1.0_amd64.deb"), "old").unwrap();
 
         let m = manifest(&dir, "0.2.0-alpha.1", "## 新功能", "2027-03-01T08:00:00Z").unwrap();
         assert_eq!(m["version"], "0.2.0-alpha.1");
@@ -146,14 +146,14 @@ mod tests {
         ];
         assert_eq!(artifacts.keys().collect::<Vec<_>>(), keys);
         let deb = &artifacts["linux-x86_64-deb"];
-        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master_0.2.0.alpha.1_amd64.deb");
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid_0.2.0.alpha.1_amd64.deb");
         assert_eq!(deb["url"], url);
         assert_eq!(deb["sha256"], hex::encode(Sha256::digest(b"deb")));
-        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master_0.2.0-alpha.1_x86_64.AppImage");
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid_0.2.0-alpha.1_x86_64.AppImage");
         assert_eq!(artifacts["linux-x86_64-appimage"]["url"], url);
-        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master-0.2.0.alpha.1-1.aarch64.rpm");
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid-0.2.0.alpha.1-1.aarch64.rpm");
         assert_eq!(artifacts["linux-aarch64-rpm"]["url"], url);
-        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master_0.2.0-alpha.1_x64-setup.exe");
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid_0.2.0-alpha.1_x64-setup.exe");
         assert_eq!(artifacts["windows-x86_64-setup"]["url"], url);
         assert_eq!((deb["size"].as_u64(), artifacts["linux-aarch64-tar"]["size"].as_u64()), (Some(3), Some(4)));
 

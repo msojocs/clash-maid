@@ -253,9 +253,9 @@ service:
     zh-CN: 安装服务
   install_desc:
     en: >-
-      TUN mode runs the core with elevated rights. This installs the clash-master-service system service, which only
+      TUN mode runs the core with elevated rights. This installs the clash-maid-service system service, which only
       starts and stops the core and only runs the core registered during installation.
-    zh-CN: TUN 模式需要以特权运行内核。将安装系统服务 clash-master-service，它只负责启动和停止内核，并且只运行安装时登记过的内核。
+    zh-CN: TUN 模式需要以特权运行内核。将安装系统服务 clash-maid-service，它只负责启动和停止内核，并且只运行安装时登记过的内核。
   update_title:
     en: Update the service
     zh-CN: 更新服务
@@ -2261,8 +2261,8 @@ settings:
       en: Geo data
       zh-CN: Geo 数据
     geo_desc:
-      en: "Downloaded on this computer from %{url}, not shipped with Clash Master. This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
-      zh-CN: "在本机从 %{url} 下载，不随 Clash Master 分发。This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
+      en: "Downloaded on this computer from %{url}, not shipped with Clash Maid. This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
+      zh-CN: "在本机从 %{url} 下载，不随 Clash Maid 分发。This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
 
 cvr:
   found_title:
@@ -2434,8 +2434,8 @@ cvr:
 
 update:
   title:
-    en: "Clash Master %{version} is available"
-    zh-CN: "发现新版本 Clash Master %{version}"
+    en: "Clash Maid %{version} is available"
+    zh-CN: "发现新版本 Clash Maid %{version}"
   notification_body:
     en: Open the window to see what's new
     zh-CN: 打开窗口查看更新内容
@@ -2521,8 +2521,8 @@ notify:
 
 crash:
   title:
-    en: Clash Master ran into an error last time
-    zh-CN: Clash Master 上次运行时出错了
+    en: Clash Maid ran into an error last time
+    zh-CN: Clash Maid 上次运行时出错了
   body:
     en: "Details were saved to %{file} in the logs folder. Attach the exported diagnostics to a bug report to help find the cause."
     zh-CN: "详细信息已保存到日志目录中的 %{file}。把导出的诊断信息附在问题报告中，可以帮助找到原因。"

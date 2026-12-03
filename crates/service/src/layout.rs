@@ -7,7 +7,7 @@ use cg_service_ipc::ControllerAddr;
 
 use crate::users::UserId;
 
-pub const SERVICE_NAME: &str = "clash-master-service";
+pub const SERVICE_NAME: &str = "clash-maid-service";
 pub const BINARY_NAME: &str = cg_service_ipc::PROGRAM;
 
 #[derive(Clone, Debug)]
@@ -109,7 +109,7 @@ impl Layout {
         {
             let dev = if self.dev { "dev-" } else { "" };
             ControllerAddr::Pipe(format!(
-                r"\\.\pipe\clash-master-svc-mihomo-{dev}{}",
+                r"\\.\pipe\clash-maid-svc-mihomo-{dev}{}",
                 short_hash(user.as_str().as_bytes())
             ))
         }

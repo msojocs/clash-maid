@@ -58,7 +58,7 @@ impl ServiceClient {
         Self { endpoint, state_dir }
     }
 
-    /// 正式入口；开发时可以用 `CLASH_MASTER_SERVICE_ENDPOINT` 指向普通权限运行的服务
+    /// 正式入口；开发时可以用 `CLASH_MAID_SERVICE_ENDPOINT` 指向普通权限运行的服务
     pub fn system() -> Self {
         Self::new(client::endpoint())
     }
@@ -242,13 +242,13 @@ fn service_error(e: IpcError) -> CoreError {
 
 #[cfg(unix)]
 fn system_state_dir() -> PathBuf {
-    PathBuf::from("/var/lib/clash-master-service")
+    PathBuf::from("/var/lib/clash-maid-service")
 }
 
 #[cfg(windows)]
 fn system_state_dir() -> PathBuf {
     let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
-    data.join("clash-master-service")
+    data.join("clash-maid-service")
 }
 
 #[cfg(test)]
@@ -278,7 +278,7 @@ mod tests {
         #[cfg(unix)]
         let endpoint = dir.path().join("service.sock").to_string_lossy().into_owned();
         #[cfg(windows)]
-        let endpoint = format!(r"\\.\pipe\clash-master-test-{}", std::process::id());
+        let endpoint = format!(r"\\.\pipe\clash-maid-test-{}", std::process::id());
         let probe = ServiceClient::new(endpoint).probe().await;
         assert_eq!(probe, ServiceProbe { health: ServiceHealth::NotInstalled, version: None });
         drop(dir);

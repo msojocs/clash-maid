@@ -143,7 +143,7 @@ jobs:
           prerelease=()
           [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
           gh release create "$GITHUB_REF_NAME" bundle/* --draft "${prerelease[@]}" \
-            --verify-tag --title "Clash Master ${GITHUB_REF_NAME#v}" --generate-notes
+            --verify-tag --title "Clash Maid ${GITHUB_REF_NAME#v}" --generate-notes
 
   # 发布后的说明才是最终版本，所以这时才生成清单；签名在 M5 加在这里
   manifest:

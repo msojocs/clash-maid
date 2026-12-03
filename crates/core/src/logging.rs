@@ -20,7 +20,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
 /// 设置后覆盖日志级别，写法同 `RUST_LOG`
-pub const LOG_ENV: &str = "CLASH_MASTER_LOG";
+pub const LOG_ENV: &str = "CLASH_MAID_LOG";
 pub const APP_LOG: &str = "app.log";
 pub const CORE_LOG: &str = "core.log";
 /// 写日志的线程跟不上时丢弃新记录
@@ -28,7 +28,7 @@ const QUEUE: usize = 4096;
 const MIB: u64 = 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// 本项目的 crate 按设置的级别记录，依赖只记录警告以上
-const OWN_TARGETS: &[&str] = &["clash_master", "cg_core", "cg_config", "cg_mihomo", "cg_platform", "cg_service_ipc"];
+const OWN_TARGETS: &[&str] = &["clash_maid", "cg_core", "cg_config", "cg_mihomo", "cg_platform", "cg_service_ipc"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -355,6 +355,6 @@ mod tests {
         assert_eq!(debug.len(), OWN_TARGETS.len() + 1, "{debug:?}");
         assert!(debug.iter().any(|d| d == "warn") && debug.iter().any(|d| d == "cg_core=debug"), "{debug:?}");
         let error = directives(LogLevel::Error);
-        assert!(error.iter().any(|d| d == "error") && error.iter().any(|d| d == "clash_master=error"), "{error:?}");
+        assert!(error.iter().any(|d| d == "error") && error.iter().any(|d| d == "clash_maid=error"), "{error:?}");
     }
 }

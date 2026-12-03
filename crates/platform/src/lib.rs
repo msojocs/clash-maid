@@ -23,6 +23,6 @@ pub mod sysproxy;
 mod win;
 
 /// 应用标识：Windows 的 AUMID 和注册表值名，Linux 的 `.desktop` 文件名、Wayland `app_id` 和托盘 id
-pub const APP_ID: &str = "io.github.msojocs.clash_master";
+pub const APP_ID: &str = "io.github.msojocs.clash_maid";
 /// 显示给用户的名称
-pub const APP_NAME: &str = "Clash Master";
+pub const APP_NAME: &str = "Clash Maid";
