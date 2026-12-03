@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 mod bundle;
 mod fetch;
 mod licenses;
+mod manifest;
 
 const USAGE: &str = "usage: cargo xtask <command>
 
@@ -21,7 +22,10 @@ commands:
                      pin the latest stable mihomo in packaging/mihomo.json
   bundle --format deb|tar [--target <triple>] [--cores <dir>] [--out <dir>]
                      build the release programs and package them with the cores from fetch-core,
-                     or from the given directory; writes to target/bundle";
+                     or from the given directory; writes to target/bundle
+  release-manifest [--notes <file>] [--dir <dir>] [--out <file>]
+                     write latest.json for the update check from the packages in target/bundle,
+                     or in the given directory; the notes are Markdown";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,6 +68,20 @@ fn main() -> Result<()> {
             }
             let format = format.context("--format is required")?;
             bundle::bundle(bundle::Options { format, target, cores, out })
+        }
+        ["release-manifest", rest @ ..] => {
+            let mut options = manifest::Options { notes: None, dir: None, out: None };
+            let mut rest = rest.iter().copied();
+            while let Some(arg) = rest.next() {
+                let mut value = || rest.next().with_context(|| format!("{arg} needs a value"));
+                match arg {
+                    "--notes" => options.notes = Some(PathBuf::from(value()?)),
+                    "--dir" => options.dir = Some(PathBuf::from(value()?)),
+                    "--out" => options.out = Some(PathBuf::from(value()?)),
+                    _ => return fail(),
+                }
+            }
+            manifest::run(options)
         }
         _ => fail(),
     }

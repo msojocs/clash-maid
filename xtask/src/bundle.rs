@@ -331,7 +331,7 @@ fn unit(root: &Path, binary: &str) -> Result<String> {
 }
 
 /// semver 的预发布版本排在正式版之前，Debian 里要用 `~` 才是这个顺序
-fn deb_version(version: &str) -> String {
+pub fn deb_version(version: &str) -> String {
     version.replacen('-', "~", 1)
 }
 

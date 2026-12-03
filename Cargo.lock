@@ -9435,6 +9435,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cg-platform",
+ "cg-service-ipc",
+ "chrono",
  "flate2",
  "hex",
  "serde",
