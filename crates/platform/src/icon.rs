@@ -1,36 +1,22 @@
-//! 应用和托盘图标：彩色圆底，中间一个白色圆环和圆点。几何图形按需画出各种尺寸，不依赖图片资源，
+//! 应用和托盘图标：圆角方底上一个白色线条蝴蝶结。图形来自 `assets/icon.svg`，按需画出各种尺寸和底色，
 //! 安装包里的 PNG、ICO、SVG 也由这里生成（`cargo xtask bundle`）
 
-/// 应用图标的底色，也是托盘在系统代理模式下的颜色
-pub const APP_COLOR: [u8; 3] = [0x25, 0x63, 0xeb];
+use resvg::{tiny_skia, usvg};
 
-/// 圆环内外半径和圆点半径，相对于圆底的半径
-const RING_INNER: f32 = 0.44;
-const RING_OUTER: f32 = 0.62;
-const DOT: f32 = 0.2;
+/// 应用图标的底色，也是托盘在系统代理模式下的颜色
+pub const APP_COLOR: [u8; 3] = [0xec, 0x48, 0x99];
+
+/// 底色写成 [`APP_COLOR`]，换色时整体替换
+const SVG: &str = include_str!("../../../assets/icon.svg");
 
 /// `size × size` 的 RGBA（非预乘）
 pub fn rgba(color: [u8; 3], size: u32) -> Vec<u8> {
-    let [r, g, b] = color;
-    let half = size as f32 / 2.0;
-    let outer = half - 0.5;
-    let mut data = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 + 0.5 - half;
-            let dy = y as f32 + 0.5 - half;
-            let d = (dx * dx + dy * dy).sqrt();
-            // 边缘一个像素宽的抗锯齿
-            let cover = |radius: f32| (radius - d + 0.5).clamp(0.0, 1.0);
-            let disc = cover(outer);
-            let ring = cover(outer * RING_OUTER) - cover(outer * RING_INNER);
-            let dot = cover(outer * DOT);
-            let white = (ring + dot).min(1.0);
-            let mix = |c: u8| (c as f32 + (255.0 - c as f32) * white).round() as u8;
-            data.extend_from_slice(&[mix(r), mix(g), mix(b), (disc * 255.0).round() as u8]);
-        }
-    }
-    data
+    // 图形是内置的，解析不会失败
+    let tree = usvg::Tree::from_str(&svg(color), &usvg::Options::default()).expect("icon SVG");
+    let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("icon size");
+    let scale = size as f32 / tree.size().width();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    pixmap.take_demultiplied()
 }
 
 pub fn png(color: [u8; 3], size: u32) -> Vec<u8> {
@@ -67,17 +53,11 @@ pub fn ico(color: [u8; 3], sizes: &[u32]) -> Vec<u8> {
 
 /// 与 [`rgba`] 同样的图形
 pub fn svg(color: [u8; 3]) -> String {
-    let [r, g, b] = color;
-    let ring = (RING_INNER + RING_OUTER) / 2.0 * 32.0;
-    let width = (RING_OUTER - RING_INNER) * 32.0;
-    let dot = DOT * 32.0;
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">\n\
-         <circle cx=\"32\" cy=\"32\" r=\"32\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n\
-         <circle cx=\"32\" cy=\"32\" r=\"{ring:.2}\" fill=\"none\" stroke=\"#fff\" stroke-width=\"{width:.2}\"/>\n\
-         <circle cx=\"32\" cy=\"32\" r=\"{dot:.2}\" fill=\"#fff\"/>\n\
-         </svg>\n"
-    )
+    SVG.replace(&hex(APP_COLOR), &hex(color))
+}
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 #[cfg(test)]
@@ -85,15 +65,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draws_a_disc() {
+    fn draws_the_bow() {
         let size = 32;
         let data = rgba([0xdc, 0x26, 0x26], size);
         assert_eq!(data.len(), (size * size * 4) as usize);
         let pixel = |x: u32, y: u32| &data[((y * size + x) * 4) as usize..][..4];
-        // 角落透明，中心是白点，圆环和圆点之间是底色
+        // 圆角外透明，中心是白色的结，上方是底色
         assert_eq!(pixel(0, 0)[3], 0);
         assert_eq!(pixel(16, 16), [255, 255, 255, 255]);
-        assert_eq!(pixel(16, 10), [0xdc, 0x26, 0x26, 255]);
+        assert_eq!(pixel(16, 4), [0xdc, 0x26, 0x26, 255]);
     }
 
     #[test]
@@ -121,9 +101,11 @@ mod tests {
     }
 
     #[test]
-    fn draws_svg() {
-        let text = svg(APP_COLOR);
-        assert!(text.contains("fill=\"#2563eb\""), "{text}");
-        assert!(text.contains("r=\"16.96\""), "{text}");
+    fn recolors_svg() {
+        assert_eq!(svg(APP_COLOR), SVG);
+        let text = svg([0x16, 0xa3, 0x4a]);
+        // 底色和结的描边都换掉
+        assert_eq!(text.matches("#16a34a").count(), 2, "{text}");
+        assert!(!text.contains(&hex(APP_COLOR)), "{text}");
     }
 }

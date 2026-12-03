@@ -1,4 +1,4 @@
-# Clash Maid
+# <img src="assets/icon.svg" width="40" align="center" alt=""> Clash Maid
 
 Clash Maid 是 [mihomo](https://github.com/MetaCubeX/mihomo) 的桌面客户端，支持 Windows 和 Linux。界面用 Rust 和 [GPUI Kit](https://gpui-kit.com) 编写，由 GPU 渲染，不依赖 WebView。
 

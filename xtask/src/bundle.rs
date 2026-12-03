@@ -742,8 +742,8 @@ mod tests {
             [bmp[i + 2], bmp[i + 1], bmp[i]]
         };
         assert_eq!(pixel(0, 0), [255, 255, 255]);
-        // 图标的圆环外圈
-        assert_eq!(pixel(70 - 40, 112), icon::APP_COLOR);
+        // 图标上方的底色
+        assert_eq!(pixel(70, 74), icon::APP_COLOR);
     }
 
     #[test]

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Clash Maid 的图标：圆角方底上一个白色线条蝴蝶结，结是内核节点。托盘按状态替换底色（cg_platform::icon） -->
+  <rect width="256" height="256" rx="56" fill="#ec4899"/>
+  <g fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128,128 C112,108 88,78 62,80 C38,82 30,112 36,134 C42,156 68,164 90,152 C104,144 118,136 128,128"/>
+    <path d="M128,128 C144,108 168,78 194,80 C218,82 226,112 220,134 C214,156 188,164 166,152 C152,144 138,136 128,128"/>
+    <path d="M118,152 L98,208 M138,152 L158,208"/>
+  </g>
+  <circle cx="128" cy="128" r="26" fill="#fff" stroke="#ec4899" stroke-width="10"/>
+</svg>

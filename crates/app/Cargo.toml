@@ -43,6 +43,7 @@ tray-icon = { version = "0.27", default-features = false }
 [build-dependencies]
 embed-resource = "3.0"
 png.workspace = true
+resvg.workspace = true
 
 [lints]
 workspace = true
