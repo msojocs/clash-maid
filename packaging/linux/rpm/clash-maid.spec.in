@@ -7,9 +7,10 @@
 # 各发行版默认的压缩方式不同，固定下来
 %global _binary_payload w19.zstdio
 # 设置了 SOURCE_DATE_EPOCH 时用它作为构建时间和文件时间的上限；rpm 4.20 起改用 build_mtime_policy
+# rpmversion 宏从 rpm 4.19 才有，更早的版本（如 Ubuntu 22.04 的 4.17）展开为空
 %global use_source_date_epoch_as_buildtime 1
 %global build_mtime_policy clamp_to_source_date_epoch
-%if %{lua: print(rpm.vercmp(rpm.expand("%{?rpmversion}"), "4.20") < 0 and 1 or 0)}
+%if %{lua: local v = rpm.expand("%{?rpmversion}"); print((v == "" or rpm.vercmp(v, "4.20") < 0) and 1 or 0)}
 %global clamp_mtime_to_source_date_epoch 1
 %endif
 
