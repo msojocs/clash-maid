@@ -54,8 +54,40 @@ jobs:
           path: target/bundle/*
           if-no-files-found: error
 
+  # 在 Windows 上构建：gpui 的 release 构建要用 Windows SDK 的 fxc 预编译着色器
+  windows:
+    name: windows (x86_64)
+    if: github.event_name != 'release'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          packaging: "true"
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Download mihomo
+        run: cargo xtask fetch-core
+      - name: Bundle
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          for format in nsis zip; do
+            cargo xtask bundle --format "$format"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86_64
+          path: target/bundle/*
+          if-no-files-found: error
+
   draft:
-    needs: linux
+    needs: [linux, windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:
@@ -100,7 +132,7 @@ jobs:
       - name: Write latest.json
         run: |
           gh release download "$TAG" --dir target/release-assets --pattern '*.deb' --pattern '*.rpm' \
-            --pattern '*.tar.gz' --pattern '*.AppImage'
+            --pattern '*.tar.gz' --pattern '*.AppImage' --pattern '*.exe' --pattern '*.zip'
           gh release view "$TAG" --json body --jq .body > target/release-notes.md
           cargo xtask release-manifest --dir target/release-assets --notes target/release-notes.md \
             --out target/latest.json

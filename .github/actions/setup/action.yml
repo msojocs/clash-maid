@@ -3,7 +3,7 @@ description: Install the Linux build libraries and the Rust toolchain in rust-to
 
 inputs:
   packaging:
-    description: Also install the tools used by `cargo xtask bundle` on Linux
+    description: Also install the tools used by `cargo xtask bundle`
     default: "false"
 
 runs:
@@ -22,6 +22,14 @@ runs:
       if: runner.os == 'Linux' && inputs.packaging == 'true'
       shell: bash
       run: sudo apt-get install -y --no-install-recommends dpkg-dev rpm squashfs-tools
+
+    # 固定版本，安装程序的界面和行为随 NSIS 版本变化；3.11、3.12 修了两个提权漏洞
+    - name: Install NSIS
+      if: runner.os == 'Windows' && inputs.packaging == 'true'
+      shell: pwsh
+      run: |
+        choco install nsis --version=3.13.0 -y --no-progress
+        "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
     # 不带参数时安装 rust-toolchain.toml 指定的版本和组件
     - name: Install Rust
