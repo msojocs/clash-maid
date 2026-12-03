@@ -41,7 +41,8 @@ impl Layout {
 
     #[cfg(windows)]
     pub fn system() -> Self {
-        let state = known_dir("ProgramData", r"C:\ProgramData").join(SERVICE_NAME);
+        let state =
+            known_dir(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramData, r"C:\ProgramData").join(SERVICE_NAME);
         Self {
             cores: program_dir().join("cores"),
             logs: state.join("logs"),
@@ -118,12 +119,28 @@ impl Layout {
 /// 服务二进制和可信内核所在的受保护目录
 #[cfg(windows)]
 pub fn program_dir() -> PathBuf {
-    known_dir("ProgramFiles", r"C:\Program Files").join(SERVICE_NAME)
+    known_dir(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles, r"C:\Program Files").join(SERVICE_NAME)
 }
 
+/// 从系统查询而不是读环境变量：提权运行的 `install` 继承的是调用者的环境变量。查询失败时用默认位置
 #[cfg(windows)]
-fn known_dir(var: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(fallback))
+fn known_dir(id: &windows_sys::core::GUID, fallback: &str) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt as _;
+
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+
+    let mut path = std::ptr::null_mut();
+    // SAFETY: 成功时 path 指向以 NUL 结尾的字符串；无论成败都由调用者用 CoTaskMemFree 释放，读完再释放
+    unsafe {
+        let hr = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut path);
+        let found = (hr >= 0 && !path.is_null()).then(|| {
+            let len = (0..).take_while(|&i| *path.add(i) != 0).count();
+            PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, len)))
+        });
+        CoTaskMemFree(path.cast());
+        found.unwrap_or_else(|| PathBuf::from(fallback))
+    }
 }
 
 /// sha256 的前 8 位十六进制

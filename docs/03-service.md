@@ -66,7 +66,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - Linux：通过 `SO_PEERCRED` 取得对端 uid。
    - Windows：服务模拟客户端（`ImpersonateNamedPipeClient`），从线程令牌取用户 SID 后立即恢复自己的身份，恢复失败就终止进程。不用 `GetNamedPipeClientProcessId`，因为进程号可能被复用。
    - 只有 `allowed_users` 名单中的用户可以调用。名单在 `install` 时写入：主程序用 `--allow` 传入自己的 uid 或 SID，批准 pkexec / UAC 的管理员就是授权者。
-   - 之后可以用 `allow-user` 增加用户，同样需要提权。
+   - 之后可以用 `allow-user` 增加用户，`deny-user` 撤销授权，同样需要提权。撤销不会停止对方正在运行的内核（服务重启或别人接管时停止）；对方留下的工作目录和控制器目录在服务下次启动时、运行任何内核之前删除。
    - 连接数：总共最多 64 条，每个用户最多 8 条（Linux 上连接建立时就能确定用户，Windows 上要等收到 `Hello`），超过时直接断开。`Hello` 必须在 5 秒内到达。
    - 未授权的连接单帧最大 64 KiB，从建立起最多保持 30 秒，期间的 `GetStatus` 不会延长它；授权之后单帧上限才放宽到 80 MiB（§6.1）。
 5. **单一所有者**
@@ -82,6 +82,14 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - **有意保留的能力**：TUN、路由、`auto-redirect` 的 nftables 规则、绑定 1024 以下的端口、`find-process-mode` 查看其他用户的进程，这些都是 TUN 模式本身需要的，由管理员在安装服务时一并授权。
    - **unit 的其余加固**：`NoNewPrivileges`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`RestrictSUIDSGID` 等；能力集再去掉加载模块、原始 I/O、审计等用不到的能力；地址族只留 unix、inet、inet6、netlink 和 packet；系统调用按 `@clock @debug @module @mount @raw-io @reboot` 等组拒绝，返回 `EPERM` 而不是杀死内核。没有用 `ProtectSystem=strict`（`iptables` 选项调用的 iptables 可能要创建 `/run/xtables.lock`）、`PrivateDevices` / `ProtectClock`（会挡住 `/dev/net/tun`）、`ProtectKernelTunables`（路由相关的 sysctl）和 `ProtectProc`（`find-process-mode`）。
 
+7. **已知的残余风险**
+   - **请求排队**：服务逐个处理会改变内核状态的请求。一个所有者启动内核或暂存配置时的 `mihomo -t` 检查（最长 60 秒），会让其他用户的请求等它完成。
+   - **磁盘配额**：mihomo 以 root 身份下载 provider、写 `cache.db`，大小不受服务限制，所有者能借此写满状态目录所在的分区。
+   - **TCP 控制器**：所有者在设置中开启的 `external-controller`（默认关闭）来自配置，服务不覆盖它（mihomo 的 `-ext-ctl` 传空值不会关闭它）。开启后，以 root 运行的内核的 API 只靠 secret 保护；主程序开启时生成随机 secret，secret 为空时警告。
+   - **依赖 mihomo 的路径检查**：第 3 条依赖 mihomo 自己的 `SAFE_PATHS` 检查，某个版本的检查有缺陷时，配置仍可能让它读写工作目录之外的文件。缓解措施是服务只运行管理员批准的内核，换内核同样要提权。
+   - **Windows 的目录位置**：服务的目录和 `netsh` 都从系统查询（`SHGetKnownFolderPath`、`GetSystemDirectoryW`），不读环境变量，因为提权运行的 `install` 继承的是调用者的环境变量。
+   - **抢占管道名（Windows）**：服务停止期间，普通用户可以先创建同名的 IPC 管道。主程序连接时检查管道的所有者（§6.2），不会把配置交给它，服务也因 `FILE_FLAG_FIRST_PIPE_INSTANCE` 无法启动，结果只是拒绝服务。内核的控制器管道同理：被抢先创建时内核的控制器无法监听，主程序连上的是假控制器，只会得到错误的数据；主程序经控制器发出的只有切换节点、修改模式这类操作和配置文件的路径，不含节点密码。Linux 的 `/run/clash-gpui-service/` 只有 root 可写，没有这个问题。
+
 ## 5. 控制器通道
 
 由服务启动的 mihomo，其控制器同样不校验 secret，因此访问控制必须做在文件系统或 ACL 上。
@@ -92,6 +100,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
 - **这个目录必须归 root 所有，且所有者不可写。** mihomo 启动时会先 `unlink`，再 `bind`，最后 `chmod 0666`（`os.Chmod` 会跟随符号链接）。如果目录可被用户写入，用户就可以在 `bind` 和 `chmod` 之间把 socket 换成指向系统文件的符号链接，从而提权。
 - 目录模式为 `root:root 0700`，再通过 POSIX ACL 只给所有者 uid 授予执行（搜索）权限 `u:<uid>:--x`，这样所有者能连上 socket，其他用户进不了目录。
 - 文件系统不支持 ACL 时，退化为 `root:<所有者主组> 0750`。如果所有者的主组是共享组（例如 openSUSE 默认的 `users`），服务拒绝启动并报告原因。
+- 检查目录属主和修改权限、属主、ACL 都经同一个以 `O_DIRECTORY | O_NOFOLLOW` 打开的句柄进行（`fchmod`、`fchown`、`fsetxattr`），检查之后路径被换成符号链接也改不到别处。服务创建的其他目录同样如此。
 
 **Windows**
 

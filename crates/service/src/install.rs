@@ -565,9 +565,23 @@ mod scm {
         let _ = netsh(&["delete", "rule", &format!("name={FIREWALL_RULE}")]);
     }
 
+    /// 提权运行，不从环境变量取系统目录
+    fn system_dir() -> PathBuf {
+        use std::os::windows::ffi::OsStringExt as _;
+
+        let mut buf = [0u16; 260];
+        // SAFETY: 传入的长度就是 buf 的长度
+        let len = unsafe {
+            windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32)
+        } as usize;
+        if len == 0 || len >= buf.len() {
+            return PathBuf::from(r"C:\Windows\System32");
+        }
+        PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]))
+    }
+
     fn netsh(args: &[&str]) -> Result<(), String> {
-        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-        let output = Command::new(system.join(r"System32\netsh.exe"))
+        let output = Command::new(system_dir().join("netsh.exe"))
             .args(["advfirewall", "firewall"])
             .args(args)
             .output()

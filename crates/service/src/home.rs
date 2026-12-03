@@ -12,7 +12,7 @@ use cg_service_ipc::bundle::{self, BundleError};
 
 use crate::fsutil;
 use crate::layout::Layout;
-use crate::users::UserId;
+use crate::users::{AllowedUsers, UserId};
 
 /// 安装时随服务复制的 geo 数据
 pub const GEO_FILES: &[&str] = &["Country.mmdb", "geoip.metadb", "ASN.mmdb", "GeoIP.dat", "GeoSite.dat"];
@@ -66,6 +66,33 @@ pub fn write(home: &Path, bundle: &RuntimeBundle, config_name: &str) -> Result<P
     Ok(config)
 }
 
+/// 删除已不在授权名单中的用户留下的工作目录和控制器目录。服务启动时、内核运行之前调用；
+/// 撤销授权（`deny-user`）时对方的内核可能还在运行，所以不在那时删除
+pub fn prune(layout: &Layout) -> io::Result<()> {
+    let users = AllowedUsers::load(&layout.allowed_users())?;
+    let dirs = [
+        layout.state.join("owners"),
+        #[cfg(unix)]
+        layout.run.join("owners"),
+    ];
+    for dir in dirs {
+        let entries = match fs::read_dir(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            // 不认识的名字不是服务创建的，不动它
+            let Some(user) = entry.file_name().to_str().and_then(UserId::parse) else { continue };
+            if !users.contains(&user) {
+                tracing::info!(%user, "removing the files of a user who is no longer allowed");
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use cg_service_ipc::BundleFile;
@@ -117,6 +144,33 @@ mod tests {
         fs::create_dir(dir.path().join("d")).unwrap();
         let bundle = RuntimeBundle { config_yaml: vec![], files: vec![file("d", "", false)] };
         assert!(matches!(write(dir.path(), &bundle, CHECK), Err(WriteError::Invalid(_))));
+    }
+
+    #[test]
+    fn prunes_users_no_longer_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::dev(dir.path());
+        let id =
+            |s: &str| UserId::parse(&if cfg!(windows) { format!("S-1-5-21-1-2-3-{s}") } else { s.into() }).unwrap();
+        let (kept, denied) = (id("1000"), id("1001"));
+        // 名单还不存在、目录也不存在
+        prune(&layout).unwrap();
+        for user in [&kept, &denied] {
+            prepare(&layout, user).unwrap();
+            #[cfg(unix)]
+            fsutil::create_subdirs(&layout.run, &Path::new("owners").join(user.as_str()), 0o700).unwrap();
+        }
+        fs::create_dir(layout.state.join("owners/other")).unwrap();
+        let mut users = AllowedUsers::default();
+        users.allow(kept.clone());
+        users.save(&layout.allowed_users()).unwrap();
+
+        prune(&layout).unwrap();
+        assert!(layout.owner_home(&kept).is_dir());
+        assert!(!layout.owner_home(&denied).exists());
+        assert!(layout.state.join("owners/other").is_dir());
+        #[cfg(unix)]
+        assert_eq!((layout.owner_run(&kept).is_dir(), layout.owner_run(&denied).exists()), (true, false));
     }
 
     #[cfg(unix)]

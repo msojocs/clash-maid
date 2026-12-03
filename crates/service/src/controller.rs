@@ -33,26 +33,27 @@ pub fn prepare(layout: &Layout, user: &UserId) -> io::Result<ControllerAddr> {
 fn restrict(dir: &std::path::Path, uid: u32) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-    let meta = std::fs::symlink_metadata(dir)?;
-    if meta.uid() != 0 {
+    // 检查和修改都经同一个句柄进行
+    let file = crate::fsutil::open_dir(dir)?;
+    if file.metadata()?.uid() != 0 {
         return Err(io::Error::other(format!("{} is not owned by root", dir.display())));
     }
     #[cfg(target_os = "linux")]
-    match set_acl(dir, uid) {
+    match set_acl(&file, uid) {
         Ok(()) => return Ok(()),
         Err(e) if e.raw_os_error() != Some(libc::EOPNOTSUPP) => return Err(e),
         Err(_) => tracing::info!("{} does not support ACLs, using the owner's group instead", dir.display()),
     }
     let gid = private_group(uid)?;
-    std::os::unix::fs::chown(dir, Some(0), Some(gid))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o750))
+    std::os::unix::fs::fchown(&file, Some(0), Some(gid))?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o750))
 }
 
 /// 写 `system.posix_acl_access`：`u::rwx, u:<uid>:--x, g::---, m::--x, o::---`。
 /// 直接使用内核的二进制格式（版本号，然后按标签排序的 `{tag: u16, perm: u16, id: u32}`，小端），不依赖 libacl
 #[cfg(target_os = "linux")]
-fn set_acl(path: &std::path::Path, uid: u32) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt as _;
+fn set_acl(file: &std::fs::File, uid: u32) -> io::Result<()> {
+    use std::os::fd::AsRawFd as _;
 
     const VERSION: u32 = 2;
     const USER_OBJ: u16 = 0x01;
@@ -75,10 +76,9 @@ fn set_acl(path: &std::path::Path, uid: u32) -> io::Result<()> {
         value.extend_from_slice(&perm.to_le_bytes());
         value.extend_from_slice(&id.to_le_bytes());
     }
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    // SAFETY: 路径和属性名都是以 NUL 结尾的字符串，value 在调用期间有效
+    // SAFETY: fd 在调用期间有效，属性名是以 NUL 结尾的字符串，value 在调用期间有效
     let r = unsafe {
-        libc::lsetxattr(path.as_ptr(), c"system.posix_acl_access".as_ptr(), value.as_ptr().cast(), value.len(), 0)
+        libc::fsetxattr(file.as_raw_fd(), c"system.posix_acl_access".as_ptr(), value.as_ptr().cast(), value.len(), 0)
     };
     if r != 0 {
         return Err(io::Error::last_os_error());
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn writes_acls() {
         let dir = tempfile::tempdir().unwrap();
-        match set_acl(dir.path(), 65534) {
+        match set_acl(&crate::fsutil::open_dir(dir.path()).unwrap(), 65534) {
             Err(e) if e.raw_os_error() == Some(libc::EOPNOTSUPP) => return,
             result => result.unwrap(),
         }

@@ -45,11 +45,19 @@ pub fn create_dir(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+        open_dir(path)?.set_permissions(fs::Permissions::from_mode(mode))?;
     }
     #[cfg(not(unix))]
     let _ = mode;
     Ok(())
+}
+
+/// 打开目录本身，最后一级是符号链接或者不是目录时失败。之后经这个句柄修改权限，
+/// 检查之后路径被换成符号链接也不会改到别处
+#[cfg(unix)]
+pub fn open_dir(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)
 }
 
 /// 状态目录这类只有服务能访问的目录：Unix 上为 0700；Windows 系统模式下只允许 SYSTEM 和 Administrators
@@ -145,6 +153,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
         assert!(create_subdirs(dir.path(), Path::new("link/x"), 0o700).is_err());
+        assert!(open_dir(&dir.path().join("link")).is_err());
         assert!(!outside.path().join("x").exists());
         create_subdirs(dir.path(), Path::new("a/b"), 0o700).unwrap();
         assert!(dir.path().join("a/b").is_dir());

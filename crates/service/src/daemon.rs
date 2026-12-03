@@ -15,6 +15,9 @@ pub async fn run(layout: Layout, ready: impl FnOnce(), stop: impl Future<Output 
     fsutil::create_private_dir(&layout.state, layout.dev)
         .and_then(|()| fsutil::create_dir(&layout.logs, 0o700))
         .map_err(|e| format!("cannot create the state directories: {e}"))?;
+    if let Err(e) = crate::home::prune(&layout) {
+        tracing::warn!("cannot remove the files of users who are no longer allowed: {e}");
+    }
     let listener = Listener::bind(&layout).map_err(|e| format!("cannot listen on {}: {e}", layout.endpoint))?;
     let logs = CoreLogs::with_file(layout.logs.join("core.log"));
     let supervisor = Supervisor::new(layout.clone(), logs, supervisor::GRACE);
