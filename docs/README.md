@@ -22,6 +22,8 @@
 
 建议阅读顺序：01 → 02 → 04 → 06，其余按需查阅。
 
+面向用户的文档在 [user/](user/) 中：[安装与卸载](user/install.md)、[使用指南](user/guide.md)、[常见问题](user/faq.md)。
+
 ## 一图看懂
 
 ```text
