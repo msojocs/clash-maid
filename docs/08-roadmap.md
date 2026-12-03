@@ -79,7 +79,7 @@ tests/golden/<case>/
 
 | Job | Runner | 内容 |
 | --- | --- | --- |
-| lint | ubuntu-22.04、windows-latest | `cargo fmt --check`；`cargo clippy --workspace --all-targets -D warnings`（两个平台都跑，因为有大量 `cfg` 代码）；`cargo deny check`（许可证白名单只包含与 GPL-3.0 兼容的许可证，例如 MIT、BSD、Apache-2.0、MPL-2.0、LGPL、GPL-3.0，拒绝 GPL-2.0-only 等不兼容的许可证；安全公告；重复依赖）；`cargo xtask licenses --check`（第三方许可证清单是否最新）；`cargo xtask deps`（crate 之间的依赖方向，[01-overview.md](01-overview.md#6-工程结构)） |
+| lint | ubuntu-22.04、windows-latest | `cargo fmt --check`；`cargo clippy --workspace --all-targets -D warnings`（两个平台都跑，因为有大量 `cfg` 代码）；`cargo xtask licenses --check`（打包进程序的依赖的许可证都在白名单中，白名单只包含与 GPL-3.0 兼容的许可证，例如 MIT、BSD、Apache-2.0、MPL-2.0、LGPL、GPL-3.0，拒绝 GPL-2.0-only 等不兼容的许可证；第三方许可证清单是否最新）；`cargo deny check advisories bans sources`（安全公告、撤回的版本、禁止的依赖、依赖的来源，重复依赖只提示，配置在 `deny.toml`）；`cargo xtask deps`（crate 之间的依赖方向，[01-overview.md](01-overview.md#6-工程结构)） |
 | test | ubuntu-22.04、windows-latest | 单元测试、黄金样本、集成测试（真实内核、模拟订阅服务器、特权服务） |
 | build | `x86_64-pc-windows-msvc`（windows-latest）；`x86_64-unknown-linux-gnu`（ubuntu-22.04 容器）；`aarch64-unknown-linux-gnu`（ubuntu-22.04-arm） | release 构建，产物上传为 artifact |
 | release | 推送 tag 时触发 | `cargo xtask bundle` 生成全部格式 → 计算 sha256 → `cargo xtask release-manifest` 生成并签名 `latest.json` → 上传到 GitHub Release |
@@ -88,7 +88,7 @@ tests/golden/<case>/
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、alpha 和 fuzz 尚未实现。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。alpha 和 fuzz 尚未实现。
 
 **发布步骤**
 
@@ -111,7 +111,7 @@ tests/golden/<case>/
 | mihomo API 变化 | 字段改名或语义变化导致界面异常 | serde 忽略未知字段；CI 同时测 stable 和 alpha 内核；通过 `/version` 检查最低支持版本，过低时提示 |
 | boa 的兼容性与性能 | 部分社区脚本无法运行或很慢 | 脚本引擎放在 trait 后面，必要时换成 `rquickjs`（[04-config.md](04-config.md#63-merge-与-script-的语义)） |
 | 杀毒软件误报与 SmartScreen | 代理工具会安装服务、修改系统设置，容易被误报；程序没有代码签名，首次运行会被 SmartScreen 拦截 | 发布说明中写明 SmartScreen 的处理方式（[07-platform.md](07-platform.md#102-windows)）；发布页列出每个产物的 sha256；被误报时向杀毒厂商提交申诉 |
-| 许可证 | 本项目采用 GPL-3.0，与 mihomo 和 CVR 相同。分发二进制时要履行 GPL 的义务；依赖的许可证必须与 GPL-3.0 兼容 | 每个发布都对应一个 tag，发布页提供完整源码；所有安装包附带本项目和 mihomo 的 `LICENSE`，以及第三方依赖的许可证清单 `assets/THIRD-PARTY-LICENSES.txt`（程序也内嵌一份，“关于”页可以查看）；`cargo deny` 拦截不兼容的依赖；CVR 只作为架构和功能的参考，不复制它的代码、测试用例和图标等资源 |
+| 许可证 | 本项目采用 GPL-3.0，与 mihomo 和 CVR 相同。分发二进制时要履行 GPL 的义务；依赖的许可证必须与 GPL-3.0 兼容 | 每个发布都对应一个 tag，发布页提供完整源码；所有安装包附带本项目和 mihomo 的 `LICENSE`，以及第三方依赖的许可证清单 `assets/THIRD-PARTY-LICENSES.txt`（程序也内嵌一份，“关于”页可以查看）；`cargo xtask licenses --check` 拦截不兼容的依赖；CVR 只作为架构和功能的参考，不复制它的代码、测试用例和图标等资源 |
 
 ## 开放问题
 
