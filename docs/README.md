@@ -4,7 +4,7 @@
 > 功能对标 [clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)，但界面层完全用原生 Rust（GPU 渲染）实现，不依赖 WebView。
 
 - 状态：设计草案 v0.1（2026-12-02）
-- 产品名：Clash Master；二进制名：`clash-master`（应用 ID 暂定，见 [08-roadmap.md](08-roadmap.md#开放问题)）
+- 产品名：Clash Master；二进制名：`clash-master`；应用 ID：`io.github.msojocs.clash_master`；仓库：<https://github.com/msojocs/clash-master>
 - 许可证：GPL-3.0。clash-verge-rev 只作为架构和功能的参考，本项目的代码、测试用例和图标等资源全部独立编写。
 
 ## 文档目录

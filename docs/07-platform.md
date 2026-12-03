@@ -19,7 +19,7 @@
 
 系统通知和打开文件、目录、URL 直接使用 GPUI 的内置能力（§7），不在 `cg-platform` 里再封装。
 
-`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。暂定为 `io.github.msojocs.clash_master`，见 [08-roadmap.md](08-roadmap.md#开放问题)。
+`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。定为 `io.github.msojocs.clash_master`，与仓库 `github.com/msojocs/clash-master` 对应。最后一段用下划线，是因为 D-Bus 和 `.desktop` 文件 ID 的规范不建议使用连字符。它决定了 `.desktop` 文件名、AUMID、托盘 id 和 polkit 策略名，发布后不再修改。
 
 **线程约定**
 
