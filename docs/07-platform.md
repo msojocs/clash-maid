@@ -583,7 +583,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 ### 10.3 Linux
 
 - **构建基线**：在 Ubuntu 22.04 容器中构建，glibc 基线为 2.35。Debian 12、Ubuntu 22.04 及更新的发行版都可以运行；RHEL 9（glibc 2.34）不支持。
-- **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader、EGL 和 Wayland 的库，它们不会被自动识别，需要在包元数据中手工声明；deb 中是 `libvulkan1, libegl1, libwayland-client0, libwayland-egl1`。deb 另外推荐（Recommends）`pkexec | policykit-1`（安装服务时提权）和 `xdg-utils`（打开网页、登记 URL scheme）。
+- **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader、EGL 和 Wayland 的库，它们不会被自动识别，需要在包元数据中手工声明；deb 中是 `libvulkan1, libegl1, libwayland-client0, libwayland-egl1`，rpm 中按 soname 写成 `libvulkan.so.1()(64bit)` 等，不依赖各发行版的包名。deb 另外推荐（Recommends）`pkexec | policykit-1`（安装服务时提权）和 `xdg-utils`（打开网页、登记 URL scheme），rpm 推荐 `polkit` 和 `xdg-utils`。
 - **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-master`）：
 
 ```text
@@ -596,10 +596,12 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 /usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_master.{png,svg}
 /usr/share/metainfo/io.github.msojocs.clash_master.metainfo.xml
 /usr/share/polkit-1/actions/io.github.msojocs.clash_master.policy
-/usr/share/doc/clash-master/{copyright,THIRD-PARTY-LICENSES.txt.gz}
+/usr/share/doc/clash-master/{copyright,THIRD-PARTY-LICENSES.txt.gz}             # deb
+/usr/share/licenses/clash-master/{LICENSE,LICENSE.mihomo,THIRD-PARTY-LICENSES.txt,NOTICE}   # rpm
 ```
 
-- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-master-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
+- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-master-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。rpm 中对应 `%post`、`%postun`（都是 `daemon-reload`）和 `%preun`（参数为 `0` 时才卸载服务）。
+- **rpm**：spec 模板是 `packaging/linux/rpm/clash-master.spec.in`，`bundle` 填入版本和文件清单后交给 `rpmbuild` 打包已经构建好的文件，不从源码构建，也不生成 debuginfo 包（release 构建已去掉调试信息）。`Release` 固定为 `1`，不带发行版后缀，同一个包用于各发行版；只拥有 `/usr/lib/clash-master` 等自己的目录，`hicolor` 等目录属于系统的包。载荷用 zstd 压缩，需要 rpm 4.14 以上。设置了 `SOURCE_DATE_EPOCH` 时，用它作为构建时间和文件时间的上限。
 - **tar.gz**：解压后是一个 `clash-master/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
 - **AppImage**：使用静态链接的新版 type2 runtime（版本和各架构的 sha256 记录在 `packaging/linux/appimage-runtime.json`），不依赖宿主的 libfuse2，但仍需要 FUSE（`fusermount3` 或 `fusermount`）；没有 FUSE 的环境可以用 `--appimage-extract-and-run` 运行。文件系统是 zstd 压缩的 squashfs，布局与软件包相同（`usr/bin/clash-master` 加 `usr/lib/clash-master/`），根目录的 `AppRun` 是指向 `usr/bin/clash-master` 的符号链接，另有桌面文件和图标。程序根据 runtime 设置的 `APPIMAGE`、`APPDIR` 环境变量认出自己运行在 AppImage 中。内含 mihomo 和服务二进制，不含 polkit 策略；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-master-service/`。runtime 的许可证（MIT，另列出静态链接的库）放在 `usr/share/doc/clash-master/LICENSE.appimage-runtime`。
 - **渲染**：GPUI 在 Linux 上通过 wgpu 渲染，优先 Vulkan，不可用时回退到 GL/GLES；它可能跳过软件渲染的适配器。多显卡机器可以用环境变量 `ZED_DEVICE_ID` 指定显卡。虚拟机、只有 llvmpipe 的环境、NVIDIA 闭源驱动、X11 和 Wayland 的组合，需要在 M0 实测（[08-roadmap.md](08-roadmap.md)）。找不到可用的图形适配器时，把错误写到 stderr 和日志，并尽量通过 D-Bus 发一条通知，而不是静默退出。
@@ -610,6 +612,6 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 | 命令 | 作用 |
 | --- | --- |
 | `cargo xtask fetch-core` | 下载内置的 mihomo，默认放到 `target/cores/`（开发构建也在这里查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC。geo 数据不随安装包分发，由应用在本机下载（[02-core.md](02-core.md#101-geo-数据)） |
-| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb、tar 和 AppImage。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`、`clash-master_<ver>_x86_64.AppImage`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库；打 AppImage 需要 `mksquashfs`（squashfs-tools，支持 zstd），runtime 下载到 `target/downloads/` 并按记录的 sha256 校验 |
+| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb、rpm、tar 和 AppImage。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`、`clash-master-<ver>-1.x86_64.rpm`（这两种包的预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`、`clash-master_<ver>_x86_64.AppImage`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库；打 rpm 需要 `rpmbuild`（Debian/Ubuntu 上在 `rpm` 包里）；打 AppImage 需要 `mksquashfs`（squashfs-tools，支持 zstd），runtime 下载到 `target/downloads/` 并按记录的 sha256 校验 |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
-| `cargo xtask release-manifest [--notes <file>] [--dir <dir>] [--out <file>]` | 汇总产物目录（默认 `target/bundle/`）中本版本各平台产物的 sha256 和大小，生成 `latest.json`（§9.1）；`--notes` 是 Markdown 格式的更新说明，`pub_date` 取 `SOURCE_DATE_EPOCH`，没有设置时取当前时间。下载地址用 GitHub 保存附件时的文件名（字母、数字和 `._+-` 以外的字符换成 `.`，例如预发布 deb 版本号中的 `~`）。目前只认 deb、tar 和 AppImage；用 CI 中的私钥签名在 M5 实现 |
+| `cargo xtask release-manifest [--notes <file>] [--dir <dir>] [--out <file>]` | 汇总产物目录（默认 `target/bundle/`）中本版本各平台产物的 sha256 和大小，生成 `latest.json`（§9.1）；`--notes` 是 Markdown 格式的更新说明，`pub_date` 取 `SOURCE_DATE_EPOCH`，没有设置时取当前时间。下载地址用 GitHub 保存附件时的文件名（字母、数字和 `._+-` 以外的字符换成 `.`，例如预发布 deb、rpm 版本号中的 `~`）。目前只认 deb、rpm、tar 和 AppImage；用 CI 中的私钥签名在 M5 实现 |

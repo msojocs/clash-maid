@@ -1,0 +1,58 @@
+# cargo xtask bundle --format rpm 填入 @…@，把 @STAGE@ 中已经构建好的文件打成 rpm（docs/07-platform.md §10.3）
+
+# 程序在 release 构建时已经去掉调试信息，不再拆分或改动
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+# 各发行版默认的压缩方式不同，固定下来
+%global _binary_payload w19.zstdio
+# 设置了 SOURCE_DATE_EPOCH 时用它作为构建时间和文件时间的上限；rpm 4.20 起改用 build_mtime_policy
+%global use_source_date_epoch_as_buildtime 1
+%global build_mtime_policy clamp_to_source_date_epoch
+%if %{lua: print(rpm.vercmp(rpm.expand("%{?rpmversion}"), "4.20") < 0 and 1 or 0)}
+%global clamp_mtime_to_source_date_epoch 1
+%endif
+
+Name:           clash-master
+Version:        @VERSION@
+Release:        1
+Summary:        Proxy client for the mihomo core
+License:        GPL-3.0-only
+URL:            @URL@
+# wgpu 在运行时 dlopen 这些库，自动依赖看不到
+Requires:       libvulkan.so.1()(64bit)
+Requires:       libEGL.so.1()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
+# 安装服务时用 pkexec 提权；打开网页、登记 URL scheme 用 xdg-utils
+Recommends:     polkit
+Recommends:     xdg-utils
+
+%description
+Clash Master is a desktop client for the mihomo proxy core. It imports and
+updates subscriptions, switches proxies, shows the connections, rules and
+logs, and sets the system proxy or the TUN mode.
+
+%install
+cp -a '@STAGE@/.' '%{buildroot}/'
+
+# 段落之间的注释会算进上一段的脚本，脚本的说明写在脚本里
+%post
+# 服务默认不启用，只让 systemd 读到包里的 unit（docs/03-service.md §7）
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi
+
+%preun
+# 卸载（$1 为 0）时停止并删除 TUN 服务和它的状态；升级时不动，服务继续使用原来的状态
+if [ "$1" -eq 0 ] && [ -x /usr/lib/clash-master/clash-master-service ]; then
+    /usr/lib/clash-master/clash-master-service uninstall || :
+fi
+
+%postun
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi
+
+%files
+@FILES@

@@ -1,7 +1,7 @@
-//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|tar|appimage`。
+//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|rpm|tar|appimage`。
 //!
 //! 以 release 构建主程序和服务，和内置内核、许可证一起放进 `target/bundle-work/` 下的目录，
-//! 再交给 `dpkg-deb`、`tar` 或 `mksquashfs`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
+//! 再交给 `dpkg-deb`、`rpmbuild`、`tar` 或 `mksquashfs`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
 
 use std::fs;
 use std::io::Write as _;
@@ -19,6 +19,7 @@ const HOMEPAGE: &str = env!("CARGO_PKG_REPOSITORY");
 const LINUX: &str = "packaging/linux";
 const NOTICE: &str = "packaging/NOTICE";
 const UNIT_TEMPLATE: &str = "crates/service/dist/clash-master-service.service.in";
+const RPM_SPEC: &str = "packaging/linux/rpm/clash-master.spec.in";
 /// 软件包中的 `<install>`，服务的 `install` 认这个位置（docs/03-service.md §7）
 const PACKAGE_INSTALL_DIR: &str = "usr/lib/clash-master";
 const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
@@ -35,6 +36,7 @@ const DEB_DESCRIPTION: &str = "Proxy client for the mihomo core
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Deb,
+    Rpm,
     Tar,
     AppImage,
 }
@@ -43,15 +45,17 @@ impl Format {
     pub fn parse(s: &str) -> Result<Self> {
         Ok(match s {
             "deb" => Self::Deb,
+            "rpm" => Self::Rpm,
             "tar" => Self::Tar,
             "appimage" => Self::AppImage,
-            _ => bail!("unsupported format {s}; supported: deb, tar, appimage"),
+            _ => bail!("unsupported format {s}; supported: deb, rpm, tar, appimage"),
         })
     }
 
     fn name(self) -> &'static str {
         match self {
             Self::Deb => "deb",
+            Self::Rpm => "rpm",
             Self::Tar => "tar",
             Self::AppImage => "appimage",
         }
@@ -87,6 +91,7 @@ pub fn bundle(options: Options) -> Result<()> {
     }
     let file = match options.format {
         Format::Deb => deb(&root, &inputs, arch, &work, &out)?,
+        Format::Rpm => rpm(&root, &inputs, arch, &work, &out)?,
         Format::Tar => tar(&root, &inputs, arch, &work, &out)?,
         Format::AppImage => appimage(&root, &inputs, arch, &work, &out)?,
     };
@@ -241,19 +246,13 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
         _ => bail!("no Debian architecture for {arch}"),
     };
     let linux = root.join(LINUX);
-    let metainfo = metainfo(&linux)?;
 
     // dpkg-shlibdeps 要在有 debian/control 的目录里运行，包的内容按惯例放在 debian/<包名>/
     let tree = Tree { root: work.join("debian/clash-master") };
     fs::create_dir_all(&tree.root).with_context(|| format!("creating {}", tree.root.display()))?;
     fs::write(work.join("debian/control"), "Source: clash-master\n\nPackage: clash-master\nArchitecture: any\n")
         .context("writing debian/control")?;
-    tree.copy("usr/bin/clash-master", &inputs.app, 0o755)?;
-    install_files(&tree, PACKAGE_INSTALL_DIR, inputs, InstallKind::Deb)?;
-    let service = format!("/{PACKAGE_INSTALL_DIR}/clash-master-service");
-    tree.put("usr/lib/systemd/system/clash-master-service.service", unit(root, &service)?, 0o644)?;
-    desktop_files(&tree, &linux, &metainfo)?;
-    tree.copy(&format!("usr/share/polkit-1/actions/{APP_ID}.policy"), &linux.join(format!("{APP_ID}.policy")), 0o644)?;
+    package_files(root, &tree, inputs, InstallKind::Deb)?;
     tree.copy("usr/share/doc/clash-master/copyright", &linux.join("deb/copyright"), 0o644)?;
     let licenses = fs::read(root.join(crate::licenses::OUTPUT)).context("reading the third-party licenses")?;
     tree.put("usr/share/doc/clash-master/THIRD-PARTY-LICENSES.txt.gz", gzip(&licenses)?, 0o644)?;
@@ -277,7 +276,7 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
          Priority: optional\n\
          Homepage: {HOMEPAGE}\n\
          Description: {DEB_DESCRIPTION}\n",
-        version = deb_version(VERSION),
+        version = package_version(VERSION),
     );
     tree.put("DEBIAN/control", control, 0o644)?;
     tree.put("DEBIAN/md5sums", md5sums, 0o644)?;
@@ -285,7 +284,7 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     tree.copy("DEBIAN/prerm", &linux.join("deb/prerm"), 0o755)?;
     tree.fix_dirs()?;
 
-    let file = out.join(format!("clash-master_{}_{deb_arch}.deb", deb_version(VERSION)));
+    let file = out.join(format!("clash-master_{}_{deb_arch}.deb", package_version(VERSION)));
     let status = Command::new("dpkg-deb")
         .args(["--root-owner-group", "-Zxz", "--build"])
         .arg(&tree.root)
@@ -294,6 +293,58 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
         .context("failed to run dpkg-deb")?;
     ensure!(status.success(), "dpkg-deb failed");
     Ok(file)
+}
+
+/// 用 rpmbuild 打包：库依赖由它从 ELF 中自动生成，dlopen 的库写在 spec 模板里
+fn rpm(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let tree = Tree { root: work.join("root") };
+    package_files(root, &tree, inputs, InstallKind::Rpm)?;
+    let licenses = "usr/share/licenses/clash-master";
+    tree.copy(&format!("{licenses}/LICENSE"), &root.join("LICENSE"), 0o644)?;
+    tree.copy(&format!("{licenses}/LICENSE.mihomo"), &inputs.core_license, 0o644)?;
+    tree.copy(&format!("{licenses}/THIRD-PARTY-LICENSES.txt"), &root.join(crate::licenses::OUTPUT), 0o644)?;
+    tree.copy(&format!("{licenses}/NOTICE"), &root.join(NOTICE), 0o644)?;
+    tree.fix_dirs()?;
+
+    // 只拥有自己的目录，hicolor 等系统目录属于别的包
+    let dirs = [PACKAGE_INSTALL_DIR.to_owned(), format!("{PACKAGE_INSTALL_DIR}/cores"), licenses.to_owned()];
+    let mut files: Vec<String> = dirs.iter().map(|dir| format!("%dir /{dir}")).collect();
+    for file in tree.files()? {
+        let file = file.to_str().context("the file name is not UTF-8")?;
+        let license = if file.starts_with(licenses) { "%license " } else { "" };
+        files.push(format!("{license}/{file}"));
+    }
+    let stage = tree.root.to_str().context("the work directory is not UTF-8")?;
+    ensure!(!stage.contains('\''), "the work directory {stage} contains a quote");
+    let template = fs::read_to_string(root.join(RPM_SPEC)).with_context(|| format!("reading {RPM_SPEC}"))?;
+    let fields =
+        [("@VERSION@", package_version(VERSION)), ("@URL@", HOMEPAGE.to_owned()), ("@STAGE@", stage.to_owned())];
+    let mut spec = template;
+    for (placeholder, value) in fields.into_iter().chain([("@FILES@", files.join("\n"))]) {
+        ensure!(spec.contains(placeholder), "{RPM_SPEC} has no {placeholder}");
+        spec = spec.replace(placeholder, &value);
+    }
+    let spec_path = work.join("clash-master.spec");
+    fs::write(&spec_path, spec).with_context(|| format!("writing {}", spec_path.display()))?;
+
+    let topdir = work.join("rpmbuild");
+    // 没有构建依赖要检查；--nodeps 也免得在没有 rpm 数据库的系统上报错
+    let status = Command::new("rpmbuild")
+        .args(["-bb", "--nodeps", "--target", arch, "--define"])
+        .arg(format!("_topdir {}", topdir.display()))
+        .arg(&spec_path)
+        .status()
+        .context("failed to run rpmbuild; it is in the rpm package")?;
+    ensure!(status.success(), "rpmbuild failed");
+    let name = rpm_name(VERSION, arch);
+    let file = out.join(&name);
+    let built = topdir.join("RPMS").join(arch).join(&name);
+    fs::copy(&built, &file).with_context(|| format!("copying {} to {}", built.display(), file.display()))?;
+    Ok(file)
+}
+
+pub fn rpm_name(version: &str, arch: &str) -> String {
+    format!("clash-master-{}-1.{arch}.rpm", package_version(version))
 }
 
 /// 解压后是一个 `clash-master/` 目录，程序和 `<install>` 在同一层
@@ -370,6 +421,18 @@ pub fn appimage_name(version: &str, arch: &str) -> String {
     format!("clash-master_{version}_{arch}.AppImage")
 }
 
+/// deb 和 rpm 共有的文件：程序、`<install>`、systemd unit、桌面文件和 polkit 策略
+fn package_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -> Result<()> {
+    let linux = root.join(LINUX);
+    let metainfo = metainfo(&linux)?;
+    tree.copy("usr/bin/clash-master", &inputs.app, 0o755)?;
+    install_files(tree, PACKAGE_INSTALL_DIR, inputs, kind)?;
+    let service = format!("/{PACKAGE_INSTALL_DIR}/clash-master-service");
+    tree.put("usr/lib/systemd/system/clash-master-service.service", unit(root, &service)?, 0o644)?;
+    desktop_files(tree, &linux, &metainfo)?;
+    tree.copy(&format!("usr/share/polkit-1/actions/{APP_ID}.policy"), &linux.join(format!("{APP_ID}.policy")), 0o644)
+}
+
 /// AppStream 元数据，必须写了本版本的 `<release>`
 fn metainfo(linux: &Path) -> Result<String> {
     let path = linux.join(format!("{APP_ID}.metainfo.xml"));
@@ -400,8 +463,8 @@ fn unit(root: &Path, binary: &str) -> Result<String> {
     Ok(template.replace("@BINARY@", binary))
 }
 
-/// semver 的预发布版本排在正式版之前，Debian 里要用 `~` 才是这个顺序
-pub fn deb_version(version: &str) -> String {
+/// semver 的预发布版本排在正式版之前，deb 和 rpm 里都要用 `~` 才是这个顺序
+pub fn package_version(version: &str) -> String {
     version.replacen('-', "~", 1)
 }
 
@@ -451,10 +514,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debian_versions_sort_prereleases_first() {
-        assert_eq!(deb_version("0.1.0"), "0.1.0");
-        assert_eq!(deb_version("0.2.0-alpha.1"), "0.2.0~alpha.1");
-        assert_eq!(deb_version("0.2.0-rc-1"), "0.2.0~rc-1");
+    fn package_versions_sort_prereleases_first() {
+        assert_eq!(package_version("0.1.0"), "0.1.0");
+        assert_eq!(package_version("0.2.0-alpha.1"), "0.2.0~alpha.1");
+        assert_eq!(package_version("0.2.0-rc-1"), "0.2.0~rc-1");
+        assert_eq!(rpm_name("0.2.0-alpha.1", "aarch64"), "clash-master-0.2.0~alpha.1-1.aarch64.rpm");
     }
 
     #[test]
