@@ -30,7 +30,7 @@ use cg_core::events::CoreEvent;
 use cg_core::profiles::download::Strategy;
 use cg_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
 use cg_core::settings::Timing;
-use cg_core::{AppCore, CoreTask};
+use cg_core::{AppCore, CoreTask, ErrorKind};
 use cg_mihomo::TunnelMode;
 use cg_platform::install::Install;
 use gpui_kit::component::WindowExt as _;
@@ -223,6 +223,7 @@ fn run_now(command: Command, shortcut: bool, cx: &mut App) {
             set_tun_then(enable, announce(shortcut, state, cx), cx);
         }
         Command::InstallService => service::confirm(ServiceAction::Install, cx),
+        Command::TakeOverService => service::confirm_take_over(cx),
         Command::ResumeSysproxyGuard => {
             let task = core.resume_sysproxy_guard();
             spawn_result(cx, async move { task.await.map(|()| Some(t!("notify.guard_resumed").into_owned())) });
@@ -479,6 +480,9 @@ fn on_event(event: CoreEvent, cx: &mut App) {
     match event {
         CoreEvent::CoreCrashed { error, attempt } => {
             notify::show(Level::Warning, Some(t!("core.crashed_toast", n = attempt).into()), error.detail, cx);
+        }
+        CoreEvent::CoreFailed { error, .. } if error.kind == ErrorKind::ServiceBusy => {
+            service::offer_take_over(&error, cx);
         }
         CoreEvent::CoreFailed { error, last_output } => {
             let mut detail = error.detail;

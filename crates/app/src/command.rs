@@ -14,6 +14,8 @@ pub enum Command {
     ResumeSysproxyGuard,
     /// 打开安装服务的确认对话框（TUN 不可用时通知上的按钮）
     InstallService,
+    /// 打开接管服务的确认对话框（服务被另一个用户占用时通知上的按钮）
+    TakeOverService,
     ModeRule,
     ModeGlobal,
     ModeDirect,
@@ -27,7 +29,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 25] = [
+    pub const ALL: [Command; 26] = [
         Command::Quit,
         Command::ShowWindow,
         Command::ToggleWindow,
@@ -36,6 +38,7 @@ impl Command {
         Command::ToggleTun,
         Command::ResumeSysproxyGuard,
         Command::InstallService,
+        Command::TakeOverService,
         Command::ModeRule,
         Command::ModeGlobal,
         Command::ModeDirect,
@@ -66,6 +69,7 @@ impl Command {
             Command::ToggleTun => "toggle-tun",
             Command::ResumeSysproxyGuard => "resume-sysproxy-guard",
             Command::InstallService => "install-service",
+            Command::TakeOverService => "take-over-service",
             Command::ModeRule => "mode-rule",
             Command::ModeGlobal => "mode-global",
             Command::ModeDirect => "mode-direct",

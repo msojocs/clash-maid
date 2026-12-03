@@ -409,6 +409,19 @@ impl AppCore {
         })
     }
 
+    /// 另一个用户占用服务时，用户确认后接管服务启动内核（docs/03-service.md §5）。同样记住启动的选择
+    pub fn take_over_service(&self) -> CoreTask<()> {
+        let this = self.clone();
+        CoreTask::spawn(&self.inner.rt, async move {
+            let inner = &this.inner;
+            this.remember_running(true).await;
+            if inner.runtime.current().is_none() {
+                inner.runtime.refresh().await?;
+            }
+            inner.core.take_over().await
+        })
+    }
+
     /// 用户停止内核。下次打开应用时也不启动。
     pub fn stop_core(&self) -> CoreTask<()> {
         let this = self.clone();

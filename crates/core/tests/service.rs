@@ -279,9 +279,17 @@ async fn runs_the_core_through_the_service() {
     manager.restart().await.unwrap();
     let (mode, fifth) = running(&manager.state().core);
     assert_eq!(mode, RunMode::Service);
+    // 接管自己占用的服务与启动相同；已在运行时直接返回
+    manager.take_over().await.unwrap();
+    assert_eq!(running(&manager.state().core).1, fifth);
+    manager.stop().await.unwrap();
+    manager.take_over().await.unwrap();
+    let (mode, sixth) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    assert!(!alive(fifth));
     manager.shutdown().await;
     assert_eq!(manager.state().core, CoreState::Stopped);
-    assert!(!alive(fifth));
+    assert!(!alive(sixth));
     service.terminate().await;
 
     // 卸载删除服务的状态目录（可信内核、所有者目录）

@@ -1,10 +1,13 @@
-//! 在应用里安装、修复、卸载服务（docs/03-service.md §7）。放在全局：关闭窗口不会丢掉结果，通知上的按钮也能发起
+//! 在应用里安装、修复、卸载服务（docs/03-service.md §7），以及接管另一个用户占用的服务（§5）。
+//! 放在全局：关闭窗口不会丢掉结果，通知上的按钮也能发起
+
+use std::time::{Duration, Instant};
 
 use cg_core::core::manager::{RunState, ServiceHealth};
 use cg_core::core::service::CLIENT_VERSION;
 use cg_core::core::service_admin::ServiceAction;
 use cg_core::settings::Timing;
-use cg_core::{AppCore, ServiceOutcome};
+use cg_core::{AppCore, CoreError, ServiceOutcome};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -13,10 +16,13 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use super::notify::{self, Level};
+use super::notify::{self, Alert, Level};
 use super::{models, window};
+use crate::command::Command;
 
 const DIALOG_WIDTH: f32 = 560.;
+/// 同一件事可能同时报告几次（被接管的事件和正在进行的重载），这段时间里只询问一次是否接管
+const TAKE_OVER_DEDUP: Duration = Duration::from_secs(2);
 
 pub struct ServiceManager {
     core: AppCore,
@@ -28,12 +34,24 @@ pub struct ServiceManager {
     checking: Option<Task<()>>,
     /// 从 TUN 开关发起、还没有就绪：给出手动命令之后，重新检查时服务就绪就打开 TUN
     enable_tun: bool,
+    /// 正在接管服务
+    taking_over: Option<Task<()>>,
+    /// 上一次询问是否接管的时间
+    offered_at: Option<Instant>,
 }
 
 impl ServiceManager {
     pub fn new(core: &AppCore, cx: &mut App) -> Entity<Self> {
         let available = core.can_manage_service();
-        cx.new(|_| Self { core: core.clone(), available, running: None, checking: None, enable_tun: false })
+        cx.new(|_| Self {
+            core: core.clone(),
+            available,
+            running: None,
+            checking: None,
+            enable_tun: false,
+            taking_over: None,
+            offered_at: None,
+        })
     }
 
     pub fn available(&self) -> bool {
@@ -105,6 +123,81 @@ impl ServiceManager {
         }));
         cx.notify();
     }
+
+    fn take_over(&mut self, cx: &mut Context<Self>) {
+        if self.taking_over.is_some() {
+            return;
+        }
+        tracing::info!("taking over the system service");
+        let task = self.core.take_over_service();
+        self.taking_over = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.taking_over = None;
+                cx.notify();
+            });
+            cx.update(|cx| match result {
+                Ok(()) => notify::success(t!("service.taken_over"), cx),
+                Err(e) => notify::core_error(&e, cx),
+            });
+        }));
+        cx.notify();
+    }
+
+    fn should_offer(&mut self) -> bool {
+        let now = Instant::now();
+        if self.taking_over.is_some() || self.offered_at.is_some_and(|at| now - at < TAKE_OVER_DEDUP) {
+            return false;
+        }
+        self.offered_at = Some(now);
+        true
+    }
+}
+
+/// 服务被另一个用户占用（开启 TUN 时启动内核，或者内核被对方接管）：询问是否接管。
+/// 主窗口在前台时直接打开对话框，否则发通知，通知上的按钮打开对话框
+pub fn offer_take_over(error: &CoreError, cx: &mut App) {
+    let model = models(cx).service.clone();
+    if !model.update(cx, |model, _| model.should_offer()) {
+        return;
+    }
+    if window::is_active(cx) {
+        confirm_take_over(cx);
+    } else {
+        Alert::new("service-busy", Level::Error, t!("service.take_over_desc"))
+            .title(notify::error_title(error))
+            .action(Command::TakeOverService, t!("service.take_over"))
+            .show(cx);
+    }
+}
+
+/// 确认之后接管：服务停止另一个用户的内核，再启动这边的
+pub fn confirm_take_over(cx: &mut App) {
+    cx.defer(|cx| {
+        let model = models(cx).service.clone();
+        if model.read(cx).taking_over.is_some() {
+            return;
+        }
+        window::show(cx);
+        let Some(handle) = window::handle(cx) else { return };
+        let _ = handle.update(cx, move |_, window, cx| {
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                let model = model.clone();
+                dialog
+                    .title(t!("service.take_over_title").into_owned())
+                    .description(SharedString::from(t!("service.take_over_desc")))
+                    .width(px(DIALOG_WIDTH))
+                    .show_cancel(true)
+                    .cancel_text(t!("service.take_over_later").into_owned())
+                    .ok_text(t!("service.take_over").into_owned())
+                    .ok_variant(ButtonVariant::Danger)
+                    .on_ok(move |_, _, cx| {
+                        model.update(cx, |model, cx| model.take_over(cx));
+                        true
+                    })
+            });
+        });
+    });
 }
 
 /// 设置页和通知上的入口：确认之后以管理员身份运行

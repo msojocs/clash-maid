@@ -1,7 +1,7 @@
 //! 提示：主窗口打开时显示在窗口里，否则交给系统通知（docs/07-platform.md §7.1）
 
-use cg_core::CoreError;
 use cg_core::events::NoticeLevel;
+use cg_core::{CoreError, ErrorKind};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, SharedString, SystemNotification, SystemNotificationAction};
@@ -131,12 +131,16 @@ pub fn warning(message: impl Into<SharedString>, cx: &mut App) {
     show(Level::Warning, None, message, cx);
 }
 
-/// 错误的标题是错误类型，正文是细节
+/// 错误的标题是错误类型，正文是细节。服务被另一个用户占用时询问是否接管
 pub fn core_error(error: &CoreError, cx: &mut App) {
     if error.is_cancelled() {
         return;
     }
     tracing::debug!("showing an error: {error}");
+    if error.kind == ErrorKind::ServiceBusy {
+        super::service::offer_take_over(error, cx);
+        return;
+    }
     show(Level::Error, Some(error_title(error).into()), error.detail.clone(), cx);
 }
 

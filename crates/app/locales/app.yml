@@ -307,6 +307,23 @@ service:
   check_again:
     en: Check again
     zh-CN: 重新检查
+  take_over:
+    en: Take over
+    zh-CN: 接管
+  take_over_later:
+    en: Not Now
+    zh-CN: 暂不
+  take_over_title:
+    en: The service is in use by another user
+    zh-CN: 服务正被其他用户使用
+  take_over_desc:
+    en: >-
+      Another user on this computer is running their core through the system service, so TUN mode cannot start here.
+      Taking over stops their core (including their TUN) and starts yours.
+    zh-CN: 这台电脑上的另一个用户正在通过系统服务运行内核，所以这里无法使用 TUN 模式。接管会停止对方的内核（包括对方的 TUN），再启动你的内核。
+  taken_over:
+    en: Took over the service; the core is running
+    zh-CN: 已接管服务，内核正在运行
   health_unknown:
     en: Checking the service
     zh-CN: 正在检查服务
@@ -2376,6 +2393,9 @@ notice:
   profile_fallback:
     en: The current profile cannot be used; running without it for now
     zh-CN: 当前订阅无法使用，暂时不使用订阅运行
+  service_taken_over:
+    en: Another user took over the system service; the core now runs directly
+    zh-CN: 另一个用户接管了系统服务，内核改为直接运行
   sysproxy_contended:
     en: Another program keeps changing the system proxy; the guard is paused
     zh-CN: 其他程序反复修改系统代理，已暂停守护

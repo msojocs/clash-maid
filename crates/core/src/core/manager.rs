@@ -31,7 +31,7 @@ use super::service::{self, ServiceClient, ServiceProbe};
 use super::validator::Validator;
 use crate::controller::Controller;
 use crate::error::{CoreError, ErrorKind, Result};
-use crate::events::CoreEvent;
+use crate::events::{CoreEvent, Notice, NoticeLevel};
 use crate::runtime::RuntimeConfig;
 use crate::task::cancellable;
 
@@ -169,6 +169,7 @@ type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
     Start(Reply<()>),
+    TakeOver(Reply<()>),
     Stop(StopReason, Reply<()>),
     Restart(Option<Arc<RuntimeConfig>>, Reply<ApplyStrategy>),
     Apply(Arc<RuntimeConfig>, Reply<ApplyReport>),
@@ -279,6 +280,12 @@ impl CoreManager {
     /// 用当前的运行时配置（最近一次 [`apply`](Self::apply) 的配置）启动内核；已在运行时直接返回
     pub async fn start(&self) -> Result<()> {
         self.request(Command::Start).await
+    }
+
+    /// 另一个用户占用服务时，用户确认后接管：服务停止对方的内核，再启动这边的（docs/03-service.md §5）。
+    /// 已在运行时直接返回
+    pub async fn take_over(&self) -> Result<()> {
+        self.request(Command::TakeOver).await
     }
 
     pub async fn stop(&self) -> Result<()> {
@@ -464,7 +471,10 @@ impl Actor {
             };
             match command {
                 Command::Start(reply) => {
-                    let _ = reply.send(self.user_start().await);
+                    let _ = reply.send(self.user_start(false).await);
+                }
+                Command::TakeOver(reply) => {
+                    let _ = reply.send(self.user_start(true).await);
                 }
                 Command::Stop(reason, reply) => {
                     self.stop(reason).await;
@@ -585,13 +595,14 @@ impl Actor {
         Ok(())
     }
 
-    async fn user_start(&mut self) -> Result<()> {
+    /// `force`：服务被另一个用户占用时接管
+    async fn user_start(&mut self, force: bool) -> Result<()> {
         if self.instance.is_some() {
             return Ok(());
         }
         self.retry_at = None;
         self.crashes.reset();
-        let result = self.start().await;
+        let result = self.start_with(force).await;
         if let Err(e) = &result {
             self.fail_or_stop(e.clone()).await;
         }
@@ -608,13 +619,13 @@ impl Actor {
             }
         }
         self.stop(StopReason::Restart).await;
-        self.user_start().await.map(|()| ApplyStrategy::Restart)
+        self.user_start(false).await.map(|()| ApplyStrategy::Restart)
     }
 
     /// 配置变化后重试启动失败的内核。再次失败只体现在状态里：配置已经记下，修改本身是成功的，
     /// 否则内核坏掉时用户无法修改任何设置
     async fn retry_failed(&mut self) -> ApplyStrategy {
-        match self.user_start().await {
+        match self.user_start(false).await {
             Ok(()) => ApplyStrategy::Restart,
             Err(_) => ApplyStrategy::Deferred,
         }
@@ -643,9 +654,13 @@ impl Actor {
     }
 
     async fn start(&mut self) -> Result<()> {
+        self.start_with(false).await
+    }
+
+    async fn start_with(&mut self, force: bool) -> Result<()> {
         let token = CancellationToken::new();
         *self.shared.op.lock() = token.clone();
-        let result = self.start_inner(&token).await;
+        let result = self.start_inner(&token, force).await;
         if let Err(e) = &result
             && !e.is_cancelled()
         {
@@ -654,7 +669,7 @@ impl Actor {
         result
     }
 
-    async fn start_inner(&mut self, token: &CancellationToken) -> Result<()> {
+    async fn start_inner(&mut self, token: &CancellationToken, force: bool) -> Result<()> {
         let config = self
             .desired
             .clone()
@@ -669,7 +684,7 @@ impl Actor {
         if mode == RunMode::Sidecar {
             return self.start_sidecar(token, config, channel).await;
         }
-        match self.start_service(token, config.clone(), channel).await {
+        match self.start_service(token, config.clone(), channel, force).await {
             // 只是偏好服务模式（没有开启 TUN）时，服务这边的问题不妨碍直接运行内核
             Err(e) if falls_back(&e) && !wants_tun(&config) => {
                 tracing::warn!("cannot start the core through the system service, running it directly: {e}");
@@ -721,6 +736,7 @@ impl Actor {
         token: &CancellationToken,
         config: Arc<RuntimeConfig>,
         channel: CoreChannel,
+        force: bool,
     ) -> Result<()> {
         let service = self.deps.service.clone().ok_or_else(|| CoreError::internal("no system service client"))?;
         let bundle = self.bundle(&config).await?;
@@ -729,7 +745,7 @@ impl Actor {
         let since = cancellable(token, service.log_seq()).await?;
         self.deps.output.begin(format!("starting the {channel:?} core through the system service"));
         let logs = service.pump_logs(since, self.deps.output.clone());
-        let started = match cancellable(token, service.start(channel, bundle, false)).await {
+        let started = match cancellable(token, service.start(channel, bundle, force)).await {
             Ok(started) => started,
             Err(e) => {
                 if e.is_cancelled() {
@@ -886,9 +902,21 @@ impl Actor {
             InstanceEvent::Service(Ok(ServiceEvent::CoreRestarted { pid })) => self.on_service_restarted(pid).await,
             InstanceEvent::Service(Ok(ServiceEvent::TakenOver)) => {
                 self.instance = None;
-                self.active = None;
+                let active = self.active.take();
                 let error = taken_over();
                 tracing::warn!("{error}");
+                // 只是偏好服务模式时改为直接运行，不需要用户决定；开启了 TUN 时由用户决定是否接管回来
+                if active.is_some_and(|config| !wants_tun(&config)) {
+                    match self.start().await {
+                        Ok(()) => {
+                            let notice = Notice::new(NoticeLevel::Info, "notice.service_taken_over", "");
+                            self.emit(CoreEvent::Notice(notice));
+                        }
+                        Err(e) if e.is_cancelled() => self.set_core(CoreState::Stopped),
+                        Err(e) => self.enter_failed(e, true).await,
+                    }
+                    return;
+                }
                 self.enter_failed(error, true).await;
             }
             InstanceEvent::Service(Err(e)) => {
@@ -1134,12 +1162,16 @@ fn wants_tun(config: &RuntimeConfig) -> bool {
         || config.config.get("tun").and_then(|tun| tun.get("enable")).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// 服务模式启动失败时可以改为直接运行的错误。配置无效直接运行也一样；
-/// 另一个用户占用服务时需要用户决定是否接管
+/// 服务模式启动失败时可以改为直接运行的错误。配置无效直接运行也一样。
+/// 另一个用户占用服务时也直接运行，不打扰对方；开启了 TUN 时才由用户决定是否接管
 fn falls_back(error: &CoreError) -> bool {
     matches!(
         error.kind,
-        ErrorKind::Service | ErrorKind::ServiceBundle | ErrorKind::CoreNotFound | ErrorKind::CoreStartFailed
+        ErrorKind::Service
+            | ErrorKind::ServiceBusy
+            | ErrorKind::ServiceBundle
+            | ErrorKind::CoreNotFound
+            | ErrorKind::CoreStartFailed
     )
 }
 

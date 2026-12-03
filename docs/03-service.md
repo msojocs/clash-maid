@@ -67,7 +67,8 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - 之后可以用 `allow-user` 增加用户，同样需要提权。
 5. **单一所有者**
    - 同一时刻只有一个所有者的内核在运行。
-   - 另一个被授权的用户发起 `StartCore` 时，返回 `OwnerBusy`；对方选择“接管”（`force = true`）后，服务先停止旧所有者的内核，再启动新的。
+   - 另一个被授权的用户发起 `StartCore` 时，返回 `OwnerBusy`；对方选择“接管”（`force = true`）后，服务先校验新配置，再停止旧所有者的内核、启动新的，旧所有者收到 `TakenOver`。
+   - 主程序只在需要 TUN 时询问用户是否接管；只是偏好服务模式时直接运行内核，不打扰对方（[02-core.md](02-core.md#41-service-模式)）。
 6. **mihomo 自身的特权面**：所有者能完全控制配置和控制器 API，所以 mihomo 里会读写文件或改动系统的功能都要逐个收口。
    - **控制器地址**：`external-controller-unix` 不受 `SAFE_PATHS` 限制，mihomo 会先删除该路径，再在那里绑定 socket。服务始终用命令行参数覆盖它：Linux 传 `-ext-ctl-unix`；Windows 除了 `-ext-ctl-pipe`，也传一个工作目录内的 `-ext-ctl-unix`，因为 Windows 同样支持 unix socket。`PUT /configs` 不会重建控制器，`POST /restart` 会带着同样的参数重新启动，参数不会失效。
    - **内核自升级**：`POST /upgrade` 会从 GitHub 下载官方发行包，用它替换正在运行的内核文件。下载只信任系统根证书，所以换不成任意程序，但可信内核会因此与 manifest 不一致。为此：Linux 的 unit 用 `ReadOnlyPaths=` 把 `cores/` 设为只读；Windows 上服务在内核运行期间持有内核文件的句柄，且不与其他句柄共享写入和删除权限，改名和覆盖都会失败。
