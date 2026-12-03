@@ -33,6 +33,8 @@ pub enum ErrorKind {
     Download,
     /// geo 数据下载、校验或导入失败
     GeoData,
+    /// 检查应用更新失败：下载或解析更新清单
+    AppUpdate,
     /// 设置无法保存或校验失败
     Settings,
     /// 新的入站端口已被其他程序占用
@@ -73,6 +75,7 @@ impl ErrorKind {
             Self::ProfileInUse => "error.profile.in_use",
             Self::Download => "error.profile.download",
             Self::GeoData => "error.geo",
+            Self::AppUpdate => "error.app_update",
             Self::Settings => "error.settings",
             Self::PortInUse => "error.port_in_use",
             Self::Io => "error.io",

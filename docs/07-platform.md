@@ -503,6 +503,8 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 
 ## 9. 应用自动更新
 
+M4 只实现了检查与提示（§9.2）：读取清单，有新版本时提示并给出发布页链接，不下载安装包。清单的签名校验和按安装方式原地更新（§9.3）在 M5 实现，在那之前不使用清单中的下载地址。
+
 ### 9.1 更新清单
 
 每次发布时生成 `latest.json`，并用 minisign（Ed25519）签名得到 `latest.json.minisig`：
@@ -525,19 +527,23 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 }
 ```
 
-- **验证**：用 `minisign-verify` 校验签名。程序内置两把公钥（主钥和备用钥），任意一把验证通过即可，便于轮换密钥。下载的安装包按清单中的 `sha256` 校验，清单本身已经签过名，所以安装包不需要单独签名。
-- **拒绝降级**：`version` 必须大于当前版本，防止重放旧清单。
-- **地址**：稳定版使用 GitHub Releases 的 `releases/latest/download/latest.json`；Alpha 版使用固定 tag `updater-alpha` 下的同名文件。下载时使用与订阅相同的策略回退：直连 → 内核代理 → 系统代理（[05-profiles.md](05-profiles.md#41-请求)）。
+- **验证**（M5）：用 `minisign-verify` 校验签名。程序内置两把公钥（主钥和备用钥），任意一把验证通过即可，便于轮换密钥。下载的安装包按清单中的 `sha256` 校验，清单本身已经签过名，所以安装包不需要单独签名。原地更新必须先通过签名校验。
+- **M4 读取的字段**：清单还没有校验，只读取 `version`、`pub_date`、`notes`（超过 32 KiB 截断）和 `service_protocol`，其余字段忽略。链接总是本项目的发布页 `https://github.com/msojocs/clash-master/releases/tag/v<version>`，`version` 会拼进链接，所以必须是语义化版本（可以带 `v` 前缀）。
+- **拒绝降级**：`version` 必须大于当前版本，防止重放旧清单。按语义化版本的优先级比较：预发布版本早于同号的正式版，构建元数据不参与比较。
+- **地址**：稳定版使用 GitHub Releases 的 `releases/latest/download/latest.json`；Alpha 版使用固定 tag `updater-alpha` 下的同名文件。发布稳定版时也更新 `updater-alpha` 下的清单，让 Alpha 渠道的用户收到更新的正式版。两个渠道的版本都发布在 `v<version>` tag 下。清单限制为 256 KiB。
+- **下载策略**：与订阅相同的策略回退（[05-profiles.md](05-profiles.md#41-请求)），但内核在运行时先走内核代理（有些网络直连 GitHub 很慢），之后是直连和系统代理。
 
 ### 9.2 检查与提示
 
-- 启动 30 秒后检查一次，之后每 24 小时检查一次，由 UpdateScheduler 调度。相关设置：`general.auto_check_update`（默认开启）、`general.update_channel`（`stable` / `alpha`）。“关于”页提供手动检查。
-- 发现新版本时弹出对话框，用 GPUI Kit 的 markdown 组件（`TextView::markdown`）显示更新说明，提供“立即更新”“跳过此版本”“稍后提醒”三个按钮。跳过的版本记在 `state.yaml` 中。
-- 下载显示进度，可以取消。
+- **定时检查**：由 UpdateScheduler 调度。调度器在内核进入 Running 10 秒后（内核一直没有启动时为 60 秒后）开始，再过 20 秒做第一次检查，合计约在启动 30 秒后，之后每 24 小时一次。相关设置在“设置 → 通用 → 更新”中：`general.auto_check_update`（默认开启，关闭后不再定时检查）、`general.update_channel`（`stable` / `alpha`）。定时检查失败只写日志。
+- **手动检查**：“设置 → 关于”中版本号旁的“检查更新”。手动检查不理会跳过的版本；已是最新时给一条提示，失败时显示错误。发现新版本后，按钮变成“查看”，重新打开对话框。
+- **提示**：定时检查发现新版本、并且不是用户跳过的版本时，核心发出 `AppUpdateAvailable` 事件，界面弹出对话框。窗口没有打开（只在托盘中）时先记下，等窗口打开后再弹出；窗口不在前台时另发一条系统通知。
+- **对话框**：显示当前版本、新版本和发布日期，用 GPUI Kit 的 markdown 组件（`TextView::markdown`）显示更新说明。说明中只有 http(s) 链接可以点击，图片一律不加载：加载图片不经过内核代理，还会让说明中的任意地址看到本机 IP。如果服务协议有变化并且已经装了服务，提前说明更新后要重新安装服务。按钮有“跳过此版本”“稍后提醒”和“前往下载”（打开发布页），M5 把“前往下载”换成“立即更新”。跳过的版本记在 `state.yaml` 的 `skipped-version` 中。
+- 下载显示进度，可以取消（M5）。
 
 ### 9.3 按安装方式更新
 
-打包时在可执行文件旁写入 `install-kind` 标记文件，内容为 `nsis`、`portable`、`deb`、`rpm`、`tar` 或 `distro`。AppImage 通过环境变量 `$APPIMAGE` 识别。
+M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，内容为 `nsis`、`portable`、`deb`、`rpm`、`tar` 或 `distro`。AppImage 通过环境变量 `$APPIMAGE` 识别。
 
 | 安装方式 | 更新方式 |
 | --- | --- |
@@ -606,4 +612,4 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 | `cargo xtask fetch-core` | 下载内置的 mihomo，默认放到 `target/cores/`（开发构建也在这里查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC。geo 数据不随安装包分发，由应用在本机下载（[02-core.md](02-core.md#101-geo-数据)） |
 | `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
-| `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |
+| `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名。尚未实现 |

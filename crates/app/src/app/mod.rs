@@ -16,6 +16,7 @@ pub mod rules;
 pub mod service;
 pub mod sites;
 pub mod tray_ctl;
+pub mod update;
 pub mod upgrade;
 pub mod window;
 
@@ -529,6 +530,7 @@ fn on_event(event: CoreEvent, cx: &mut App) {
             }
         }
         CoreEvent::ProfileTaskFinished { uid, scheduled: true, result } => on_scheduled_update(uid, result, cx),
+        CoreEvent::AppUpdateAvailable(available) => update::found(*available, cx),
         CoreEvent::ProfileTaskStarted { .. } | CoreEvent::ProfileTaskFinished { .. } | CoreEvent::ConfigApplied(_) => {}
     }
 }

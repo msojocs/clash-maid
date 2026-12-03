@@ -167,6 +167,7 @@ fn open(cx: &mut App) {
         Ok((handle, view)) => {
             cx.global_mut::<AppGlobal>().window = Some(MainWindow { handle, view });
             cx.activate(true);
+            super::update::show_pending(cx);
         }
         Err(e) => tracing::error!("cannot open the main window: {e:#}"),
     }

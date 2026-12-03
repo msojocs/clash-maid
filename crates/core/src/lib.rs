@@ -20,6 +20,7 @@ pub mod sites;
 pub mod streams;
 pub mod sysproxy;
 pub mod task;
+pub mod updater;
 mod zip;
 
 pub use app::{AppCore, Bundled, ServiceOutcome, StartupReport};

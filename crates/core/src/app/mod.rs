@@ -49,6 +49,7 @@ use crate::sites::{SiteDeps, SiteTester};
 use crate::streams::StreamHub;
 use crate::sysproxy::{SysProxyDeps, SysProxyService};
 use crate::task::CoreTask;
+use crate::updater::{AppUpdate, AppUpdater, UpdateCheckJob, UpdaterDeps};
 
 /// 退出时写入选择、停止内核最多等待的时间
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -59,6 +60,7 @@ const MANUAL_MAINTENANCE: Duration = Duration::from_secs(600);
 const EVENT_CAPACITY: usize = 64;
 /// 定时测速在 UpdateScheduler 中的名字
 pub const AUTO_LATENCY_JOB: &str = "auto-latency-test";
+pub const APP_UPDATE_JOB: &str = "app-update-check";
 
 /// 随应用安装的文件
 #[derive(Clone, Debug, Default)]
@@ -124,6 +126,7 @@ struct Inner {
     proxies: ProxyService,
     sysproxy: SysProxyService,
     upgrader: Arc<CoreUpgrader>,
+    updater: Arc<AppUpdater>,
     geo: Arc<GeoData>,
     sites: SiteTester,
     icons: IconCache,
@@ -293,6 +296,14 @@ impl AppCore {
         let icons =
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
         let geo = Arc::new(GeoData::new(paths.mihomo_home()));
+        let updater = Arc::new(AppUpdater::new(UpdaterDeps {
+            settings: stores.settings.clone(),
+            state: stores.state.clone(),
+            events: events.clone(),
+            core: core.subscribe(),
+            config: runtime.subscribe(),
+        }));
+        scheduler.add_job(APP_UPDATE_JOB, Arc::new(UpdateCheckJob(updater.clone())));
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -312,6 +323,7 @@ impl AppCore {
                 proxies,
                 sysproxy,
                 upgrader,
+                updater,
                 geo,
                 sites,
                 icons,
@@ -461,6 +473,17 @@ impl AppCore {
 
     pub fn upgrade_progress(&self) -> watch::Receiver<UpgradeProgress> {
         self.inner.upgrader.subscribe()
+    }
+
+    /// 手动检查应用更新（“关于”页），用户跳过的版本也照常返回
+    pub fn check_app_update(&self) -> CoreTask<AppUpdate> {
+        let updater = self.inner.updater.clone();
+        CoreTask::spawn(&self.inner.rt, async move { updater.check().await })
+    }
+
+    /// 定时检查不再提示这个版本，更新的版本照常提示
+    pub fn skip_app_update(&self, version: String) -> CoreTask<()> {
+        self.update_state(move |s| s.skipped_version = Some(version))
     }
 
     /// 内核工作目录中的 geo 数据

@@ -1431,6 +1431,27 @@ settings:
     env_type_desc:
       en: The shell syntax used by "Copy proxy env"
       zh-CN: “复制终端代理命令”使用的命令格式
+    group_update:
+      en: Updates
+      zh-CN: 更新
+    auto_check_update:
+      en: Check for updates automatically
+      zh-CN: 自动检查更新
+    auto_check_update_desc:
+      en: Check the release page once a day and show new versions. Nothing is downloaded or installed
+      zh-CN: 每天检查一次发布页并提示新版本，不会自动下载或安装
+    update_channel:
+      en: Update channel
+      zh-CN: 更新渠道
+    update_channel_desc:
+      en: Alpha versions get new features first and may be unstable
+      zh-CN: Alpha 预览版先得到新功能，可能不稳定
+    update_stable:
+      en: Stable
+      zh-CN: 稳定版
+    update_alpha:
+      en: Alpha
+      zh-CN: Alpha 预览版
     group_desktop:
       en: Desktop
       zh-CN: 桌面
@@ -2203,6 +2224,21 @@ settings:
     version:
       en: Version
       zh-CN: 版本
+    update_desc:
+      en: New versions are published on the GitHub release page
+      zh-CN: 新版本发布在 GitHub 发布页
+    update_checking:
+      en: Checking for updates…
+      zh-CN: 正在检查更新…
+    update_available:
+      en: "%{version} is available"
+      zh-CN: "有新版本 %{version}"
+    update_check:
+      en: Check for updates
+      zh-CN: 检查更新
+    update_view:
+      en: View
+      zh-CN: 查看
     license:
       en: License
       zh-CN: 许可证
@@ -2393,6 +2429,38 @@ cvr:
       en: Theme colors
       zh-CN: 主题颜色
 
+update:
+  title:
+    en: "Clash Master %{version} is available"
+    zh-CN: "发现新版本 Clash Master %{version}"
+  notification_body:
+    en: Open the window to see what's new
+    zh-CN: 打开窗口查看更新内容
+  versions:
+    en: "Current version %{current} → %{latest}"
+    zh-CN: "当前版本 %{current} → %{latest}"
+  published:
+    en: "released on %{date}"
+    zh-CN: "发布于 %{date}"
+  no_notes:
+    en: This version has no release notes.
+    zh-CN: 这个版本没有更新说明。
+  service:
+    en: The service of this version is not compatible with the installed one. After updating, reinstall the service from Settings → TUN.
+    zh-CN: 这个版本的服务与已安装的不兼容，更新后请在“设置 → TUN”中重新安装服务。
+  skip:
+    en: Skip this version
+    zh-CN: 跳过此版本
+  later:
+    en: Remind me later
+    zh-CN: 稍后提醒
+  download:
+    en: Go to download
+    zh-CN: 前往下载
+  up_to_date:
+    en: Already the latest version
+    zh-CN: 已是最新版本
+
 toast:
   copied_env:
     en: Proxy environment copied
@@ -2544,6 +2612,9 @@ error:
   geo:
     en: Geo data update failed
     zh-CN: Geo 数据更新失败
+  app_update:
+    en: Cannot check for updates
+    zh-CN: 检查更新失败
   service:
     failed:
       en: The system service request failed

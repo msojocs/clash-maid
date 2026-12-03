@@ -26,10 +26,14 @@ const RETRY_DELAYS: [Duration; 3] =
     [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 const MAX_SLEEP: Duration = Duration::from_secs(5 * 60);
 
-/// 由设置决定间隔的周期任务。第一次在启动一个间隔之后执行，之后每次执行完再等一个间隔。
+/// 由设置决定间隔的周期任务。启动或开启后先等 [`first_delay`](Self::first_delay)，之后每次执行完再等一个间隔。
 pub trait PeriodicJob: Send + Sync {
     /// None 表示关闭
     fn interval(&self, settings: &AppSettings) -> Option<Duration>;
+    /// 调度器启动、任务加入或者从关闭变为开启之后第一次执行前等待的时间，默认一个间隔
+    fn first_delay(&self, interval: Duration) -> Duration {
+        interval
+    }
     fn run(&self) -> BoxFuture<'_, ()>;
 }
 
@@ -199,12 +203,16 @@ impl Actor {
             if interval == *current {
                 continue;
             }
+            let delay = match (*current, interval) {
+                (None, Some(interval)) => job.first_delay(interval),
+                (_, interval) => interval.unwrap_or_default(),
+            };
             *current = interval;
             let key = Key::Job(name);
             match interval {
                 // 正在执行的任务结束后按新间隔安排
-                Some(interval) if !self.running.contains(&key) => {
-                    self.due.insert(key, now + interval);
+                Some(_) if !self.running.contains(&key) => {
+                    self.due.insert(key, now + delay);
                 }
                 _ => {
                     self.due.remove(&key);
@@ -395,6 +403,25 @@ mod tests {
         }
     }
 
+    /// 间隔很长，第一次立即执行
+    #[derive(Default)]
+    struct Soon(AtomicUsize);
+
+    impl PeriodicJob for Soon {
+        fn interval(&self, _: &AppSettings) -> Option<Duration> {
+            Some(Duration::from_secs(3600))
+        }
+
+        fn first_delay(&self, _: Duration) -> Duration {
+            Duration::ZERO
+        }
+
+        fn run(&self) -> BoxFuture<'_, ()> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {})
+        }
+    }
+
     async fn eventually(mut done: impl FnMut() -> bool) {
         let wait = async {
             while !done() {
@@ -443,6 +470,8 @@ mod tests {
         let scheduler = UpdateScheduler::spawn_with(&Handle::current(), deps, Duration::ZERO);
         let counter = Arc::new(Counter::default());
         scheduler.add_job("counter", counter.clone());
+        let soon = Arc::new(Soon::default());
+        scheduler.add_job("soon", soon.clone());
 
         let status = profiles.status();
         eventually(|| {
@@ -451,6 +480,7 @@ mod tests {
         })
         .await;
         eventually(|| counter.runs.load(Ordering::SeqCst) >= 2).await;
+        eventually(|| soon.0.load(Ordering::SeqCst) == 1).await;
 
         // 成功的等下一个周期，失败的一分钟后重试，关闭自动更新的不动
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -467,5 +497,7 @@ mod tests {
         let runs = counter.runs.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(counter.runs.load(Ordering::SeqCst), runs);
+        // 第一次之后按间隔
+        assert_eq!(soon.0.load(Ordering::SeqCst), 1);
     }
 }

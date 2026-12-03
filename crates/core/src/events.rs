@@ -4,6 +4,7 @@ use cg_config::Uid;
 
 use crate::core::manager::ApplyReport;
 use crate::error::CoreError;
+use crate::updater::AppUpdate;
 
 #[derive(Clone, Debug)]
 pub enum CoreEvent {
@@ -37,6 +38,8 @@ pub enum CoreEvent {
         result: Result<(), CoreError>,
     },
     ConfigApplied(ApplyReport),
+    /// 定时检查发现了用户没有跳过的新版本
+    AppUpdateAvailable(Box<AppUpdate>),
     Notice(Notice),
 }
 

@@ -10,7 +10,7 @@ use cg_config::base::LINUX_ONLY_PORTS;
 use cg_config::enhance::DnsOverrideState;
 use cg_config::settings::{
     CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, GeneralSettings, LogLevel,
-    Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, generate_secret, parse_listen,
+    Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, UpdateChannel, generate_secret, parse_listen,
 };
 use cg_config::{AppSettings, ClashBase, DnsConfig, yaml};
 use cg_core::core::manager::{CoreState, ServiceHealth};
@@ -20,6 +20,7 @@ use cg_core::geo::GeoProgress;
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
+use cg_core::updater::AppUpdate;
 use cg_core::{CoreError, CoreTask, ErrorKind};
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
@@ -92,6 +93,11 @@ const CORE_LOG_LEVELS: [&str; 5] = ["silent", "error", "warning", "info", "debug
 
 const CORE_CHANNELS: &[(CoreChannel, &str)] =
     &[(CoreChannel::Stable, "settings.core.channel_stable"), (CoreChannel::Alpha, "settings.core.channel_alpha")];
+
+const UPDATE_CHANNELS: &[(UpdateChannel, &str)] = &[
+    (UpdateChannel::Stable, "settings.general.update_stable"),
+    (UpdateChannel::Alpha, "settings.general.update_alpha"),
+];
 
 /// 入站端口：端口号在 clash-base.yaml 中，开关在应用设置中
 struct InboundPort {
@@ -198,6 +204,7 @@ impl SettingsPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
+            cx.observe(&models.app_update, |_, _, cx| cx.notify()),
             cx.observe(&models.geo, |_, _, cx| cx.notify()),
             cx.observe(&models.service, |_, _, cx| cx.notify()),
             cx.observe_global::<Hotkeys>(|_, cx| cx.notify()),
@@ -390,11 +397,28 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
             .description(t!("settings.general.env_type_desc").into_owned()),
         ]),
     );
+    let page = page.group(update_group());
     // 安装方式在运行期间不变，这一组要么一直有、要么一直没有
     match desktop {
         Some(integrated) => page.group(desktop_group(integrated, cx)),
         None => page,
     }
+}
+
+/// 应用更新检查（docs/07-platform.md §9）。只提示，下载由用户在发布页完成
+fn update_group() -> SettingGroup {
+    SettingGroup::new().title(t!("settings.general.group_update").into_owned()).items([
+        SettingItem::new(
+            t!("settings.general.auto_check_update").into_owned(),
+            switch(|s| s.general.auto_check_update, |s, v| s.general.auto_check_update = v),
+        )
+        .description(t!("settings.general.auto_check_update_desc").into_owned()),
+        SettingItem::new(
+            t!("settings.general.update_channel").into_owned(),
+            choice(UPDATE_CHANNELS, |s| s.general.update_channel, |s, v| s.general.update_channel = v),
+        )
+        .description(t!("settings.general.update_channel_desc").into_owned()),
+    ])
 }
 
 fn desktop_group(integrated: bool, cx: &mut Context<SettingsPage>) -> SettingGroup {
@@ -1998,7 +2022,7 @@ fn about_page(cx: &App) -> SettingPage {
     });
     SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)).group(
         SettingGroup::new().items([
-            SettingItem::new(t!("settings.about.version").into_owned(), text_field(env!("CARGO_PKG_VERSION").into())),
+            version_item(cx),
             SettingItem::new(t!("settings.core.version").into_owned(), text_field(core_version)),
             SettingItem::new("GPUI Kit", text_field(env!("GPUI_KIT_VERSION").into())),
             SettingItem::new(t!("settings.about.license").into_owned(), text_field("GPL-3.0-only".into()))
@@ -2014,6 +2038,50 @@ fn about_page(cx: &App) -> SettingPage {
                 .description(t!("settings.about.geo_desc", url = cg_core::geo::PROJECT_URL).into_owned()),
         ]),
     )
+}
+
+/// 本应用的版本、检查结果和检查更新按钮
+fn version_item(cx: &App) -> SettingItem {
+    let description = if app::models(cx).app_update.read(cx).checking() {
+        t!("settings.about.update_checking")
+    } else {
+        match current_app_update(cx) {
+            Some(u) if u.available() => t!("settings.about.update_available", version = u.latest),
+            Some(_) => t!("update.up_to_date"),
+            None => t!("settings.about.update_desc"),
+        }
+    };
+    let field = SettingField::render(|_, _, cx| {
+        let model = app::models(cx).app_update.clone();
+        let checking = model.read(cx).checking();
+        let available = current_app_update(cx).filter(|u| u.available()).cloned();
+        let button = if available.is_some() {
+            Button::new("view-app-update")
+                .primary()
+                .icon(Icon::from(Lucide::Download))
+                .label(SharedString::from(t!("settings.about.update_view")))
+        } else {
+            Button::new("check-app-update")
+                .icon(Icon::from(Lucide::RefreshCw))
+                .label(SharedString::from(t!("settings.about.update_check")))
+        };
+        h_flex()
+            .gap_3()
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(env!("CARGO_PKG_VERSION")))
+            .child(button.small().loading(checking).disabled(checking).on_click(
+                move |_, _, cx| match available.clone() {
+                    Some(update) => app::update::show(update, cx),
+                    None => model.update(cx, |model, cx| model.check(cx)),
+                },
+            ))
+    });
+    SettingItem::new(t!("settings.about.version").into_owned(), field).description(description.into_owned())
+}
+
+/// 最近一次检查的结果；之后切换了渠道就作废
+fn current_app_update(cx: &App) -> Option<&AppUpdate> {
+    let channel = models::settings(cx).general.update_channel;
+    app::models(cx).app_update.read(cx).latest().filter(|u| u.channel == channel)
 }
 
 /// 由 `cargo xtask licenses` 生成

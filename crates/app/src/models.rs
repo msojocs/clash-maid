@@ -27,6 +27,7 @@ use crate::app::logs::LogsModel;
 use crate::app::rules::RulesModel;
 use crate::app::service::ServiceManager;
 use crate::app::sites::SitesModel;
+use crate::app::update::AppUpdateModel;
 use crate::app::upgrade::CoreUpgrade;
 use crate::app::{self, notify};
 
@@ -238,6 +239,7 @@ pub struct Models {
     pub traffic: Entity<Live<Traffic>>,
     pub sysproxy: Entity<Live<SysProxyStatus>>,
     pub upgrade: Entity<CoreUpgrade>,
+    pub app_update: Entity<AppUpdateModel>,
     pub geo: Entity<GeoModel>,
     pub service: Entity<ServiceManager>,
     pub logs: Entity<LogsModel>,
@@ -266,6 +268,7 @@ impl Models {
             traffic,
             sysproxy: Live::new(core.sysproxy().status(), cx),
             upgrade: CoreUpgrade::new(core, cx),
+            app_update: AppUpdateModel::new(core, cx),
             geo: GeoModel::new(core, cx),
             service: ServiceManager::new(core, cx),
             logs: LogsModel::new(core, cx),
