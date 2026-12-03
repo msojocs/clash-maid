@@ -1,5 +1,6 @@
 //! 内核在线升级（docs/02-core.md §10）：拉取 version.txt，下载本机对应的发行包，
 //! 解压到暂存目录并用 `-v` 校验版本，再替换用户副本、重启内核；新内核启动失败时换回旧副本。
+//! 服务也在用这个通道时，经管理员授权把新内核交给服务（`core install`）。
 //!
 //! 不使用 mihomo 的 `/upgrade` 接口。
 
@@ -18,7 +19,9 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::locator::{CoreLocator, EXE_SUFFIX, query_version, semver};
-use super::manager::{CoreManager, CoreState};
+use super::manager::{CoreManager, CoreState, ServiceHealth, wants_tun};
+use super::service::ServiceClient;
+use super::service_admin::{Ran, ServiceAdmin};
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
 use crate::runtime::RuntimeConfig;
@@ -73,6 +76,18 @@ pub enum UpgradeProgress {
     Installing {
         version: String,
     },
+    /// 等管理员授权把新内核交给服务
+    Authorizing {
+        version: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Upgraded {
+    /// 新内核已经在用，或者下次启动内核时使用
+    Done,
+    /// 没有认证代理，新内核还没有交给服务：用户在终端里运行这条命令，再重启内核
+    Manual { command: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +186,10 @@ pub struct UpgraderDeps {
     pub core: CoreManager,
     /// 内核在运行时经它的代理端口下载
     pub config: watch::Receiver<Option<Arc<RuntimeConfig>>>,
+    /// 特权服务；服务也在用这个通道时，新内核要交给它
+    pub service: Option<ServiceClient>,
+    /// 这个构建没有服务程序时为 None
+    pub service_admin: Option<ServiceAdmin>,
 }
 
 pub struct CoreUpgrader {
@@ -191,6 +210,13 @@ impl CoreUpgrader {
             progress: watch::Sender::new(UpgradeProgress::Idle),
             busy: Mutex::new(()),
         }
+    }
+
+    /// 测试用：从别的地址下载
+    #[doc(hidden)]
+    pub fn with_releases(mut self, releases: impl Into<String>) -> Self {
+        self.releases = releases.into();
+        self
     }
 
     pub fn subscribe(&self) -> watch::Receiver<UpgradeProgress> {
@@ -217,9 +243,10 @@ impl CoreUpgrader {
         Ok(CoreUpdate { channel, current, latest })
     }
 
-    /// 下载并替换 `update.channel` 的用户副本，这个渠道正在使用时重启内核。
-    /// 下载和校验期间可以取消；替换之后不再响应取消。
-    pub async fn install(&self, update: &CoreUpdate, token: &CancellationToken) -> Result<()> {
+    /// 下载并替换 `update.channel` 的用户副本，服务也在用时交给服务，这个渠道正在使用时重启内核。
+    /// 下载和校验期间可以取消；替换之后不再响应取消。用户拒绝授权时返回 [`ErrorKind::Cancelled`]，
+    /// 用户副本换回旧的
+    pub async fn install(&self, update: &CoreUpdate, token: &CancellationToken) -> Result<Upgraded> {
         let _busy = self.lock()?;
         let _idle = BackToIdle(&self.progress);
         let staging = self.deps.cores_dir.join(STAGING);
@@ -236,7 +263,7 @@ impl CoreUpgrader {
         result
     }
 
-    async fn install_locked(&self, update: &CoreUpdate, token: &CancellationToken, staging: &Path) -> Result<()> {
+    async fn install_locked(&self, update: &CoreUpdate, token: &CancellationToken, staging: &Path) -> Result<Upgraded> {
         let version = &update.latest;
         let variant = self.amd64_variant();
         let package =
@@ -279,21 +306,42 @@ impl CoreUpgrader {
         }
         .map_err(|e| CoreError::from(e).context("replacing the core"))?;
         tracing::info!(%version, path = %target.display(), "core replaced");
+        let restore_user_copy = || {
+            restore(&target, backup.as_deref()).map_err(|e| CoreError::from(e).context("restoring the previous core"))
+        };
+
+        // 服务也在用这个通道：交给服务登记为可信内核。Windows 上服务把新内核写到另一个文件，不用先停止内核
+        let admin = self.service_admin(update.channel, version).await;
+        if let Some(admin) = admin {
+            self.progress.send_replace(UpgradeProgress::Authorizing { version: version.clone() });
+            match admin.install_core(update.channel, target.clone()).await {
+                Ok(Ran::Finished) => tracing::info!(%version, "the system service accepted the new core"),
+                Ok(Ran::Manual(command)) => return Ok(Upgraded::Manual { command }),
+                Err(e) => {
+                    // 用户副本也换回去，与服务保持一致
+                    restore_user_copy()?;
+                    return Err(failed(e, "handing the new core to the system service"));
+                }
+            }
+        }
 
         if before.channel != update.channel || matches!(before.core, CoreState::Stopped | CoreState::Stopping) {
-            return Ok(());
+            return Ok(Upgraded::Done);
         }
         // 原来就启动失败的内核不回滚：新内核也许正好能修好它
         let was_running = before.core.is_running() || matches!(before.core, CoreState::Starting { .. });
         let error = match self.deps.core.restart().await {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(Upgraded::Done),
             // 用户在重启期间停止了内核
-            Err(e) if e.is_cancelled() => return Ok(()),
+            Err(e) if e.is_cancelled() => return Ok(Upgraded::Done),
             Err(e) if !was_running => return Err(failed(e, "starting the new core")),
             Err(e) => e,
         };
         tracing::warn!("the new core failed to start, restoring the previous one: {error}");
-        restore(&target, backup.as_deref()).map_err(|e| CoreError::from(e).context("restoring the previous core"))?;
+        restore_user_copy()?;
+        if let Some(admin) = admin {
+            self.restore_service(admin, update.channel).await;
+        }
         if let Err(e) = self.deps.core.restart().await {
             tracing::warn!("the previous core failed to start too: {e}");
         }
@@ -301,6 +349,46 @@ impl CoreUpgrader {
             ErrorKind::CoreUpgrade,
             format!("the new core failed to start and the previous one was restored: {}", error.detail),
         ))
+    }
+
+    /// 新内核也要交给服务时返回 ServiceAdmin：服务可用，并且登记了这个通道的其他版本，
+    /// 或者还没有登记、但按设置会经服务运行这个通道
+    async fn service_admin(&self, channel: CoreChannel, version: &str) -> Option<&ServiceAdmin> {
+        let admin = self.deps.service_admin.as_ref().filter(|admin| admin.program.is_file())?;
+        let service = self.deps.service.as_ref()?;
+        let state = self.deps.core.state();
+        if state.service != ServiceHealth::Ready {
+            return None;
+        }
+        let cores = service.cores().await.unwrap_or_else(|e| {
+            tracing::warn!("cannot list the cores of the system service: {e}");
+            Vec::new()
+        });
+        let wanted = match cores.into_iter().find(|(c, _)| *c == channel) {
+            Some((_, trusted)) => trusted != version,
+            None => state.channel == channel && self.prefers_service(),
+        };
+        wanted.then_some(admin)
+    }
+
+    /// 偏好服务模式，或者开启了 TUN
+    fn prefers_service(&self) -> bool {
+        self.deps.settings.get().core.prefer_service || self.deps.config.borrow().as_deref().is_some_and(wants_tun)
+    }
+
+    /// 新内核启动失败：服务里也换回旧内核，需要再次授权。没有换回时服务下次启动内核会失败，改为直接运行
+    async fn restore_service(&self, admin: &ServiceAdmin, channel: CoreChannel) {
+        let result = match self.deps.locator.resolve(channel).await {
+            Ok(previous) => admin.install_core(channel, previous.path).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(Ran::Finished) => tracing::info!("the previous core is back in the system service"),
+            Ok(Ran::Manual(_)) => {
+                tracing::warn!("cannot restore the previous core in the system service: no authentication agent")
+            }
+            Err(e) => tracing::warn!("cannot restore the previous core in the system service: {e}"),
+        }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, ()>> {

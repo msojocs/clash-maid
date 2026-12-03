@@ -1157,7 +1157,7 @@ impl Actor {
 }
 
 /// 设置开启了 TUN。没有权限时生成结果里关掉了，但仍是用户的意图
-fn wants_tun(config: &RuntimeConfig) -> bool {
+pub(crate) fn wants_tun(config: &RuntimeConfig) -> bool {
     config.tun_forced_off
         || config.config.get("tun").and_then(|tun| tun.get("enable")).and_then(Value::as_bool).unwrap_or(false)
 }

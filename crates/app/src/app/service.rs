@@ -1,6 +1,7 @@
 //! 在应用里安装、修复、卸载服务（docs/03-service.md §7），以及接管另一个用户占用的服务（§5）。
 //! 放在全局：关闭窗口不会丢掉结果，通知上的按钮也能发起
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cg_core::core::manager::{RunState, ServiceHealth};
@@ -311,17 +312,34 @@ fn not_ready(health: &ServiceHealth, cx: &mut App) {
 
 /// 没有认证代理：显示命令，用户在终端里运行之后重新检查
 fn manual(command: String, cx: &mut App) {
+    let model = models(cx).service.clone();
+    let prompt = ManualPrompt {
+        description: t!("service.manual_desc").into(),
+        ok: t!("service.check_again").into(),
+        on_ok: Rc::new(move |cx: &mut App| model.update(cx, |model, cx| model.check(true, cx))),
+    };
+    show_manual(command, prompt, cx);
+}
+
+/// 要在终端里运行的命令的说明和之后要做的事
+pub struct ManualPrompt {
+    pub description: SharedString,
+    pub ok: SharedString,
+    pub on_ok: Rc<dyn Fn(&mut App)>,
+}
+
+/// 没有认证代理时显示需要在终端里运行的命令，可以复制；运行之后由确认按钮继续
+pub fn show_manual(command: String, prompt: ManualPrompt, cx: &mut App) {
     let command = SharedString::from(command);
     let Some(handle) = window::handle(cx) else {
         notify::show(Level::Warning, Some(t!("service.manual_title").into()), command, cx);
         return;
     };
-    let model = models(cx).service.clone();
     let _ = handle.update(cx, move |_, window, cx| {
         window.open_alert_dialog(cx, move |dialog, _, cx| {
             let theme = cx.theme();
             let copied = command.clone();
-            let model = model.clone();
+            let on_ok = prompt.on_ok.clone();
             let code = h_flex()
                 .gap_2()
                 .items_start()
@@ -348,16 +366,16 @@ fn manual(command: String, cx: &mut App) {
                             notify::success(t!("service.command_copied"), cx);
                         }),
                 );
-            let description = v_flex().gap_3().child(SharedString::from(t!("service.manual_desc"))).child(code);
+            let description = v_flex().gap_3().child(prompt.description.clone()).child(code);
             dialog
                 .title(t!("service.manual_title").into_owned())
                 .description(description)
                 .width(px(DIALOG_WIDTH))
                 .show_cancel(true)
                 .cancel_text(t!("common.close").into_owned())
-                .ok_text(t!("service.check_again").into_owned())
+                .ok_text(prompt.ok.clone())
                 .on_ok(move |_, _, cx| {
-                    model.update(cx, |model, cx| model.check(true, cx));
+                    on_ok(cx);
                     true
                 })
         });

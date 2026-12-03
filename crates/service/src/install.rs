@@ -440,8 +440,8 @@ mod scm {
         prepare(layout, options).await?;
         let binary = copy_self(&target.exe, &target.program)?;
         delete_firewall_rules();
-        for channel in CoreChannel::ALL {
-            let program = layout.cores.join(manifest::core_file(channel));
+        for file in CoreChannel::ALL.into_iter().flat_map(manifest::core_files) {
+            let program = layout.cores.join(file);
             netsh(&[
                 "add",
                 "rule",

@@ -1,11 +1,15 @@
 //! 内核升级的界面状态（docs/02-core.md §10）。放在全局而不是设置页里，关闭窗口不会打断下载
 
+use std::rc::Rc;
+
 use cg_core::AppCore;
-use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
+use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress, Upgraded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use rust_i18n::t;
 
 use crate::app::notify;
+use crate::app::service::{ManualPrompt, show_manual};
+use crate::command::Command;
 
 pub struct CoreUpgrade {
     core: AppCore,
@@ -87,9 +91,19 @@ impl CoreUpgrade {
             let _ = this.update(cx, |this, cx| {
                 this.task = None;
                 match result {
-                    Ok(()) => {
+                    Ok(Upgraded::Done) => {
                         this.update = None;
                         notify::success(t!("settings.core.upgraded", version = update.latest), cx);
+                    }
+                    // 用户副本已经换好；服务那边等用户在终端里完成，之后重启内核
+                    Ok(Upgraded::Manual { command }) => {
+                        this.update = None;
+                        let prompt = ManualPrompt {
+                            description: t!("settings.core.upgrade_manual_desc").into(),
+                            ok: t!("settings.core.restart").into(),
+                            on_ok: Rc::new(|cx: &mut App| crate::app::run(Command::RestartCore, cx)),
+                        };
+                        show_manual(command, prompt, cx);
                     }
                     Err(e) if e.is_cancelled() => {}
                     Err(e) => notify::core_error(&e, cx),

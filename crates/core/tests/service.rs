@@ -5,6 +5,7 @@
 
 #![cfg(unix)]
 
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -22,11 +23,15 @@ use cg_core::core::manager::{
 use cg_core::core::output::CoreOutput;
 use cg_core::core::service::ServiceClient;
 use cg_core::core::service_admin::{Ran, ServiceAction, ServiceAdmin, ServiceFiles};
+use cg_core::core::upgrade::{CoreUpdate, CoreUpgrader, Upgraded, UpgraderDeps};
 use cg_core::core::validator::Validator;
 use cg_core::events::CoreEvent;
 use cg_core::runtime::RuntimeConfig;
 use cg_mihomo::Endpoint;
+use parking_lot::Mutex;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, watch};
+use tokio_util::sync::CancellationToken;
 
 const BASE: &str = "mode: rule\nlog-level: info\nproxies: []\n\
                     proxy-groups: [{name: Select, type: select, proxies: [DIRECT, REJECT]}]\n\
@@ -124,6 +129,47 @@ fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
+/// 冒充内核的发行包：`-v` 报告 `version`，其他参数交给真正的内核；`works` 为 false 时直接失败
+fn release_package(version: &str, real: &std::path::Path, works: bool) -> Vec<u8> {
+    let run = if works { format!("exec '{}' \"$@\"", real.display()) } else { "exit 1".into() };
+    let script =
+        format!("#!/bin/sh\n[ \"$1\" = -v ] && {{ echo 'Mihomo Meta {version} linux amd64'; exit 0; }}\n{run}\n");
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(script.as_bytes()).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// 只在 127.0.0.1 上监听的发行页：任何 `.gz` 请求都返回 `package` 的当前内容
+async fn serve_releases(package: Arc<Mutex<Vec<u8>>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let package = package.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_owned();
+                let (status, body) = if line.contains(".gz ") {
+                    ("200 OK", package.lock().clone())
+                } else {
+                    ("404 Not Found", Vec::new())
+                };
+                let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn runs_the_core_through_the_service() {
     let (Some(service), Some(binary)) = (std::env::var_os("CG_TEST_SERVICE"), std::env::var_os("CG_TEST_MIHOMO"))
@@ -153,22 +199,25 @@ async fn runs_the_core_through_the_service() {
     std::fs::create_dir_all(&bundled).unwrap();
     std::os::unix::fs::symlink(&binary, bundled.join("mihomo")).unwrap();
     let (settings, _) = ConfigStore::<AppSettings>::load(paths.settings_file());
+    let settings = Arc::new(settings);
     let (profiles, _) = ConfigStore::<Profiles>::load(paths.profiles_file());
     let (events, mut event_rx) = broadcast::channel(16);
     let output = CoreOutput::new(None);
+    let locator = Arc::new(CoreLocator::new(paths.cores_dir(), vec![bundled]));
+    let client = ServiceClient::new(service.endpoint().to_string_lossy());
     let manager = CoreManager::spawn(
         &tokio::runtime::Handle::current(),
         CoreManagerDeps {
             paths: paths.clone(),
-            settings: Arc::new(settings),
+            settings: settings.clone(),
             profiles: Arc::new(profiles),
-            locator: Arc::new(CoreLocator::new(paths.cores_dir(), vec![bundled])),
+            locator: locator.clone(),
             validator: Arc::new(Validator::new(paths.mihomo_home(), paths.check_config_file())),
             controller: Controller::for_paths(&paths).unwrap(),
             output: output.clone(),
             events,
             is_elevated: false,
-            service: Some(ServiceClient::new(service.endpoint().to_string_lossy())),
+            service: Some(client.clone()),
         },
     )
     .unwrap();
@@ -273,9 +322,56 @@ async fn runs_the_core_through_the_service() {
     let seen: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
     assert!(seen.is_empty(), "{seen:?}");
 
+    // 升级内核：服务登记的是另一个版本，新内核经 core install 交给服务（写到另一个文件），再经服务重启。
+    // 冒充的内核最终运行的是真正的内核，控制器报告的还是原来的版本，所以看服务登记的版本
+    let package = Arc::new(Mutex::new(release_package("v99.0.0", &binary, true)));
+    let releases = serve_releases(package.clone()).await;
+    let (_, config) = watch::channel(None);
+    let upgrader = CoreUpgrader::new(UpgraderDeps {
+        cores_dir: paths.cores_dir(),
+        locator: locator.clone(),
+        settings: settings.clone(),
+        core: manager.clone(),
+        config,
+        service: Some(client.clone()),
+        service_admin: Some(admin.clone()),
+    })
+    .with_releases(releases);
+    let update = |latest: &str| CoreUpdate { channel: CoreChannel::Stable, current: None, latest: latest.into() };
+    let token = CancellationToken::new();
+    assert_eq!(upgrader.install(&update("v99.0.0"), &token).await.unwrap(), Upgraded::Done);
+    let (mode, upgraded) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    assert!(!alive(fourth));
+    assert_eq!(client.cores().await.unwrap(), [(CoreChannel::Stable, "v99.0.0".to_owned())]);
+    assert!(service.root.join("cores/mihomo-b").is_file());
+    assert_eq!(locator.resolve(CoreChannel::Stable).await.unwrap().version, "v99.0.0");
+    assert!(!tmp.path().join("staging").exists());
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");
+
+    // 新内核启动失败：用户副本和服务里的内核都换回去（服务这边再授权一次），重新启动
+    *package.lock() = release_package("v99.0.1", &binary, false);
+    let e = upgrader.install(&update("v99.0.1"), &token).await.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::CoreUpgrade);
+    assert!(e.detail.contains("previous one was restored"), "{e}");
+    let (mode, restored) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    assert!(!alive(upgraded));
+    assert_eq!(client.cores().await.unwrap(), [(CoreChannel::Stable, "v99.0.0".to_owned())]);
+    assert_eq!(locator.resolve(CoreChannel::Stable).await.unwrap().version, "v99.0.0");
+
+    // 服务里已经是这个版本（例如用户运行过手动命令）：只替换用户副本，不再授权
+    let manifest = std::fs::read(service.root.join("cores/manifest.json")).unwrap();
+    *package.lock() = release_package("v99.0.0", &binary, true);
+    assert_eq!(upgrader.install(&update("v99.0.0"), &token).await.unwrap(), Upgraded::Done);
+    assert_eq!(std::fs::read(service.root.join("cores/manifest.json")).unwrap(), manifest);
+    let (mode, again) = running(&manager.state().core);
+    assert_eq!(mode, RunMode::Service);
+    assert!(!alive(restored));
+
     manager.stop().await.unwrap();
     assert_eq!(manager.state().core, CoreState::Stopped);
-    assert!(!alive(fourth));
+    assert!(!alive(again));
     manager.restart().await.unwrap();
     let (mode, fifth) = running(&manager.state().core);
     assert_eq!(mode, RunMode::Service);

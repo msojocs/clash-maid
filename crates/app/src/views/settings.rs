@@ -1272,6 +1272,7 @@ fn upgrade_item(cx: &App) -> SettingItem {
             t!("settings.core.upgrade_downloading", version = version, progress = progress)
         }
         UpgradeProgress::Installing { version } => t!("settings.core.upgrade_installing", version = version),
+        UpgradeProgress::Authorizing { version } => t!("settings.core.upgrade_authorizing", version = version),
         UpgradeProgress::Idle => match update {
             Some(u) if u.available() => t!("settings.core.upgrade_available", version = u.latest),
             Some(u) => t!("settings.core.up_to_date", version = u.latest),

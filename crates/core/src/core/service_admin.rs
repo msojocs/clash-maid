@@ -1,4 +1,5 @@
-//! 在应用里安装、修复、卸载服务（docs/03-service.md §7）：以管理员身份运行安装目录中的服务程序。
+//! 在应用里安装、修复、卸载服务（docs/03-service.md §7），以及把升级后的内核交给服务（docs/02-core.md §10）：
+//! 以管理员身份运行安装目录中的服务程序。
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -73,9 +74,23 @@ impl ServiceAdmin {
     /// 服务程序报错时返回 [`ErrorKind::Service`]
     pub async fn run(&self, action: ServiceAction, files: ServiceFiles) -> Result<Ran> {
         let user = current_user()?;
+        self.execute(action.verb(), move |admin| admin.prepare(action, &files, &user)).await
+    }
+
+    /// 把升级后的内核交给服务（`core install`），服务登记为这个通道的可信内核（docs/02-core.md §10）。
+    /// 返回值与 [`run`](Self::run) 相同
+    pub async fn install_core(&self, channel: CoreChannel, core: PathBuf) -> Result<Ran> {
+        self.execute("core install", move |admin| admin.prepare_core(channel, &core)).await
+    }
+
+    async fn execute(
+        &self,
+        what: &'static str,
+        prepare: impl FnOnce(&Self) -> Result<Prepared> + Send + 'static,
+    ) -> Result<Ran> {
         let admin = self.clone();
-        let prepared = tokio::task::spawn_blocking(move || admin.prepare(action, &files, &user)).await??;
-        tracing::info!(action = action.verb(), program = %prepared.program.display(), "running the service program");
+        let prepared = tokio::task::spawn_blocking(move || prepare(&admin)).await??;
+        tracing::info!(command = what, program = %prepared.program.display(), "running the service program");
         let exit = if self.root.is_some() {
             run_directly(&prepared).await
         } else {
@@ -103,13 +118,40 @@ impl ServiceAdmin {
     }
 
     fn prepare(&self, action: ServiceAction, files: &ServiceFiles, user: &str) -> Result<Prepared> {
+        let (program, mut args) = self.begin()?;
+        args.push(action.verb().into());
+        if action == ServiceAction::Uninstall {
+            return Ok(Prepared { program, args });
+        }
+        args.extend(["--allow".into(), user.into()]);
+        if let Some((channel, core)) = &files.core {
+            let (core, sha256) = self.stage_core(core)?;
+            args.extend(["--core".into(), core.into(), "--sha256".into(), sha256.into()]);
+            args.extend(["--channel".into(), channel_arg(*channel).into()]);
+        }
+        if let Some(geo) = files.geo.as_deref().filter(|g| g.is_dir()) {
+            let geo = self.stage_geo(geo).map_err(|e| io_error("cannot stage the geo data", e))?;
+            args.extend(["--geo".into(), geo.into()]);
+        }
+        Ok(Prepared { program, args })
+    }
+
+    fn prepare_core(&self, channel: CoreChannel, core: &Path) -> Result<Prepared> {
+        let (program, mut args) = self.begin()?;
+        let (core, sha256) = self.stage_core(core)?;
+        args.extend(["core".into(), "install".into(), "--channel".into(), channel_arg(channel).into()]);
+        args.extend(["--from".into(), core.into(), "--sha256".into(), sha256.into()]);
+        Ok(Prepared { program, args })
+    }
+
+    /// 清空暂存目录、暂存服务程序，返回程序和子命令之前的参数
+    fn begin(&self) -> Result<(PathBuf, Vec<OsString>)> {
         if !self.program.is_file() {
             return Err(CoreError::new(
                 ErrorKind::Unsupported,
                 format!("the service program {} is missing", self.program.display()),
             ));
         }
-        let io_error = |what: &str, e: io::Error| CoreError::with_source(ErrorKind::Io, format!("{what}: {e}"), e);
         if let Some(dir) = &self.staging {
             // 上次留下的文件（例如用户没有运行的手动命令）
             if let Err(e) = fs::remove_dir_all(dir)
@@ -124,26 +166,14 @@ impl ServiceAdmin {
         if let Some(root) = &self.root {
             args.extend(["--root".into(), root.into()]);
         }
-        args.push(action.verb().into());
-        if action == ServiceAction::Uninstall {
-            return Ok(Prepared { program, args });
-        }
-        args.extend(["--allow".into(), user.into()]);
-        if let Some((channel, core)) = &files.core {
-            let core = self.stage(core).map_err(|e| io_error("cannot stage the core", e))?;
-            let sha256 = sha256_file(&core).map_err(|e| io_error("cannot hash the core", e))?;
-            let channel = match channel {
-                CoreChannel::Stable => "stable",
-                CoreChannel::Alpha => "alpha",
-            };
-            args.extend(["--core".into(), core.into(), "--sha256".into(), sha256.into()]);
-            args.extend(["--channel".into(), channel.into()]);
-        }
-        if let Some(geo) = files.geo.as_deref().filter(|g| g.is_dir()) {
-            let geo = self.stage_geo(geo).map_err(|e| io_error("cannot stage the geo data", e))?;
-            args.extend(["--geo".into(), geo.into()]);
-        }
-        Ok(Prepared { program, args })
+        Ok((program, args))
+    }
+
+    /// 暂存内核，返回服务程序应该读取的路径和 sha256。hash 算的是暂存后的文件
+    fn stage_core(&self, core: &Path) -> Result<(PathBuf, String)> {
+        let core = self.stage(core).map_err(|e| io_error("cannot stage the core", e))?;
+        let sha256 = sha256_file(&core).map_err(|e| io_error("cannot hash the core", e))?;
+        Ok((core, sha256))
     }
 
     /// 需要时复制到暂存目录，返回服务程序应该读取的路径
@@ -167,6 +197,17 @@ impl ServiceAdmin {
             }
         }
         Ok(target)
+    }
+}
+
+fn io_error(what: &str, e: io::Error) -> CoreError {
+    CoreError::with_source(ErrorKind::Io, format!("{what}: {e}"), e)
+}
+
+fn channel_arg(channel: CoreChannel) -> &'static str {
+    match channel {
+        CoreChannel::Stable => "stable",
+        CoreChannel::Alpha => "alpha",
     }
 }
 
@@ -251,6 +292,13 @@ mod tests {
         let prepared = admin.prepare(ServiceAction::Uninstall, &files, "1000").unwrap();
         assert_eq!(args(&prepared)[2..], ["uninstall"]);
         assert_eq!(prepared.args[..2], [OsString::from("--root"), dir.path().join("root").into_os_string()]);
+
+        // 升级后的内核
+        let prepared = admin.prepare_core(CoreChannel::Stable, Path::new(&*core)).unwrap();
+        assert_eq!(
+            args(&prepared)[2..],
+            ["core", "install", "--channel", "stable", "--from", &*core, "--sha256", &sha]
+        );
     }
 
     #[test]
@@ -282,6 +330,11 @@ mod tests {
         assert_eq!(fs::read_to_string(staging.join("geo/Country.mmdb")).unwrap(), "mmdb");
         assert!(!staging.join("geo/other.txt").exists());
         assert!(!staging.join("stale").exists());
+
+        let prepared = admin.prepare_core(CoreChannel::Alpha, &mount.join("cores/mihomo")).unwrap();
+        assert_eq!(prepared.program, staging.join("clash-gpui-service"));
+        assert_eq!(prepared.args[5], staging.join("mihomo"));
+        assert!(!staging.join("geo").exists());
 
         // 没有服务程序：这个构建不能安装服务
         let admin = ServiceAdmin { program: mount.join("missing"), ..admin };

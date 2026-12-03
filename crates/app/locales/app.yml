@@ -1568,6 +1568,14 @@ settings:
     upgrade_installing:
       en: "Installing %{version}…"
       zh-CN: "正在安装 %{version}…"
+    upgrade_authorizing:
+      en: "Waiting for authorization to hand %{version} to the system service…"
+      zh-CN: "正在等待授权，把 %{version} 交给系统服务…"
+    upgrade_manual_desc:
+      en: >-
+        No graphical authentication agent (polkit) was found. Run this command in a terminal to hand the new core to
+        the system service, then restart the core.
+      zh-CN: 没有找到图形认证程序（polkit 认证代理）。请在终端中运行下面的命令，把新内核交给系统服务，完成后重启内核。
     upgraded:
       en: "The core was upgraded to %{version}"
       zh-CN: "内核已升级到 %{version}"

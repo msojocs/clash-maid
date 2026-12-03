@@ -53,6 +53,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - 服务只执行 `cores/` 目录中、在 `cores/manifest.json` 登记过 sha256 的内核。
    - manifest 只能由 `install` 或 `core install` 子命令写入，这两个命令都需要提权，也就是需要管理员明确同意。
    - 每次启动内核前都重新计算一次 hash。由于目录本身不可被用户写入，不存在“检查完再被替换”的竞态（TOCTOU）。
+   - 每个通道有两个文件（`mihomo`、`mihomo-b`）轮流使用，`core install` 写到当前登记的文件之外的那个。Windows 上运行中的内核文件被锁定（第 6 条），这样升级内核时不用先停止内核；旧文件留到下次升级时覆盖。
 2. **不接受路径，只接受内容**
    - 客户端不能指定任何文件路径。它把运行时配置和依赖的本地文件打包成 `RuntimeBundle` 发给服务，由服务写入该所有者的工作目录。
    - 限制：总大小不超过 64 MiB；文件名只能是相对路径，不能包含 `..` 或绝对路径，也不能是符号链接。
@@ -205,7 +206,7 @@ sequenceDiagram
 - 应用内安装：`ShellExecuteExW` 以 `runas` 提权运行安装目录中的 `clash-gpui-service.exe install ...`，然后等待进程结束并读取退出码。
 - 使用 NSIS/Inno 安装包按“所有用户”安装时，安装器里可以勾选“安装 TUN 服务”，执行同一条命令。
 - `install` 先停止已有的服务（运行中的二进制和内核不能替换），把自己复制到 `%ProgramFiles%\clash-gpui-service\`，创建或更新服务配置，再启动并等待进入运行状态。中途失败时尝试启动原来的服务。
-- `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-gpui-service-core`，stable 和 alpha 各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
+- `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-gpui-service-core`，stable 和 alpha 的两个文件各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
 - 卸载程序先执行 `clash-gpui-service uninstall`：停止并删除服务、防火墙规则、状态目录和程序目录。从程序目录里的那份二进制执行时，它删不掉自己，会提示在退出后手动删除。
 
 **Linux**

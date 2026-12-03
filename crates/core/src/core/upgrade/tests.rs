@@ -225,6 +225,8 @@ async fn installs_from_the_release_page() {
         settings: f.settings.clone(),
         core: f.core.clone(),
         config: f.service.subscribe(),
+        service: None,
+        service_admin: None,
     });
     upgrader.releases = format!("http://{addr}");
     let progress = upgrader.subscribe();
@@ -234,7 +236,7 @@ async fn installs_from_the_release_page() {
     let update = upgrader.check().await.unwrap();
     assert_eq!(update, CoreUpdate { channel: CoreChannel::Stable, current: None, latest: "v9.9.9".into() });
     assert!(update.available());
-    upgrader.install(&update, &token).await.unwrap();
+    assert_eq!(upgrader.install(&update, &token).await.unwrap(), Upgraded::Done);
     let name = package("", CoreChannel::Stable, "v9.9.9", "linux", std::env::consts::ARCH, "compatible").unwrap().name;
     assert!(seen.lock().iter().any(|head| head.starts_with(&format!("GET /download/v9.9.9/{name} "))));
     let target = locator.user_path(CoreChannel::Stable);
@@ -254,7 +256,7 @@ async fn installs_from_the_release_page() {
     assert_eq!(query_version(&target).await.unwrap(), "v9.9.9");
 
     release.lock().1 = fake_core("v9.9.10");
-    upgrader.install(&update, &token).await.unwrap();
+    assert_eq!(upgrader.install(&update, &token).await.unwrap(), Upgraded::Done);
     assert_eq!(query_version(&target).await.unwrap(), "v9.9.10");
     assert_eq!(query_version(&with_suffix(&target, ".old")).await.unwrap(), "v9.9.9");
 

@@ -33,7 +33,7 @@ use crate::core::manager::{ApplyReport, CoreManager, CoreManagerDeps, CoreState,
 use crate::core::output::CoreOutput;
 use crate::core::service::ServiceClient;
 use crate::core::service_admin::{ROOT_ENV, Ran, ServiceAction, ServiceAdmin, ServiceFiles};
-use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, UpgraderDeps};
+use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, Upgraded, UpgraderDeps};
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::{CoreEvent, Notice, NoticeLevel};
@@ -216,12 +216,19 @@ impl AppCore {
                 events: events.clone(),
             },
         );
+        let service_admin = bundled.service.clone().map(|program| ServiceAdmin {
+            program,
+            staging: bundled.stage_service.then(|| paths.runtime_dir().join("service-install")),
+            root: std::env::var_os(ROOT_ENV).map(PathBuf::from),
+        });
         let upgrader = Arc::new(CoreUpgrader::new(UpgraderDeps {
             cores_dir: paths.cores_dir(),
             locator: locator.clone(),
             settings: stores.settings.clone(),
             core: core.clone(),
             config: runtime.subscribe(),
+            service: Some(ServiceClient::system()),
+            service_admin: service_admin.clone(),
         }));
         let settings = SettingsService::spawn(
             &rt,
@@ -289,11 +296,6 @@ impl AppCore {
         });
         let icons =
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
-        let service_admin = bundled.service.clone().map(|program| ServiceAdmin {
-            program,
-            staging: bundled.stage_service.then(|| paths.runtime_dir().join("service-install")),
-            root: std::env::var_os(ROOT_ENV).map(PathBuf::from),
-        });
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -449,8 +451,9 @@ impl AppCore {
         CoreTask::spawn(&self.inner.rt, async move { upgrader.check().await })
     }
 
-    /// 下载并安装新内核，这个渠道正在使用时重启内核。drop 返回的任务会取消下载
-    pub fn upgrade_core(&self, update: CoreUpdate) -> CoreTask<()> {
+    /// 下载并安装新内核，服务也在用时经管理员授权交给服务，这个渠道正在使用时重启内核。
+    /// drop 返回的任务会取消下载
+    pub fn upgrade_core(&self, update: CoreUpdate) -> CoreTask<Upgraded> {
         let upgrader = self.inner.upgrader.clone();
         CoreTask::spawn_cancellable(&self.inner.rt, move |token| async move { upgrader.install(&update, &token).await })
     }

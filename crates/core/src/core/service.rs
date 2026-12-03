@@ -130,6 +130,23 @@ impl ServiceClient {
         }
     }
 
+    /// 服务登记的可信内核的通道和版本
+    pub async fn cores(&self) -> Result<Vec<(CoreChannel, String)>> {
+        match self.call(Request::ListCores, CALL_TIMEOUT).await? {
+            Response::Cores(cores) => Ok(cores
+                .into_iter()
+                .map(|core| {
+                    let channel = match core.channel {
+                        ipc::CoreChannel::Stable => CoreChannel::Stable,
+                        ipc::CoreChannel::Alpha => CoreChannel::Alpha,
+                    };
+                    (channel, core.version)
+                })
+                .collect()),
+            other => Err(service_error(client::unexpected(other))),
+        }
+    }
+
     /// 校验并写入新配置，返回服务侧的配置路径，之后由控制器 `PUT /configs` 加载
     pub async fn stage(&self, bundle: RuntimeBundle) -> Result<String> {
         match self.call(Request::StageRuntime { bundle }, START_TIMEOUT).await? {

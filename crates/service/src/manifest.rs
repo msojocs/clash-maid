@@ -85,15 +85,20 @@ impl Manifest {
     }
 }
 
-/// 可信内核目录中某个通道的文件名
-pub fn core_file(channel: CoreChannel) -> String {
-    format!("{}{}", channel.as_str(), std::env::consts::EXE_SUFFIX)
+/// 可信内核目录中某个通道可用的两个文件名，升级时轮流使用：Windows 上运行中的内核文件被锁定（`pin`），
+/// 新内核写到另一个文件，不用先停止内核
+pub fn core_files(channel: CoreChannel) -> [String; 2] {
+    let (name, exe) = (channel.as_str(), std::env::consts::EXE_SUFFIX);
+    [format!("{name}{exe}"), format!("{name}-b{exe}")]
 }
 
-/// 把内核复制进可信目录并登记。hash 算的是复制后的文件，复制期间源文件被替换也会被发现
+/// 把内核复制进可信目录并登记。hash 算的是复制后的文件，复制期间源文件被替换也会被发现。
+/// 写到当前登记的文件之外的那个，旧文件留到下次升级时被覆盖
 pub async fn install(layout: &Layout, channel: CoreChannel, from: &Path, sha256: &str) -> io::Result<Entry> {
     fsutil::create_dir(&layout.cores, 0o755)?;
-    let file = core_file(channel);
+    let mut manifest = Manifest::load(layout)?;
+    let [first, second] = core_files(channel);
+    let file = if manifest.cores.get(&channel).is_some_and(|entry| entry.file == first) { second } else { first };
     let target = layout.cores.join(&file);
     let staged = layout.cores.join(format!(".{file}.new"));
     fsutil::remove_if_exists(&staged)?;
@@ -110,9 +115,12 @@ pub async fn install(layout: &Layout, channel: CoreChannel, from: &Path, sha256:
             return Err(e);
         }
     };
-    fs::rename(&staged, &target)?;
+    // 另一个文件也可能还在运行（两次升级之间没有重启内核），Windows 上这时无法覆盖
+    if let Err(e) = fs::rename(&staged, &target) {
+        let _ = fs::remove_file(&staged);
+        return Err(e);
+    }
     let entry = Entry { file, sha256: actual, version };
-    let mut manifest = Manifest::load(layout)?;
     manifest.cores.insert(channel, entry.clone());
     manifest.save(layout)?;
     Ok(entry)
@@ -196,9 +204,9 @@ mod tests {
 
     use super::*;
 
-    fn fake_core(dir: &Path) -> PathBuf {
-        let path = dir.join("download");
-        fs::write(&path, "#!/bin/sh\necho 'Mihomo Meta v1.19.13 linux amd64 with go1.24.5'\n").unwrap();
+    fn fake_core(dir: &Path, version: &str) -> PathBuf {
+        let path = dir.join(format!("download-{version}"));
+        fs::write(&path, format!("#!/bin/sh\necho 'Mihomo Meta {version} linux amd64 with go1.24.5'\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
@@ -207,7 +215,7 @@ mod tests {
     async fn installs_and_verifies() {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::dev(&dir.path().join("svc"));
-        let from = fake_core(dir.path());
+        let from = fake_core(dir.path(), "v1.19.13");
         let sha = sha256_file(&from).unwrap();
 
         assert!(install(&layout, CoreChannel::Stable, &from, &"0".repeat(64)).await.is_err());
@@ -234,6 +242,37 @@ mod tests {
         let mut system = layout.clone();
         system.dev = false;
         assert!(manifest.verify(&system, CoreChannel::Stable).unwrap_err().contains("owned by root"));
+    }
+
+    #[tokio::test]
+    async fn upgrades_into_the_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::dev(&dir.path().join("svc"));
+        let install_version = |channel, version: &str| {
+            let from = fake_core(dir.path(), version);
+            let sha = sha256_file(&from).unwrap();
+            let layout = layout.clone();
+            async move { install(&layout, channel, &from, &sha).await.unwrap().file }
+        };
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.13").await, "mihomo");
+        // 运行中的内核持有旧文件，新内核写到另一个文件
+        let running = Manifest::load(&layout).unwrap().verify(&layout, CoreChannel::Stable).unwrap();
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.14").await, "mihomo-b");
+        let manifest = Manifest::load(&layout).unwrap();
+        let core = manifest.verify(&layout, CoreChannel::Stable).unwrap();
+        assert_eq!((core.path, core.version.as_str()), (layout.cores.join("mihomo-b"), "v1.19.14"));
+        assert_eq!(fs::read(&running.path).unwrap(), fs::read(fake_core(dir.path(), "v1.19.13")).unwrap());
+        drop(running);
+
+        // 再升级时轮回第一个文件，通道之间互不影响
+        assert_eq!(install_version(CoreChannel::Alpha, "alpha-1a2b3c4").await, "mihomo-alpha");
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.15").await, "mihomo");
+        let manifest = Manifest::load(&layout).unwrap();
+        assert_eq!(manifest.verify(&layout, CoreChannel::Stable).unwrap().version, "v1.19.15");
+        assert_eq!(manifest.verify(&layout, CoreChannel::Alpha).unwrap().version, "alpha-1a2b3c4");
+        let mut names: Vec<_> = fs::read_dir(&layout.cores).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["manifest.json", "mihomo", "mihomo-alpha", "mihomo-b"]);
     }
 
     #[tokio::test]
