@@ -78,8 +78,8 @@ LangString DesktopShortcut ${LANG_ENGLISH} "Desktop shortcut"
 LangString DesktopShortcut ${LANG_SIMPCHINESE} "桌面快捷方式"
 LangString UserData ${LANG_ENGLISH} "Delete profiles, settings and logs"
 LangString UserData ${LANG_SIMPCHINESE} "删除订阅、设置和日志"
-LangString Unsupported ${LANG_ENGLISH} "${APP_NAME} needs Windows 10 version 1903 or later on ${ARCH}."
-LangString Unsupported ${LANG_SIMPCHINESE} "${APP_NAME} 需要 ${ARCH} 的 Windows 10 1903 或更高版本。"
+LangString Unsupported ${LANG_ENGLISH} "${APP_NAME} needs Windows 10 version 1803 or later on ${ARCH}."
+LangString Unsupported ${LANG_SIMPCHINESE} "${APP_NAME} 需要 ${ARCH} 的 Windows 10 1803 或更高版本。"
 LangString StillRunning ${LANG_ENGLISH} "${APP_NAME} is still running. Quit it from the tray menu, then click Retry."
 LangString StillRunning ${LANG_SIMPCHINESE} "${APP_NAME} 仍在运行。请从托盘菜单退出它，然后点击“重试”。"
 LangString RemoveService ${LANG_ENGLISH} "The TUN service is installed. Remove it as well? This needs administrator permission."
@@ -224,8 +224,8 @@ Function .onInit
   !else
     ${IfNot} ${IsNativeAMD64}
   !endif
-  ; GPUI 用到系统自带的 icuuc.dll，Windows 10 1903 起才有
-  ${OrIfNot} ${AtLeastBuild} 18362
+  ; GPUI 要用 IDXGIFactory6，Windows 10 1803 起才有
+  ${OrIfNot} ${AtLeastBuild} 17134
     MessageBox MB_OK|MB_ICONSTOP "$(Unsupported)" /SD IDOK
     Abort
   ${EndIf}

@@ -575,7 +575,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 ### 10.2 Windows
 
-- **最低版本**：Windows 10 1903（build 18362）。GPUI 用到系统自带的 `icuuc.dll`，更早的版本没有这个文件，程序无法启动；安装程序会检查版本和架构。因为同样的原因，程序不能在 Wine 中运行，安装程序可以。
+- **最低版本**：Windows 10 1803（build 17134）。GPUI 创建图形设备时要用 `IDXGIFactory6`，更早的版本没有，程序无法启动；安装程序会检查版本和架构。GPUI 还用到系统自带的 ICU（`icuuc.dll`，Windows 10 1703 起才有），Wine 没有这个文件，所以程序不能在 Wine 中运行，安装程序可以。
 - **在 Windows 上构建**：GPUI 的 release 构建用 Windows SDK 的 `fxc` 预编译着色器，从 Linux 交叉编译时没有这一步，构建会失败。本地测试时可以设置 `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`，改为运行时编译着色器，这样的包不能发布。
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。

@@ -120,5 +120,5 @@ tests/golden/<case>/
 3. **默认 User-Agent**：`clash-master/v{版本} (mihomo; clash.meta)` 是否会被只认白名单 UA 的机场拒绝？是否应该默认使用 `clash-verge/v2.x`？需要在 Beta 期间收集反馈（[05-profiles.md](05-profiles.md#41-请求)）。
 4. **Windows 数据目录**：目前与 CVR 一样放在漫游的 `%APPDATA%` 下。但 `cores/`（内核约 30 MB）和 `logs/` 放在漫游配置文件中并不合适，在域环境中会拖慢登录。考虑把这两个目录移到 `%LOCALAPPDATA%`（[04-config.md](04-config.md#1-数据目录)）。
 5. **软件源**：是否提供 APT / RPM 仓库（例如 OBS、Copr），让 deb / rpm 用户可以通过系统更新升级。
-6. **最低系统版本**：Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。Windows 已定为 Windows 10 1903（[07-platform.md](07-platform.md#102-windows)）。
+6. **最低系统版本**：Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。Windows 已定为 Windows 10 1803（[07-platform.md](07-platform.md#102-windows)）。
 7. **无界面模式**：`cg-core` 不依赖 UI，可以做一个服务器上用的命令行版本。是否有这个需求，是否放进路线图。
