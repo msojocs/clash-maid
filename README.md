@@ -61,4 +61,4 @@ Clash Master 按 [GNU GPL v3](LICENSE)（仅第 3 版）发布。
 - Geo 数据不随发布包分发，由用户的电脑从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 下载。
 - 第三方库的许可证见 `assets/THIRD-PARTY-LICENSES.txt`。
 
-本项目参考了 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 的功能和架构，但代码、测试和图标等资源都是独立编写的，与它没有从属关系。
+本项目参考了 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)（2.6.0）的功能和架构，导入功能也按这个版本的数据格式编写；代码、测试和图标等资源都是独立编写的，与它没有从属关系。
