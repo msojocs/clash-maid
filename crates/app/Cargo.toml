@@ -39,8 +39,5 @@ ksni = "0.3.8"
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [lints]
 workspace = true

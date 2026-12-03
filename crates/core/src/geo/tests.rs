@@ -67,6 +67,9 @@ async fn downloads_missing_files_and_falls_back_to_the_mirror() {
     // 已有的文件名大小写不同
     fs::write(home.join("geosite.DAT"), dat("old")).unwrap();
 
+    // Windows 上文件名不区分大小写，要看目录里实际的名字
+    let has_standard_geosite = || fs::read_dir(&home).unwrap().any(|e| e.unwrap().file_name() == "GeoSite.dat");
+
     let (broken, broken_seen) = mirror(Vec::new(), true).await;
     let (good, _) = mirror(release("v1"), true).await;
     let geo = GeoData::new(home.clone()).with_sources([broken, good]);
@@ -77,7 +80,7 @@ async fn downloads_missing_files_and_falls_back_to_the_mirror() {
     assert_eq!(fs::read(home.join("ASN.mmdb")).unwrap(), mmdb("v1-GeoLite2-ASN.mmdb"));
     assert_eq!(fs::read(home.join("GeoIP.dat")).unwrap(), dat("v1-geoip.dat"));
     assert_eq!(fs::read(home.join("geosite.DAT")).unwrap(), dat("old"));
-    assert!(!home.join("GeoSite.dat").exists());
+    assert!(!has_standard_geosite());
     assert_eq!(*progress.borrow(), GeoProgress::Idle);
     // 第一个来源失败后，之后的文件先试镜像
     let seen = broken_seen.lock().clone();
@@ -88,7 +91,7 @@ async fn downloads_missing_files_and_falls_back_to_the_mirror() {
     // 全部更新时写回原来的文件
     assert_eq!(geo.download(Scope::All, &CancellationToken::new()).await.unwrap(), 4);
     assert_eq!(fs::read(home.join("geosite.DAT")).unwrap(), dat("v1-geosite.dat"));
-    assert!(!home.join("GeoSite.dat").exists());
+    assert!(!has_standard_geosite());
 
     let status = geo.status().await.unwrap();
     assert_eq!(status.len(), 4);

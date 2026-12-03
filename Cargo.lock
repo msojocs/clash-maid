@@ -1261,7 +1261,6 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sys-locale",
- "tempfile",
  "tokio",
  "tracing",
  "tray-icon",

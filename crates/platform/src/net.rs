@@ -171,9 +171,9 @@ mod tests {
 
     #[test]
     fn lists_interfaces() {
-        // 至少能读到回环网卡；过滤后的结果取决于机器
+        // 过滤后的结果取决于机器；Unix 上至少能读到回环网卡，Windows 上读取时就跳过了回环网卡
         let all = interface_ipv4().unwrap();
-        assert!(all.contains(&(Ipv4Addr::LOCALHOST, 8)), "{all:?}");
+        assert_eq!(all.contains(&(Ipv4Addr::LOCALHOST, 8)), cfg!(unix), "{all:?}");
         assert!(lan_ipv4().iter().all(|ip| usable(*ip)));
         for net in lan_ipv4_networks() {
             let (ip, prefix) = net.split_once('/').unwrap();
