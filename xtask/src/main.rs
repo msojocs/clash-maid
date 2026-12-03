@@ -9,6 +9,7 @@ mod bundle;
 mod fetch;
 mod licenses;
 mod manifest;
+mod zip;
 
 const USAGE: &str = "usage: cargo xtask <command>
 
@@ -20,9 +21,10 @@ commands:
                      latest alpha; both are checked against their sha256
   fetch-core --update
                      pin the latest stable mihomo in packaging/mihomo.json
-  bundle --format deb|rpm|tar|appimage [--target <triple>] [--cores <dir>] [--out <dir>]
+  bundle --format deb|rpm|tar|appimage|nsis|zip [--target <triple>] [--cores <dir>] [--out <dir>]
                      build the release programs and package them with the cores from fetch-core,
-                     or from the given directory; writes to target/bundle
+                     or from the given directory; writes to target/bundle. nsis and zip (portable)
+                     are for Windows; nsis runs makensis, or the one in the MAKENSIS variable
   release-manifest [--notes <file>] [--dir <dir>] [--out <file>]
                      write latest.json for the update check from the packages in target/bundle,
                      or in the given directory; the notes are Markdown";

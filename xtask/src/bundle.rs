@@ -1,7 +1,8 @@
-//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|rpm|tar|appimage`。
+//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|rpm|tar|appimage|nsis|zip`。
 //!
 //! 以 release 构建主程序和服务，和内置内核、许可证一起放进 `target/bundle-work/` 下的目录，
-//! 再交给 `dpkg-deb`、`rpmbuild`、`tar` 或 `mksquashfs`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
+//! 再交给 `dpkg-deb`、`rpmbuild`、`tar`、`mksquashfs` 或 `makensis`，便携版的 zip 自己写。
+//! 内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
 
 use std::fs;
 use std::io::Write as _;
@@ -18,11 +19,16 @@ const HOMEPAGE: &str = env!("CARGO_PKG_REPOSITORY");
 /// 相对仓库根目录
 const LINUX: &str = "packaging/linux";
 const NOTICE: &str = "packaging/NOTICE";
+const NSIS_SCRIPT: &str = "packaging/windows/clash-master.nsi";
+/// 与 `cg_config::paths::PORTABLE_MARKER` 相同；不为一个常量依赖 cg-config
+const PORTABLE_MARKER: &str = ".portable";
 const UNIT_TEMPLATE: &str = "crates/service/dist/clash-master-service.service.in";
 const RPM_SPEC: &str = "packaging/linux/rpm/clash-master.spec.in";
 /// 软件包中的 `<install>`，服务的 `install` 认这个位置（docs/03-service.md §7）
 const PACKAGE_INSTALL_DIR: &str = "usr/lib/clash-master";
 const ICON_SIZES: [u32; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
+/// 与 crates/app/build.rs 嵌入 exe 的图标相同
+const WINDOWS_ICON_SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 const MAINTAINER: &str = "msojocs <msojocs@users.noreply.github.com>";
 /// 运行时 dlopen 的库，dpkg-shlibdeps 看不到（docs/07-platform.md §10.3）
 const DEB_DLOPEN: &str = "libvulkan1, libegl1, libwayland-client0, libwayland-egl1";
@@ -39,6 +45,10 @@ pub enum Format {
     Rpm,
     Tar,
     AppImage,
+    /// Windows 安装程序
+    Nsis,
+    /// Windows 便携版
+    Zip,
 }
 
 impl Format {
@@ -48,7 +58,9 @@ impl Format {
             "rpm" => Self::Rpm,
             "tar" => Self::Tar,
             "appimage" => Self::AppImage,
-            _ => bail!("unsupported format {s}; supported: deb, rpm, tar, appimage"),
+            "nsis" => Self::Nsis,
+            "zip" => Self::Zip,
+            _ => bail!("unsupported format {s}; supported: deb, rpm, tar, appimage, nsis, zip"),
         })
     }
 
@@ -58,6 +70,15 @@ impl Format {
             Self::Rpm => "rpm",
             Self::Tar => "tar",
             Self::AppImage => "appimage",
+            Self::Nsis => "nsis",
+            Self::Zip => "zip",
+        }
+    }
+
+    fn os(self) -> &'static str {
+        match self {
+            Self::Deb | Self::Rpm | Self::Tar | Self::AppImage => "linux",
+            Self::Nsis | Self::Zip => "windows",
         }
     }
 }
@@ -79,10 +100,11 @@ pub fn bundle(options: Options) -> Result<()> {
         Some(target) => crate::fetch::parse_target(target)?,
         None => (std::env::consts::OS, std::env::consts::ARCH),
     };
-    ensure!(os == "linux", "{} packages are for Linux", options.format.name());
+    let format = options.format;
+    ensure!(os == format.os(), "{} packages are for {}; pass --target", format.name(), format.os());
     // 不把过期的第三方许可证清单打进去
     crate::licenses::run(true)?;
-    let inputs = Inputs::locate(&root, &options, build(&root, target)?)?;
+    let inputs = Inputs::locate(&root, &options, os, build(&root, target)?)?;
     let out = options.out.unwrap_or_else(|| root.join("target/bundle"));
     fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
     let work = root.join("target/bundle-work").join(format!("{}-{arch}", options.format.name()));
@@ -94,6 +116,8 @@ pub fn bundle(options: Options) -> Result<()> {
         Format::Rpm => rpm(&root, &inputs, arch, &work, &out)?,
         Format::Tar => tar(&root, &inputs, arch, &work, &out)?,
         Format::AppImage => appimage(&root, &inputs, arch, &work, &out)?,
+        Format::Nsis => nsis(&root, &inputs, arch, &work, &out)?,
+        Format::Zip => portable(&root, &inputs, arch, &work, &out)?,
     };
     println!("{}", file.display());
     Ok(())
@@ -117,29 +141,34 @@ fn build(root: &Path, target: Option<&str>) -> Result<PathBuf> {
 
 /// 打进安装包的程序和数据
 struct Inputs {
+    /// 可执行文件的后缀，Windows 上是 `.exe`
+    exe: &'static str,
     app: PathBuf,
     service: PathBuf,
-    /// 文件名 → 路径；alpha 内核可能没有下载
+    /// 不带后缀的文件名 → 路径；alpha 内核可能没有下载
     cores: Vec<(&'static str, PathBuf)>,
     core_license: PathBuf,
 }
 
 impl Inputs {
-    fn locate(root: &Path, options: &Options, release: PathBuf) -> Result<Self> {
+    fn locate(root: &Path, options: &Options, os: &str, release: PathBuf) -> Result<Self> {
         let target = options.target.as_deref();
+        let exe = if os == "windows" { ".exe" } else { "" };
         let fetch_core = match target {
             Some(target) => format!("run `cargo xtask fetch-core --target {target}` or pass --cores"),
             None => "run `cargo xtask fetch-core` or pass --cores".to_owned(),
         };
         let cores = options.cores.clone().unwrap_or_else(|| crate::fetch::core_dir(root, target));
-        let mut core_files = vec![("mihomo", file(cores.join("mihomo"), &fetch_core)?)];
-        match file(cores.join("mihomo-alpha"), &fetch_core) {
+        let mut core_files = vec![("mihomo", file(cores.join(format!("mihomo{exe}")), &fetch_core)?)];
+        match file(cores.join(format!("mihomo-alpha{exe}")), &fetch_core) {
             Ok(path) => core_files.push(("mihomo-alpha", path)),
             Err(e) => eprintln!("warning: {e}; the package has no alpha core"),
         }
+        let built = "the release build did not produce it";
         Ok(Self {
-            app: file(release.join("clash-master"), "the release build did not produce it")?,
-            service: file(release.join("clash-master-service"), "the release build did not produce it")?,
+            exe,
+            app: file(release.join(format!("clash-master{exe}")), built)?,
+            service: file(release.join(format!("clash-master-service{exe}")), built)?,
             cores: core_files,
             core_license: file(cores.join("LICENSE"), &fetch_core)?,
         })
@@ -232,9 +261,9 @@ fn set_mode(_: &Path, _: u32) -> Result<()> {
 /// `<install>` 中的文件：服务程序、内核和 install-kind
 fn install_files(tree: &Tree, dir: &str, inputs: &Inputs, kind: InstallKind) -> Result<()> {
     let at = |name: &str| if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
-    tree.copy(&at("clash-master-service"), &inputs.service, 0o755)?;
+    tree.copy(&at(&format!("clash-master-service{}", inputs.exe)), &inputs.service, 0o755)?;
     for (name, path) in &inputs.cores {
-        tree.copy(&at(&format!("cores/{name}")), path, 0o755)?;
+        tree.copy(&at(&format!("cores/{name}{}", inputs.exe)), path, 0o755)?;
     }
     tree.put(&at(INSTALL_KIND_FILE), format!("{}\n", kind.as_str()), 0o644)
 }
@@ -421,6 +450,178 @@ pub fn appimage_name(version: &str, arch: &str) -> String {
     format!("clash-master_{version}_{arch}.AppImage")
 }
 
+/// Windows 的安装目录：程序、服务、内核、install-kind 和许可证，许可证加上 `.txt` 方便用记事本打开
+fn windows_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -> Result<()> {
+    tree.copy("clash-master.exe", &inputs.app, 0o755)?;
+    install_files(tree, "", inputs, kind)?;
+    tree.copy("LICENSE.txt", &root.join("LICENSE"), 0o644)?;
+    tree.copy("LICENSE.mihomo.txt", &inputs.core_license, 0o644)?;
+    tree.copy("THIRD-PARTY-LICENSES.txt", &root.join(crate::licenses::OUTPUT), 0o644)?;
+    tree.copy("NOTICE.txt", &root.join(NOTICE), 0o644)
+}
+
+/// 用 makensis 编译 [`NSIS_SCRIPT`]，文件的位置和版本号用 `-D` 传进去
+fn nsis(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let tree = Tree { root: work.join("files") };
+    windows_files(root, &tree, inputs, InstallKind::Nsis)?;
+    let icon_file = work.join("clash-master.ico");
+    fs::write(&icon_file, icon::ico(icon::APP_COLOR, &WINDOWS_ICON_SIZES)).context("writing the icon")?;
+    let wizard_file = work.join("wizard.bmp");
+    fs::write(&wizard_file, wizard_bitmap()).context("writing the wizard bitmap")?;
+    let name = setup_name(VERSION, arch);
+    // 叫 setup.exe 时 makensis 会警告：Windows 会给它加载兼容性补丁
+    let part = work.join(&name);
+    let defines = [
+        ("VERSION", VERSION.to_owned()),
+        ("VI_VERSION", numeric_version(VERSION)),
+        ("ARCH", windows_arch(arch).to_owned()),
+        ("APP_ID", APP_ID.to_owned()),
+        ("HOMEPAGE", HOMEPAGE.to_owned()),
+        ("SOURCE", utf8(&tree.root)?.to_owned()),
+        ("ICON", utf8(&icon_file)?.to_owned()),
+        ("WIZARD", utf8(&wizard_file)?.to_owned()),
+        ("OUTFILE", utf8(&part)?.to_owned()),
+    ];
+    // 选项要写在脚本前面；警告也当作错误
+    let mut cmd = Command::new(makensis());
+    cmd.args(["-V2", "-WX", "-INPUTCHARSET", "UTF8"]);
+    for (name, value) in defines {
+        cmd.arg(format!("-D{name}={value}"));
+    }
+    let status = cmd.arg(root.join(NSIS_SCRIPT)).status().context("failed to run makensis; install NSIS 3")?;
+    ensure!(status.success(), "makensis failed");
+    let file = out.join(name);
+    fs::rename(&part, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(file)
+}
+
+/// 完成页左侧的图片：白底，上方是应用图标。24 位 BMP，行从下往上存
+///
+/// 安装程序按控件高度等比缩放它（`AspectFitHeight`），控件的宽高比随字体和 DPI 变化，图片比控件窄一些，
+/// 露出的部分是同样白色的页面背景
+fn wizard_bitmap() -> Vec<u8> {
+    const WIDTH: u32 = 140;
+    const HEIGHT: u32 = 314;
+    const ICON: u32 = 96;
+    const TOP: u32 = 64;
+    const BACKGROUND: [u8; 3] = [0xff, 0xff, 0xff];
+    let icon = icon::rgba(icon::APP_COLOR, ICON);
+    let left = (WIDTH - ICON) / 2;
+    // 每行 140 × 3 字节，正好是 4 的倍数，不用补齐
+    let mut pixels = Vec::with_capacity((WIDTH * HEIGHT * 3) as usize);
+    for y in (0..HEIGHT).rev() {
+        for x in 0..WIDTH {
+            let mut rgb = BACKGROUND;
+            if (left..left + ICON).contains(&x) && (TOP..TOP + ICON).contains(&y) {
+                let i = (((y - TOP) * ICON + x - left) * 4) as usize;
+                let alpha = u32::from(icon[i + 3]);
+                for (c, &value) in rgb.iter_mut().zip(&icon[i..i + 3]) {
+                    *c = ((u32::from(value) * alpha + u32::from(*c) * (255 - alpha)) / 255) as u8;
+                }
+            }
+            let [r, g, b] = rgb;
+            pixels.extend([b, g, r]);
+        }
+    }
+    // 文件头 14 字节，BITMAPINFOHEADER 40 字节
+    let mut out = b"BM".to_vec();
+    out.extend((54 + pixels.len() as u32).to_le_bytes());
+    out.extend([0; 4]);
+    out.extend(54u32.to_le_bytes());
+    out.extend(40u32.to_le_bytes());
+    out.extend(WIDTH.to_le_bytes());
+    out.extend(HEIGHT.to_le_bytes());
+    // 1 个平面，每像素 24 位，不压缩；其余字段为 0
+    out.extend(1u16.to_le_bytes());
+    out.extend(24u16.to_le_bytes());
+    out.extend([0; 24]);
+    out.extend(pixels);
+    out
+}
+
+/// 环境变量 `MAKENSIS`，然后是 NSIS 在 Windows 上的默认安装位置，最后在 PATH 中查找
+fn makensis() -> PathBuf {
+    if let Some(path) = std::env::var_os("MAKENSIS").filter(|path| !path.is_empty()) {
+        return path.into();
+    }
+    if cfg!(windows)
+        && let Some(dir) = std::env::var_os("ProgramFiles(x86)")
+    {
+        let installed = Path::new(&dir).join(r"NSIS\makensis.exe");
+        if installed.is_file() {
+            return installed;
+        }
+    }
+    "makensis".into()
+}
+
+/// 解压后是一个 `clash-master/` 目录，带 `.portable` 标记和空的 `data/`（docs/04-config.md §1）
+fn portable(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let tree = Tree { root: work.join("clash-master") };
+    windows_files(root, &tree, inputs, InstallKind::Portable)?;
+    tree.put(PORTABLE_MARKER, "", 0o644)?;
+    fs::create_dir_all(tree.root.join("data")).context("creating data")?;
+
+    let (files, dirs) = walk(&tree.root)?;
+    let mut entries = vec![("clash-master/".to_owned(), None)];
+    for dir in dirs {
+        entries.push((format!("{}/", zip_name(work, &dir)?), None));
+    }
+    for path in files {
+        let data = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        entries.push((zip_name(work, &path)?, Some(data)));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let file = out.join(portable_name(VERSION, arch));
+    let part = file.with_extension("part");
+    fs::write(&part, crate::zip::zip(&entries, source_date_epoch()?)?)
+        .with_context(|| format!("writing {}", part.display()))?;
+    fs::rename(&part, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(file)
+}
+
+/// 相对 `base`，用 `/` 分隔
+fn zip_name(base: &Path, path: &Path) -> Result<String> {
+    let relative = path.strip_prefix(base)?;
+    let parts: Option<Vec<&str>> = relative.components().map(|part| part.as_os_str().to_str()).collect();
+    Ok(parts.context("the file name is not UTF-8")?.join("/"))
+}
+
+pub fn setup_name(version: &str, arch: &str) -> String {
+    format!("clash-master_{version}_{}-setup.exe", windows_arch(arch))
+}
+
+pub fn portable_name(version: &str, arch: &str) -> String {
+    format!("clash-master_{version}_{}-portable.zip", windows_arch(arch))
+}
+
+/// Windows 上习惯的架构名
+fn windows_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
+/// Windows 的版本资源只有四段数字，去掉预发布部分
+fn numeric_version(version: &str) -> String {
+    let release = version.split(['-', '+']).next().unwrap_or(version);
+    format!("{release}.0")
+}
+
+/// 可重现构建约定的时间戳，没有设置时用当前时间
+fn source_date_epoch() -> Result<i64> {
+    match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(value) => value.trim().parse().context("SOURCE_DATE_EPOCH is not a number"),
+        Err(_) => Ok(chrono::Utc::now().timestamp()),
+    }
+}
+
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().with_context(|| format!("{} is not UTF-8", path.display()))
+}
+
 /// deb 和 rpm 共有的文件：程序、`<install>`、systemd unit、桌面文件和 polkit 策略
 fn package_files(root: &Path, tree: &Tree, inputs: &Inputs, kind: InstallKind) -> Result<()> {
     let linux = root.join(LINUX);
@@ -519,6 +720,30 @@ mod tests {
         assert_eq!(package_version("0.2.0-alpha.1"), "0.2.0~alpha.1");
         assert_eq!(package_version("0.2.0-rc-1"), "0.2.0~rc-1");
         assert_eq!(rpm_name("0.2.0-alpha.1", "aarch64"), "clash-master-0.2.0~alpha.1-1.aarch64.rpm");
+    }
+
+    #[test]
+    fn windows_names_and_versions() {
+        assert_eq!(setup_name("0.2.0-alpha.1", "x86_64"), "clash-master_0.2.0-alpha.1_x64-setup.exe");
+        assert_eq!(portable_name("0.1.0", "aarch64"), "clash-master_0.1.0_arm64-portable.zip");
+        assert_eq!(numeric_version("0.1.0"), "0.1.0.0");
+        assert_eq!(numeric_version("0.2.0-alpha.1"), "0.2.0.0");
+        assert_eq!(numeric_version("1.2.3+build.5"), "1.2.3.0");
+    }
+
+    #[test]
+    fn wizard_bitmap_is_a_bottom_up_bmp() {
+        let bmp = wizard_bitmap();
+        assert_eq!(bmp.len(), 54 + 140 * 314 * 3);
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize, bmp.len());
+        let pixel = |x: usize, y: usize| {
+            let i = 54 + ((313 - y) * 140 + x) * 3;
+            [bmp[i + 2], bmp[i + 1], bmp[i]]
+        };
+        assert_eq!(pixel(0, 0), [255, 255, 255]);
+        // 图标的圆环外圈
+        assert_eq!(pixel(70 - 40, 112), icon::APP_COLOR);
     }
 
     #[test]

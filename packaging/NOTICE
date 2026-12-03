@@ -1,8 +1,9 @@
 Clash Master bundles the following programs. Each keeps its own license.
 
-mihomo (cores/mihomo, cores/mihomo-alpha)
+mihomo (cores/mihomo, cores/mihomo-alpha; mihomo.exe and mihomo-alpha.exe on Windows)
   https://github.com/MetaCubeX/mihomo
-  Unmodified release builds. GNU General Public License version 3, see LICENSE.mihomo.
+  Unmodified release builds. GNU General Public License version 3, see LICENSE.mihomo
+  (LICENSE.mihomo.txt on Windows).
 
 Rust crates linked into clash-master and clash-master-service
   See THIRD-PARTY-LICENSES.txt.

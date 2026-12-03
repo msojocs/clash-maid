@@ -217,7 +217,7 @@ fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
-fn extract(package: &[u8], ext: &str) -> Result<Vec<u8>> {
+pub(crate) fn extract(package: &[u8], ext: &str) -> Result<Vec<u8>> {
     let mut binary = Vec::new();
     match ext {
         "gz" => {
