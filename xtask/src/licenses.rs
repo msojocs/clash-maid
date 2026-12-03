@@ -51,7 +51,7 @@ const RULE: &str = "------------------------------------------------------------
 const WIDTH: usize = 100;
 
 pub fn run(check: bool) -> Result<()> {
-    let root = workspace_root()?;
+    let root = crate::workspace_root()?;
     let crates = crates(&root)?;
     let incompatible: Vec<String> = crates
         .values()
@@ -150,16 +150,6 @@ fn metadata(target: &str) -> Result<Metadata> {
         bail!("cargo metadata failed: {}", String::from_utf8_lossy(&output.stderr));
     }
     serde_json::from_slice(&output.stdout).context("parsing cargo metadata")
-}
-
-fn workspace_root() -> Result<PathBuf> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let output = Command::new(cargo)
-        .args(["locate-project", "--workspace", "--message-format", "plain"])
-        .output()
-        .context("failed to run cargo locate-project")?;
-    let manifest = PathBuf::from(String::from_utf8(output.stdout)?.trim());
-    manifest.parent().map(Path::to_owned).context("no workspace root")
 }
 
 /// 各目标打包进程序的库的并集，按名字和版本排序

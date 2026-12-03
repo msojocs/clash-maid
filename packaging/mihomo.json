@@ -1,0 +1,10 @@
+{
+  "version": "v1.19.34",
+  "packages": {
+    "linux-amd64-v2": "599b36d20d4fc0ef11a9423dc3694f9f8d4e24b9c52fa2b1924de9062c717d10",
+    "linux-arm64": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+    "windows-amd64-v2": "25f0d3444631c68cf8fcec7a81a65d5e3cba77cfe3554d92f9609c6e2c1285bb",
+    "windows-arm64": "076cb04a21377675bcf009b8d1dd83006ce2464aa537e37bce1faf6d3504f554"
+  },
+  "license": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+}

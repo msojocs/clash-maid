@@ -602,7 +602,7 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 
 | 命令 | 作用 |
 | --- | --- |
-| `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据到 `resources/`，并校验 hash |
+| `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据，默认放到 `target/cores/`、`target/resources/`（开发构建也在这两处查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC；geo 数据用同一发布中的 `.sha256sum` 校验 |
 | `cargo xtask bundle --target <triple> --format nsis\|zip\|deb\|rpm\|appimage\|tar` | 生成安装包，写入 `install-kind` 和 `.portable` 标记；附带本项目和 mihomo 的 `LICENSE`，以及第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |

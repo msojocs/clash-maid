@@ -8,7 +8,7 @@
 
 | 来源 | 路径 | 说明 |
 | --- | --- | --- |
-| 随安装包内置 | `<install>/cores/mihomo[.exe]`、`<install>/cores/mihomo-alpha[.exe]` | 由 `cargo xtask fetch-core` 在打包时下载，不入 git |
+| 随安装包内置 | `<install>/cores/mihomo[.exe]`、`<install>/cores/mihomo-alpha[.exe]` | 由 `cargo xtask fetch-core` 在打包时下载，不入 git；稳定版固定在 `packaging/mihomo.json` 记录的版本 |
 | 用户升级后的副本 | `<data>/cores/<channel>/mihomo[.exe]` | 内核升级只写到这里，不修改安装目录（安装目录可能只读，见 §7） |
 | 服务模式的可信副本 | 服务自己的受保护目录（见 [03-service.md](03-service.md#4-信任模型)） | 只能由管理员写入 |
 
