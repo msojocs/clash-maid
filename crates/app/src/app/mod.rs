@@ -6,6 +6,7 @@ pub mod crash;
 pub mod cvr_import;
 pub mod diagnostics;
 pub mod effects;
+pub mod geo;
 pub mod home;
 pub mod hotkeys;
 pub mod icons;

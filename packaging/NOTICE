@@ -1,13 +1,20 @@
-Clash Master bundles the following programs and data. Each keeps its own license.
+Clash Master bundles the following programs. Each keeps its own license.
 
 mihomo (cores/mihomo, cores/mihomo-alpha)
   https://github.com/MetaCubeX/mihomo
   Unmodified release builds. GNU General Public License version 3, see LICENSE.mihomo.
 
-Geo data (resources/Country.mmdb, resources/ASN.mmdb, resources/GeoIP.dat, resources/GeoSite.dat)
-  https://github.com/MetaCubeX/meta-rules-dat
-  Downloaded unmodified from the releases of that project, which compiles them from several
-  upstream lists and IP databases. See that project and its sources for their terms.
-
 Rust crates linked into clash-master and clash-master-service
   See THIRD-PARTY-LICENSES.txt.
+
+Geo data (not bundled)
+  Clash Master does not ship any geo data. Before the core first starts it downloads
+  Country.mmdb (from geoip.metadb), ASN.mmdb (from GeoLite2-ASN.mmdb), GeoIP.dat and
+  GeoSite.dat on your computer from the releases of
+  https://github.com/MetaCubeX/meta-rules-dat or its jsDelivr mirror; afterwards the core
+  keeps them up to date. That project compiles them from several upstream lists and IP
+  databases, including https://github.com/Loyalsoldier/geoip and
+  https://github.com/xishang0128/geoip (CC BY-SA 4.0). See those projects for their terms.
+
+  This product includes GeoLite Data created by MaxMind, available from
+  https://www.maxmind.com.

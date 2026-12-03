@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use cg_core::core::manager::CoreState;
+use cg_core::geo::GeoProgress;
 use cg_core::proxies::DelayState;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -49,6 +50,12 @@ pub fn empty(icon: Lucide, title: impl Into<SharedString>, description: Option<S
 /// 内核状态的文字和指示点的颜色
 pub fn core_status(core: &CoreState, cx: &App) -> (SharedString, Hsla) {
     let theme = cx.theme();
+    // 启动内核前先下载 geo 数据
+    if !core.is_running()
+        && let GeoProgress::Downloading { index, count, .. } = crate::app::models(cx).geo.read(cx).progress()
+    {
+        return (t!("core.downloading_geo", index = index + 1, count = count).into(), theme.warning);
+    }
     let (key, color) = match core {
         CoreState::Stopped => ("core.stopped", theme.muted_foreground),
         CoreState::Starting { .. } => ("core.starting", theme.warning),

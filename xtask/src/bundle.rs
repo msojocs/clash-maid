@@ -1,7 +1,7 @@
 //! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|tar`。
 //!
-//! 以 release 构建主程序和服务，和内置内核、geo 数据、许可证一起放进 `target/bundle-work/` 下的目录，
-//! 再交给 `dpkg-deb` 或 `tar`。内核和 geo 数据先用 `fetch-core`、`fetch-geo` 下载，或者用参数指定目录。
+//! 以 release 构建主程序和服务，和内置内核、许可证一起放进 `target/bundle-work/` 下的目录，
+//! 再交给 `dpkg-deb` 或 `tar`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
 
 use std::fs;
 use std::io::Write as _;
@@ -59,9 +59,8 @@ pub struct Options {
     pub format: Format,
     /// Rust 的目标三元组，默认为本机
     pub target: Option<String>,
-    /// 默认是 `fetch-core` / `fetch-geo` 的输出目录
+    /// 默认是 `fetch-core` 的输出目录
     pub cores: Option<PathBuf>,
-    pub resources: Option<PathBuf>,
     /// 默认为 `target/bundle`
     pub out: Option<PathBuf>,
 }
@@ -114,7 +113,6 @@ struct Inputs {
     /// 文件名 → 路径；alpha 内核可能没有下载
     cores: Vec<(&'static str, PathBuf)>,
     core_license: PathBuf,
-    geo: Vec<(&'static str, PathBuf)>,
 }
 
 impl Inputs {
@@ -125,24 +123,16 @@ impl Inputs {
             None => "run `cargo xtask fetch-core` or pass --cores".to_owned(),
         };
         let cores = options.cores.clone().unwrap_or_else(|| crate::fetch::core_dir(root, target));
-        let resources = options.resources.clone().unwrap_or_else(|| crate::fetch::geo_dir(root));
         let mut core_files = vec![("mihomo", file(cores.join("mihomo"), &fetch_core)?)];
         match file(cores.join("mihomo-alpha"), &fetch_core) {
             Ok(path) => core_files.push(("mihomo-alpha", path)),
             Err(e) => eprintln!("warning: {e}; the package has no alpha core"),
         }
-        let geo = crate::fetch::GEO_FILES
-            .iter()
-            .map(|&(_, name)| {
-                Ok((name, file(resources.join(name), "run `cargo xtask fetch-geo` or pass --resources")?))
-            })
-            .collect::<Result<_>>()?;
         Ok(Self {
             app: file(release.join("clash-master"), "the release build did not produce it")?,
             service: file(release.join("clash-master-service"), "the release build did not produce it")?,
             cores: core_files,
             core_license: file(cores.join("LICENSE"), &fetch_core)?,
-            geo,
         })
     }
 }
@@ -219,15 +209,12 @@ fn set_mode(_: &Path, _: u32) -> Result<()> {
     Ok(())
 }
 
-/// `<install>` 中的文件：服务程序、内核、geo 数据和 install-kind
+/// `<install>` 中的文件：服务程序、内核和 install-kind
 fn install_files(tree: &Tree, dir: &str, inputs: &Inputs, kind: InstallKind) -> Result<()> {
     let at = |name: &str| if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
     tree.copy(&at("clash-master-service"), &inputs.service, 0o755)?;
     for (name, path) in &inputs.cores {
         tree.copy(&at(&format!("cores/{name}")), path, 0o755)?;
-    }
-    for (name, path) in &inputs.geo {
-        tree.copy(&at(&format!("resources/{name}")), path, 0o644)?;
     }
     tree.put(&at(INSTALL_KIND_FILE), format!("{}\n", kind.as_str()), 0o644)
 }

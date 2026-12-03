@@ -25,7 +25,7 @@ const MAX_GEO_FILE: u64 = 256 << 20;
 pub struct Options {
     pub allow: UserId,
     pub core: Option<CoreSource>,
-    /// 内置 geo 数据所在的目录
+    /// 应用准备好的 geo 数据所在的目录
     pub geo: Option<PathBuf>,
 }
 

@@ -584,7 +584,6 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 /usr/bin/clash-master
 /usr/lib/clash-master/clash-master-service
 /usr/lib/clash-master/cores/{mihomo,mihomo-alpha}
-/usr/lib/clash-master/resources/              # geo 数据
 /usr/lib/clash-master/install-kind
 /usr/lib/systemd/system/clash-master-service.service   # 默认不启用（03-service.md §7）
 /usr/share/applications/io.github.msojocs.clash_master.desktop
@@ -604,7 +603,7 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 
 | 命令 | 作用 |
 | --- | --- |
-| `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据，默认放到 `target/cores/`、`target/resources/`（开发构建也在这两处查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC；geo 数据用同一发布中的 `.sha256sum` 校验 |
-| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--resources <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核和 geo 数据默认取 `fetch-core`、`fetch-geo` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
+| `cargo xtask fetch-core` | 下载内置的 mihomo，默认放到 `target/cores/`（开发构建也在这里查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC。geo 数据不随安装包分发，由应用在本机下载（[02-core.md](02-core.md#101-geo-数据)） |
+| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核默认取 `fetch-core` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |

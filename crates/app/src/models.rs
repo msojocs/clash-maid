@@ -20,6 +20,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use tokio::sync::watch;
 
 use crate::app::connections::ConnectionsModel;
+use crate::app::geo::GeoModel;
 use crate::app::home::HomeModel;
 use crate::app::icons::IconsModel;
 use crate::app::logs::LogsModel;
@@ -237,6 +238,7 @@ pub struct Models {
     pub traffic: Entity<Live<Traffic>>,
     pub sysproxy: Entity<Live<SysProxyStatus>>,
     pub upgrade: Entity<CoreUpgrade>,
+    pub geo: Entity<GeoModel>,
     pub service: Entity<ServiceManager>,
     pub logs: Entity<LogsModel>,
     pub connections: Entity<ConnectionsModel>,
@@ -264,6 +266,7 @@ impl Models {
             traffic,
             sysproxy: Live::new(core.sysproxy().status(), cx),
             upgrade: CoreUpgrade::new(core, cx),
+            geo: GeoModel::new(core, cx),
             service: ServiceManager::new(core, cx),
             logs: LogsModel::new(core, cx),
             connections: ConnectionsModel::new(core, cx),

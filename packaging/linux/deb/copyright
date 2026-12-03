@@ -14,14 +14,6 @@ Copyright: The mihomo contributors
 License: GPL-3
 Comment: Unmodified release builds of mihomo, https://github.com/MetaCubeX/mihomo.
 
-Files: usr/lib/clash-master/resources/*
-Copyright: The meta-rules-dat contributors and their upstream sources
-License: other
- The geo data is downloaded unmodified from the releases of
- https://github.com/MetaCubeX/meta-rules-dat, which compiles it from several
- upstream lists and IP databases. See that project and its sources for their
- terms.
-
 License: GPL-3
  This program is free software: you can redistribute it and/or modify it under
  the terms of the GNU General Public License as published by the Free Software

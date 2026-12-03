@@ -198,6 +198,9 @@ core:
   failed:
     en: Failed
     zh-CN: 启动失败
+  downloading_geo:
+    en: "Downloading geo data (%{index}/%{count})"
+    zh-CN: "正在下载 Geo 数据（%{index}/%{count}）"
   start:
     en: Start Core
     zh-CN: 启动内核
@@ -1554,17 +1557,53 @@ settings:
       en: Restart
       zh-CN: 重启
     geo:
-      en: GeoData
-      zh-CN: GeoData
+      en: Geo data
+      zh-CN: Geo 数据
+    geo_files:
+      en: GeoIP / GeoSite databases
+      zh-CN: GeoIP / GeoSite 数据库
     geo_desc:
-      en: Let the core download the latest GeoIP / GeoSite databases
-      zh-CN: 由内核下载最新的 GeoIP / GeoSite 数据库
+      en: Used by GEOIP / GEOSITE rules; downloaded before the core first starts
+      zh-CN: GEOIP / GEOSITE 规则用到的数据，第一次启动内核前下载
+    geo_ready:
+      en: "Ready, updated %{ago}"
+      zh-CN: "已就绪，%{ago}更新"
+    geo_missing:
+      en: "Missing %{files}; they are downloaded before the core starts"
+      zh-CN: "缺少 %{files}，启动内核前会下载"
+    geo_downloading:
+      en: "Downloading %{file} (%{index}/%{count}): %{progress}"
+      zh-CN: "正在下载 %{file}（%{index}/%{count}）：%{progress}"
+    geo_importing:
+      en: Importing…
+      zh-CN: 正在导入…
     geo_update:
       en: Update
       zh-CN: 更新
     geo_updated:
-      en: GeoData updated
-      zh-CN: GeoData 已更新
+      en: Geo data updated
+      zh-CN: Geo 数据已更新
+    geo_import:
+      en: Import
+      zh-CN: 导入
+    geo_pick:
+      en: Import geo data
+      zh-CN: 导入 Geo 数据
+    geo_imported:
+      en: "Imported %{files}"
+      zh-CN: "已导入 %{files}"
+    geo_imported_restart:
+      en: "Imported %{files}; restart the core to use them"
+      zh-CN: "已导入 %{files}，重启内核后生效"
+    geo_imported_service:
+      en: "Imported %{files}. The core run by the system service keeps its own copy; these files are used when the core runs directly"
+      zh-CN: "已导入 %{files}。系统服务运行的内核使用自己的副本，内核直接运行时才使用这些文件"
+    geo_auto_update:
+      en: Update automatically
+      zh-CN: 自动更新
+    geo_auto_update_desc:
+      en: Let the core download new geo data every 24 hours
+      zh-CN: 由内核每 24 小时下载新的 Geo 数据
     upgrade:
       en: Core update
       zh-CN: 内核更新
@@ -2179,6 +2218,12 @@ settings:
     source:
       en: Source code
       zh-CN: 源代码
+    geo:
+      en: Geo data
+      zh-CN: Geo 数据
+    geo_desc:
+      en: "Downloaded on this computer from %{url}, not shipped with Clash Master. This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
+      zh-CN: "在本机从 %{url} 下载，不随 Clash Master 分发。This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com."
 
 cvr:
   found_title:
@@ -2422,6 +2467,9 @@ notice:
   effect_failed:
     en: A setting could not be fully applied
     zh-CN: 部分设置没有生效
+  geo_failed:
+    en: Cannot download the geo data; GEOIP / GEOSITE rules may not work. Retry or import the files in Settings → Core
+    zh-CN: 无法下载 Geo 数据，GEOIP / GEOSITE 规则可能无法使用。可以在“设置 → 内核”中重试或导入文件
   profile_fallback:
     en: The current profile cannot be used; running without it for now
     zh-CN: 当前订阅无法使用，暂时不使用订阅运行
@@ -2493,6 +2541,9 @@ error:
   network:
     en: Network request failed
     zh-CN: 网络请求失败
+  geo:
+    en: Geo data update failed
+    zh-CN: Geo 数据更新失败
   service:
     failed:
       en: The system service request failed

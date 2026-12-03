@@ -4,7 +4,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use cg_config::base::LINUX_ONLY_PORTS;
 use cg_config::enhance::DnsOverrideState;
@@ -16,6 +16,7 @@ use cg_config::{AppSettings, ClashBase, DnsConfig, yaml};
 use cg_core::core::manager::{CoreState, ServiceHealth};
 use cg_core::core::service_admin::ServiceAction;
 use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
+use cg_core::geo::GeoProgress;
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
@@ -35,6 +36,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, ThemeMode, ThemeRegistry, WindowExt as _, h_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, Hsla, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Task, Window, div,
@@ -145,8 +147,6 @@ const LAN_REFRESH: Duration = Duration::from_secs(5);
 const HOTKEYS_PAGE: usize = 8;
 
 pub struct SettingsPage {
-    /// 正在更新 Geo 数据
-    geo: Option<Task<()>>,
     /// 本机的局域网地址和读取的时间，允许局域网连接时才读取
     lan: Option<(Instant, Vec<Ipv4Addr>)>,
     /// AppImage 和 tar 包是否已集成到桌面；其他安装方式为 `None`
@@ -198,6 +198,7 @@ impl SettingsPage {
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.sysproxy, |_, _, cx| cx.notify()),
             cx.observe(&models.upgrade, |_, _, cx| cx.notify()),
+            cx.observe(&models.geo, |_, _, cx| cx.notify()),
             cx.observe(&models.service, |_, _, cx| cx.notify()),
             cx.observe_global::<Hotkeys>(|_, cx| cx.notify()),
             // 录入按键时离开快捷键页或者切到其他程序，就结束录入
@@ -214,7 +215,6 @@ impl SettingsPage {
         ];
         cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
         Self {
-            geo: None,
             lan: None,
             desktop: desktop_integrated(cx),
             desktop_task: None,
@@ -261,25 +261,6 @@ impl SettingsPage {
                 addrs
             }
         }
-    }
-
-    fn update_geo(&mut self, cx: &mut Context<Self>) {
-        if self.geo.is_some() {
-            return;
-        }
-        let task = app::core(cx).call(|client| async move { client.update_geo().await });
-        self.geo = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.geo = None;
-                cx.notify();
-                match result {
-                    Ok(()) => notify::success(t!("settings.core.geo_updated"), cx),
-                    Err(e) => notify::core_error(&e, cx),
-                }
-            });
-        }));
-        cx.notify();
     }
 
     fn toggle_desktop(&mut self, cx: &mut Context<Self>) {
@@ -1069,8 +1050,7 @@ fn set_random_port(key: &'static str, cx: &mut App) {
     }
 }
 
-fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
-    let page = cx.entity().downgrade();
+fn core_page(cx: &App) -> SettingPage {
     let run = app::models(cx).run.read(cx).get().clone();
     let (state_key, error) = match &run.core {
         CoreState::Stopped => ("core.stopped", None),
@@ -1111,20 +1091,6 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             .disabled(busy)
             .on_click(|_, _, cx| app::run(Command::RestartCore, cx))
     });
-    let geo = SettingField::render(move |_, _, cx| {
-        let running = app::models(cx).run.read(cx).get().core.is_running();
-        let updating = page.upgrade().is_some_and(|p| p.read(cx).geo.is_some());
-        let page = page.clone();
-        Button::new("update-geo")
-            .small()
-            .icon(Icon::from(Lucide::Download))
-            .label(SharedString::from(t!("settings.core.geo_update")))
-            .loading(updating)
-            .disabled(updating || !running)
-            .on_click(move |_, _, cx| {
-                let _ = page.update(cx, |this, cx| this.update_geo(cx));
-            })
-    });
 
     SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([
         SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
@@ -1139,8 +1105,11 @@ fn core_page(cx: &mut Context<SettingsPage>) -> SettingPage {
             version,
             upgrade_item(cx),
             SettingItem::new(t!("settings.core.restart").into_owned(), restart),
-            SettingItem::new(t!("settings.core.geo").into_owned(), geo)
-                .description(t!("settings.core.geo_desc").into_owned()),
+        ]),
+        SettingGroup::new().title(t!("settings.core.geo").into_owned()).items([
+            geo_item(cx),
+            SettingItem::new(t!("settings.core.geo_auto_update").into_owned(), base_switch("geo-auto-update"))
+                .description(t!("settings.core.geo_auto_update_desc").into_owned()),
         ]),
         controller_group(cx),
         web_ui_group(cx),
@@ -1430,6 +1399,75 @@ fn upgrade_item(cx: &App) -> SettingItem {
     SettingItem::new(t!("settings.core.upgrade").into_owned(), field).description(description.into_owned())
 }
 
+/// 工作目录里的 geo 数据：缺少的文件、更新时间或者下载进度，以及导入、更新按钮
+fn geo_item(cx: &App) -> SettingItem {
+    let geo = app::models(cx).geo.read(cx);
+    let status = geo.status();
+    let description = match geo.progress() {
+        GeoProgress::Downloading { file, index, count, received, total } => {
+            let progress = match total {
+                Some(total) => format!("{} / {}", fmt::bytes(*received), fmt::bytes(*total)),
+                None => fmt::bytes(*received),
+            };
+            t!("settings.core.geo_downloading", file = file, index = index + 1, count = count, progress = progress)
+        }
+        GeoProgress::Importing => t!("settings.core.geo_importing"),
+        GeoProgress::Idle if status.is_empty() => t!("settings.core.geo_desc"),
+        GeoProgress::Idle => match app::geo::oldest(status) {
+            Some(oldest) => t!("settings.core.geo_ready", ago = fmt::ago(oldest, SystemTime::now())),
+            None => {
+                let missing: Vec<_> = status.iter().filter(|s| s.present.is_none()).map(|s| s.file.name).collect();
+                t!("settings.core.geo_missing", files = missing.join(", "))
+            }
+        },
+    };
+    let field = SettingField::render(|_, _, cx| {
+        let model = app::models(cx).geo.clone();
+        let geo = model.read(cx);
+        if let GeoProgress::Downloading { received, total, .. } = geo.progress() {
+            let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
+            return h_flex()
+                .gap_2()
+                .child(div().w_32().child(Progress::new("geo-progress").xsmall().value(percent)))
+                .when(geo.cancellable(), |this| {
+                    this.child(
+                        Button::new("cancel-geo")
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::Close))
+                            .tooltip(SharedString::from(t!("common.cancel")))
+                            .on_click(move |_, _, cx| model.update(cx, |geo, cx| geo.cancel(cx))),
+                    )
+                })
+                .into_any_element();
+        }
+        let busy = geo.busy();
+        let import = model.clone();
+        h_flex()
+            .gap_2()
+            .child(
+                Button::new("import-geo")
+                    .small()
+                    .outline()
+                    .icon(Icon::from(Lucide::FileUp))
+                    .label(SharedString::from(t!("settings.core.geo_import")))
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| import.update(cx, |geo, cx| geo.pick_files(cx))),
+            )
+            .child(
+                Button::new("update-geo")
+                    .small()
+                    .icon(Icon::from(Lucide::Download))
+                    .label(SharedString::from(t!("settings.core.geo_update")))
+                    .loading(busy)
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| model.update(cx, |geo, cx| geo.update_all(cx))),
+            )
+            .into_any_element()
+    });
+    SettingItem::new(t!("settings.core.geo_files").into_owned(), field).description(description.into_owned())
+}
+
 /// 最近一次检查的结果；之后切换了渠道就作废
 fn current_update(cx: &App) -> Option<&CoreUpdate> {
     let channel = models::settings(cx).core.channel;
@@ -1666,7 +1704,7 @@ fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
                 .description(t!("settings.appearance.accent_desc").into_owned()),
             SettingItem::new(
                 t!("settings.appearance.themes_dir").into_owned(),
-                button_field("themes-dir", Lucide::FolderOpen, "settings.appearance.open_themes_dir", |_, cx| {
+                button_field("themes-dir", Lucide::FileUp, "settings.appearance.open_themes_dir", |_, cx| {
                     open_dir(&app::core(cx).paths().themes_dir(), cx)
                 }),
             )
@@ -1949,6 +1987,15 @@ fn about_page(cx: &App) -> SettingPage {
             .disabled(options.is_disabled())
             .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")))
     });
+    let geo_source = SettingField::render(|options, _, _| {
+        Button::new("open-geo-source")
+            .small()
+            .outline()
+            .icon(Icon::from(Lucide::ExternalLink))
+            .label(SharedString::from(t!("common.open")))
+            .disabled(options.is_disabled())
+            .on_click(|_, _, cx| cx.open_url(cg_core::geo::PROJECT_URL))
+    });
     SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)).group(
         SettingGroup::new().items([
             SettingItem::new(t!("settings.about.version").into_owned(), text_field(env!("CARGO_PKG_VERSION").into())),
@@ -1963,6 +2010,8 @@ fn about_page(cx: &App) -> SettingPage {
             .description(t!("settings.about.third_party_desc").into_owned()),
             SettingItem::new(t!("settings.about.source").into_owned(), source)
                 .description(env!("CARGO_PKG_REPOSITORY")),
+            SettingItem::new(t!("settings.about.geo").into_owned(), geo_source)
+                .description(t!("settings.about.geo_desc", url = cg_core::geo::PROJECT_URL).into_owned()),
         ]),
     )
 }
@@ -2057,7 +2106,7 @@ fn dir_field(id: &'static str, dir: PathBuf) -> SettingField<SharedString> {
                 Button::new(id)
                     .xsmall()
                     .ghost()
-                    .icon(Icon::from(Lucide::FolderOpen))
+                    .icon(Icon::from(Lucide::FileUp))
                     .tooltip(SharedString::from(t!("common.open")))
                     .on_click(move |_, _, cx| open_dir(&dir, cx)),
             )

@@ -57,7 +57,7 @@ impl InstallKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
     pub kind: InstallKind,
-    /// `<install>`：内置内核（`cores/`）、资源（`resources/`）和服务程序所在的目录
+    /// `<install>`：内置内核（`cores/`）和服务程序所在的目录
     pub dir: PathBuf,
     /// 当前的可执行文件
     pub exe: PathBuf,

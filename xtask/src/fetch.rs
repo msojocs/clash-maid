@@ -1,7 +1,7 @@
-//! 安装包内置的 mihomo 和 geo 数据（docs/07-platform.md §10.4）：`cargo xtask fetch-core` / `fetch-geo`。
+//! 安装包内置的 mihomo（docs/07-platform.md §10.4）：`cargo xtask fetch-core`。geo 数据不随安装包分发，由应用下载。
 //!
 //! 稳定版内核按 [`PINS`] 记录的版本和 sha256 下载，`--update` 把记录改为上游最新的稳定版。Alpha 版在上游原地覆盖，
-//! 无法固定，只检查压缩包自带的 CRC；geo 数据每天覆盖，用同一发布中的 `.sha256sum` 校验。
+//! 无法固定，只检查压缩包自带的 CRC。
 //! 不使用 GitHub API（未登录时每小时只能请求 60 次）。下载的文件缓存在 `target/downloads/`。
 
 use std::collections::BTreeMap;
@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 const RELEASES: &str = "https://github.com/MetaCubeX/mihomo/releases";
 const SOURCE: &str = "https://raw.githubusercontent.com/MetaCubeX/mihomo";
 const ALPHA_TAG: &str = "Prerelease-Alpha";
-const GEO: &str = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest";
 /// 相对仓库根目录
 const PINS: &str = "packaging/mihomo.json";
 /// mihomo 的构建名；x86-64 内置 v2（docs/02-core.md §1.2）
@@ -27,13 +26,6 @@ const BUILDS: [(&str, &str, &str); 4] = [
     ("linux", "aarch64", "linux-arm64"),
     ("windows", "x86_64", "windows-amd64-v2"),
     ("windows", "aarch64", "windows-arm64"),
-];
-/// meta-rules-dat 中的文件 → 内核工作目录中的文件名，与 mihomo 默认的 geox-url 一致
-pub const GEO_FILES: [(&str, &str); 4] = [
-    ("country.mmdb", "Country.mmdb"),
-    ("GeoLite2-ASN.mmdb", "ASN.mmdb"),
-    ("geoip.dat", "GeoIP.dat"),
-    ("geosite.dat", "GeoSite.dat"),
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -118,32 +110,6 @@ pub fn core_dir(root: &Path, target: Option<&str>) -> PathBuf {
         Some(target) => root.join("target/cores").join(target),
         None => root.join("target/cores"),
     }
-}
-
-/// `fetch-geo` 默认的输出目录，开发构建在这里查找 geo 数据
-pub fn geo_dir(root: &Path) -> PathBuf {
-    root.join("target/resources")
-}
-
-pub fn fetch_geo(out: Option<PathBuf>) -> Result<()> {
-    let root = crate::workspace_root()?;
-    let out = out.unwrap_or_else(|| geo_dir(&root));
-    fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
-    for (upstream, name) in GEO_FILES {
-        let sums = curl(&format!("{GEO}/{upstream}.sha256sum"))?;
-        let sums = String::from_utf8_lossy(&sums);
-        // `sha256sum` 的格式：`<hex>  <文件名>`
-        let sha256 = sums
-            .lines()
-            .filter_map(|line| line.split_once(char::is_whitespace))
-            .find(|(_, file)| file.trim_start().trim_start_matches('*') == upstream)
-            .map(|(sha256, _)| sha256.to_owned())
-            .with_context(|| format!("{upstream}.sha256sum does not list {upstream}"))?;
-        let data = download(&root, &format!("{GEO}/{upstream}"), &format!("geo-{upstream}"), Some(&sha256))?;
-        fs::write(out.join(name), data).with_context(|| format!("writing {name}"))?;
-    }
-    println!("geo data -> {}", out.display());
-    Ok(())
 }
 
 /// 例如 `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`

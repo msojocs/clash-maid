@@ -11,8 +11,8 @@ use cg_config::settings::CoreChannel;
 use cg_platform::elevation::{self, Elevated, ElevationError};
 use sha2::{Digest, Sha256};
 
-use crate::app::GEO_FILES;
 use crate::error::{CoreError, ErrorKind, Result};
+use crate::geo::GEO_FILES;
 
 /// 开发用：服务的所有文件放在这个目录下（服务程序的 `--root`），以普通权限运行，不提权
 pub const ROOT_ENV: &str = "CLASH_MASTER_SERVICE_ROOT";
@@ -41,7 +41,7 @@ impl ServiceAction {
 pub struct ServiceFiles {
     /// 设置中所选通道的内核，服务把它复制进受保护目录作为可信内核
     pub core: Option<(CoreChannel, PathBuf)>,
-    /// 内置 geo 数据所在的目录
+    /// geo 数据所在的目录，即内核工作目录；只交出认识的文件
     pub geo: Option<PathBuf>,
 }
 
@@ -190,7 +190,7 @@ impl ServiceAdmin {
         let Some(dir) = &self.staging else { return Ok(geo.to_owned()) };
         let target = dir.join("geo");
         fs::create_dir(&target)?;
-        for name in GEO_FILES {
+        for name in GEO_FILES.map(|f| f.name) {
             let source = geo.join(name);
             if source.is_file() {
                 fs::copy(&source, target.join(name))?;

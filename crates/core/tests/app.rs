@@ -37,6 +37,10 @@ async fn app_with_real_core() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = AppPaths::at(tmp.path().join("data"));
     paths.ensure().unwrap();
+    // 有了 geo 数据，启动内核前不去下载；规则用不到，内容无所谓
+    for name in ["Country.mmdb", "ASN.mmdb", "GeoIP.dat", "GeoSite.dat"] {
+        std::fs::write(paths.mihomo_home().join(name), b"").unwrap();
+    }
     let install = tmp.path().join("install");
     std::fs::create_dir_all(install.join("cores")).unwrap();
     std::os::unix::fs::symlink(binary, install.join("cores").join("mihomo")).unwrap();

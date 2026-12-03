@@ -13,8 +13,12 @@ fn data_dir() -> (TempDir, AppPaths) {
     (tmp, paths)
 }
 
-/// 没有内置内核
+/// 没有内置内核。先放好 geo 数据，启动内核前不去下载
 async fn start(paths: &AppPaths) -> (AppCore, StartupReport) {
+    paths.ensure().unwrap();
+    for file in crate::geo::GEO_FILES {
+        std::fs::write(paths.mihomo_home().join(file.name), b"").unwrap();
+    }
     AppCore::start(paths.clone(), Bundled::default(), &Handle::current()).await.unwrap()
 }
 

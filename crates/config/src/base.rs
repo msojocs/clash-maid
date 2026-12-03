@@ -57,6 +57,9 @@ log-level: info
 ipv6: true
 unified-delay: true
 tcp-concurrent: true
+# 安装包不带 geo 数据，第一次下载后由内核定期更新（docs/02-core.md §10.1）
+geo-auto-update: true
+geo-update-interval: 24
 profile:
   store-selected: true
   store-fake-ip: true

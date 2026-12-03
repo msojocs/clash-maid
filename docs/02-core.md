@@ -138,7 +138,7 @@ Start
 
 - **mihomo 工作目录**是 `<data>/mihomo/`，用于存放 `config.yaml`、`cache.db`、geo 数据、`providers/`、`ui/`。订阅中 provider 的相对路径都相对于这个目录解析，也满足 mihomo 的 `SAFE_PATHS` 检查。
 - **配置校验**：命令行是 `mihomo -t -d <home> -f <home>/check.yaml`。退出码非 0，或者 stderr 中出现 `level=fatal` / `Parse config error`，都视为无效。指纹为 `hash(yaml) + 内核路径与 mtime + geo 文件 mtime`，缓存最近 16 条结果。
-- 首次启动时 geo 数据可能还不存在。内置的 `Country.mmdb`、`ASN.mmdb`、`GeoIP.dat`、`GeoSite.dat`（文件名与 CVR 相同，mihomo 按不区分大小写的方式查找）在初始化时从 `<install>/resources/` 复制到 `<home>`。只在目标不存在或内置版本更新时复制，避免首次启动就去下载。
+- **geo 数据**不随安装包分发。启动内核之前先把缺少的文件下载到 `<home>`（[§10.1](#101-geo-数据)），下载失败时提示并照常启动。
 
 ### 4.1 Service 模式
 
@@ -333,4 +333,24 @@ impl StreamHub {
 - **新内核启动失败**：除了换回用户副本，还把换回的内核再交给服务一次（需要再授权一次）；这一步失败只记日志，服务模式启动失败时按 §4.1 暂时直接运行。
 - 进度里多一个 `Authorizing` 阶段，提示用户正在等待授权。
 
-Geo 数据更新直接调用 `POST /configs/geo`，由 mihomo 下载到它自己的工作目录。服务模式下，这个目录在服务的所有者目录中。另提供“启动时自动更新 Geo 数据”选项（默认关闭，`geo-auto-update` 交给 mihomo 自己处理）。
+### 10.1 Geo 数据
+
+安装包**不内置** geo 数据。其中的 GeoLite 数据要求使用者在新版本发布后 30 天内换用新版本并销毁旧版本，转交给他人也有限制；冻结在安装包里的副本做不到这些，所以改为每台电脑自己下载，本项目不再分发这些数据。
+
+`cg-core::geo::GeoData` 管理 `<home>` 中的四个文件。本地文件名与 mihomo 默认的 `geox-url` 对应，内核之后自动更新时换上的是同一份数据，所以不需要改写 `geox-url`：
+
+| 本地文件 | meta-rules-dat 中的文件 | 格式检查 |
+| --- | --- | --- |
+| `Country.mmdb` | `geoip.metadb` | 末尾 128 KiB 内有 MaxMind DB 的元数据标记 |
+| `ASN.mmdb` | `GeoLite2-ASN.mmdb` | 同上 |
+| `GeoIP.dat` | `geoip.dat` | 第一个字节为 `0x0A` |
+| `GeoSite.dat` | `geosite.dat` | 同上 |
+
+- **下载**：依次尝试 `https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest` 和 jsDelivr 镜像 `https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release`，先取同一来源的 `<文件>.sha256sum`，下载后核对 sha256 和格式，再原子写入（0600）。网络策略为直连，失败后走系统代理；这时内核还没有运行，不能走内核代理。连接 15 秒没有建立就换下一种策略；上次成功的来源和策略优先，所以 GitHub 连不上、或者要走代理时只有第一个文件要等。单个文件上限 256 MiB。
+- **何时下载**：启动内核（开机启动、手动启动、切换到服务）和安装、修复服务之前，只下载缺少的文件；正在下载时等它结束。一个文件失败不影响其他文件，最后汇总成一个 `GeoData` 错误，作为提示发出，内核照常启动（用不到 geo 数据的订阅不受影响）。
+- **已有的文件**：mihomo 查找时不区分大小写，`geosite.DAT` 这样的文件视为已有，更新时写回原来的文件名。
+- **手动更新**：内核在运行时调用 `POST /configs/geo`，由 mihomo 下载到它自己的工作目录并重新加载（服务模式下是服务那边的副本）；内核没有运行时由应用重新下载全部文件，可以取消。
+- **导入**：设置页可以选择本地文件，按文件名认出是哪个文件（本地名、上游名，以及 `GeoLite2-Country.mmdb`），检查格式后写入；有一个文件不对时什么都不写。内核重启后生效。
+- **自动更新**：内置的 clash-base 默认 `geo-auto-update: true`、`geo-update-interval: 24`，由 mihomo 自己定期更新；设置页可以关闭。
+- **服务模式**：安装、修复服务时把 `<home>` 中认识的文件用 `--geo` 交给服务（[03-service.md](03-service.md#7-应用内安装)），服务为新的所有者创建工作目录时复制一份，之后由那边的 mihomo 自己更新。
+- 关于页和 `NOTICE` 写明数据来源和 MaxMind 的署名：“This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.”

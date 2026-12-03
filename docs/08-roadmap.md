@@ -86,7 +86,7 @@ tests/golden/<case>/
 | alpha | 每晚 main 分支有更新时触发 | 同 release，发布到 `updater-alpha` tag |
 | fuzz | 每周定时 | 运行模糊测试，各目标限时 |
 
-- 使用 `Swatinem/rust-cache` 缓存构建；mihomo 和 geo 数据按版本号缓存。
+- 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
 
 ## 4. 风险与对策

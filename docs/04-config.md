@@ -253,7 +253,7 @@ function main(config, profileName) {
 | 节点的 `certificate`、`private-key`、`ca`（是路径而不是 PEM 内容时；wireguard 的 `private-key` 是密钥本身，跳过），`listeners` 和顶层 `tls` 中的证书和私钥 | 读取后放进 `files/<内容哈希>.<ext>`（单个不超过 1 MiB，内容相同的只放一份），并改写路径 |
 | `external-controller-unix` / `external-controller-pipe` | 删除。服务用命令行参数指定控制器地址 |
 | `external-ui` | 固定为 `ui`。由 mihomo 根据 `external-ui-url` 自行下载 |
-| geo 数据 | **不放进 bundle**。服务在安装时把内置的 geo 数据复制到受保护目录，为新的所有者创建工作目录时再复制一份，之后由 mihomo 自行更新 |
+| geo 数据 | **不放进 bundle**。服务在安装时把应用下载好的 geo 数据复制到受保护目录，为新的所有者创建工作目录时再复制一份，之后由 mihomo 自行更新 |
 
 - 如果某个路径无法读取，或者指向数据目录以外的地方（解析符号链接之后判断）：provider 文件视为错误，不启动内核，并告诉用户是哪个字段；证书等可选文件只给出警告，路径保持原样。
 - `type: file` 的 provider 每次都覆盖写入；http provider 的缓存只在服务侧还没有这个文件时写入（`seed`），不覆盖内核运行中下载的新内容。

@@ -114,6 +114,7 @@ impl HomePage {
         let models = app::models(cx).clone();
         let subscriptions = vec![
             cx.observe(&models.home, |_, _, cx| cx.notify()),
+            cx.observe(&models.geo, |_, _, cx| cx.notify()),
             cx.observe(&models.run, |_, _, cx| {
                 sync_ip(cx);
                 cx.notify();

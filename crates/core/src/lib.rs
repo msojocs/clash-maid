@@ -8,6 +8,7 @@ pub mod core;
 pub mod crash;
 pub mod error;
 pub mod events;
+pub mod geo;
 pub mod icons;
 pub mod ipinfo;
 pub mod logging;

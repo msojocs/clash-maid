@@ -100,6 +100,7 @@ impl MainView {
                 this.sync_memory(cx);
                 cx.notify();
             }),
+            cx.observe(&models.geo, |_, _, cx| cx.notify()),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.traffic, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| effects::apply_theme(cx)),

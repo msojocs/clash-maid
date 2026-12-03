@@ -4,7 +4,6 @@
 //! [`AppCore::boot`] 生成运行时配置，并按上次退出时的状态启动内核。
 
 mod diagnostics;
-mod geo;
 mod import;
 
 use std::future::Future;
@@ -25,7 +24,6 @@ use serde_yaml_ng::Mapping;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 
-pub use self::geo::{GEO_FILES, seed_geo_data};
 pub use self::import::HotkeyNormalizer;
 use crate::controller::Controller;
 use crate::core::locator::CoreLocator;
@@ -37,6 +35,7 @@ use crate::core::upgrade::{CoreUpdate, CoreUpgrader, UpgradeProgress, Upgraded, 
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::{CoreEvent, Notice, NoticeLevel};
+use crate::geo::{GeoData, GeoFileStatus, GeoProgress, Scope};
 use crate::icons::{IconCache, IconDeps};
 use crate::ipinfo::IpInfo;
 use crate::logging::{self, CORE_LOG, FileSink, Limits};
@@ -66,8 +65,6 @@ pub const AUTO_LATENCY_JOB: &str = "auto-latency-test";
 pub struct Bundled {
     /// 内置内核所在的目录
     pub core_dirs: Vec<PathBuf>,
-    /// 内置 geo 数据所在的目录
-    pub resources: Option<PathBuf>,
     /// 服务程序，用于在应用里安装服务
     pub service: Option<PathBuf>,
     /// 安装服务前先把文件复制出来（AppImage：root 读不到当前用户的 FUSE 挂载目录）
@@ -75,11 +72,10 @@ pub struct Bundled {
 }
 
 impl Bundled {
-    /// 标准安装布局：`<install>/cores/`、`<install>/resources/` 和同目录的服务程序（docs/08-build.md）
+    /// 标准安装布局：`<install>/cores/` 和同目录的服务程序（docs/07-platform.md §10.3）。geo 数据不随程序安装
     pub fn in_install_dir(install: &Path) -> Self {
         Self {
             core_dirs: vec![install.join("cores")],
-            resources: Some(install.join("resources")),
             service: Some(install.join(cg_service_ipc::PROGRAM)),
             stage_service: false,
         }
@@ -113,7 +109,6 @@ pub struct AppCore {
 struct Inner {
     rt: Handle,
     paths: AppPaths,
-    bundled: Bundled,
     locator: Arc<CoreLocator>,
     /// 这个构建没有服务程序时为 None
     service_admin: Option<ServiceAdmin>,
@@ -129,6 +124,7 @@ struct Inner {
     proxies: ProxyService,
     sysproxy: SysProxyService,
     upgrader: Arc<CoreUpgrader>,
+    geo: Arc<GeoData>,
     sites: SiteTester,
     icons: IconCache,
     booted: AtomicBool,
@@ -167,7 +163,7 @@ impl AppCore {
     fn assemble(rt: Handle, paths: AppPaths, bundled: Bundled, stores: Stores) -> Result<Self> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let controller = Controller::for_paths(&paths)?;
-        let locator = Arc::new(CoreLocator::new(paths.cores_dir(), bundled.core_dirs.clone()));
+        let locator = Arc::new(CoreLocator::new(paths.cores_dir(), bundled.core_dirs));
         let validator = Arc::new(Validator::new(paths.mihomo_home(), paths.check_config_file()));
         let log_settings = stores.settings.get().logging.clone();
         logging::apply(&log_settings);
@@ -216,7 +212,7 @@ impl AppCore {
                 events: events.clone(),
             },
         );
-        let service_admin = bundled.service.clone().map(|program| ServiceAdmin {
+        let service_admin = bundled.service.map(|program| ServiceAdmin {
             program,
             staging: bundled.stage_service.then(|| paths.runtime_dir().join("service-install")),
             root: std::env::var_os(ROOT_ENV).map(PathBuf::from),
@@ -296,12 +292,12 @@ impl AppCore {
         });
         let icons =
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
+        let geo = Arc::new(GeoData::new(paths.mihomo_home()));
 
         Ok(Self {
             inner: Arc::new(Inner {
                 rt,
                 paths,
-                bundled,
                 locator,
                 service_admin,
                 events,
@@ -316,6 +312,7 @@ impl AppCore {
                 proxies,
                 sysproxy,
                 upgrader,
+                geo,
                 sites,
                 icons,
                 booted: AtomicBool::new(false),
@@ -323,7 +320,7 @@ impl AppCore {
         })
     }
 
-    /// 准备 geo 数据、生成运行时配置；上次退出时内核在运行（或者第一次启动）就启动内核。
+    /// 生成运行时配置；上次退出时内核在运行（或者第一次启动）就下载缺少的 geo 数据、启动内核。
     /// 只执行一次，之后的调用直接返回。
     ///
     /// 当前订阅无法读取、解析或者被内核拒绝时，本次改用不含订阅的配置并发出提示，订阅列表不变。
@@ -344,16 +341,6 @@ impl AppCore {
         if inner.booted.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        if let Some(resources) = inner.bundled.resources.clone() {
-            let home = inner.paths.mihomo_home();
-            match tokio::task::spawn_blocking(move || seed_geo_data(&resources, &home)).await {
-                Ok(Ok(0)) => {}
-                Ok(Ok(copied)) => tracing::info!(copied, "bundled geo data copied"),
-                Ok(Err(e)) => tracing::warn!("cannot copy the bundled geo data: {e}"),
-                Err(e) => tracing::warn!("cannot copy the bundled geo data: {e}"),
-            }
-        }
-
         let mut fell_back = false;
         if let Err(e) = inner.runtime.refresh().await {
             if e.kind != ErrorKind::ProfileInvalid {
@@ -365,6 +352,7 @@ impl AppCore {
         if !inner.stores.state.get().running {
             return Ok(());
         }
+        self.ensure_geo().await;
         match inner.core.start().await {
             Err(e) if e.kind == ErrorKind::ConfigInvalid && !fell_back && self.uses_profile() => {
                 // Failed 状态下下发新配置会重新启动
@@ -375,6 +363,17 @@ impl AppCore {
                 }
             }
             result => result,
+        }
+    }
+
+    /// 安装包不带 geo 数据，第一次启动内核前下载（docs/02-core.md §10.1）。失败时照常启动：
+    /// 内核用到时会自己再下载，还是失败的话启动时的订阅回退会处理
+    async fn ensure_geo(&self) {
+        let inner = &self.inner;
+        if let Err(e) = inner.geo.ensure().await {
+            tracing::warn!("cannot download the geo data: {e}");
+            let notice = Notice::new(NoticeLevel::Warning, "notice.geo_failed", e.to_string());
+            let _ = inner.events.send(CoreEvent::Notice(notice));
         }
     }
 
@@ -407,6 +406,7 @@ impl AppCore {
             if inner.runtime.current().is_none() {
                 inner.runtime.refresh().await?;
             }
+            this.ensure_geo().await;
             inner.core.start().await
         })
     }
@@ -420,6 +420,7 @@ impl AppCore {
             if inner.runtime.current().is_none() {
                 inner.runtime.refresh().await?;
             }
+            this.ensure_geo().await;
             inner.core.take_over().await
         })
     }
@@ -462,6 +463,34 @@ impl AppCore {
         self.inner.upgrader.subscribe()
     }
 
+    /// 内核工作目录中的 geo 数据
+    pub fn geo_status(&self) -> CoreTask<Vec<GeoFileStatus>> {
+        let geo = self.inner.geo.clone();
+        CoreTask::spawn(&self.inner.rt, async move { geo.status().await })
+    }
+
+    /// 更新 geo 数据。内核在运行时让内核自己下载并重新加载（服务模式下更新的是服务那边的副本）；
+    /// 否则由应用重新下载到内核工作目录，drop 返回的任务会取消下载
+    pub fn update_geo(&self) -> CoreTask<()> {
+        let inner = self.inner.clone();
+        CoreTask::spawn_cancellable(&self.inner.rt, move |token| async move {
+            if inner.core.state().core.is_running() {
+                return Ok(inner.core.client().update_geo().await?);
+            }
+            inner.geo.download(Scope::All, &token).await.map(drop)
+        })
+    }
+
+    /// 导入本地的 geo 数据文件，返回写入的文件名。内核重启后才会用上
+    pub fn import_geo(&self, paths: Vec<PathBuf>) -> CoreTask<Vec<&'static str>> {
+        let geo = self.inner.geo.clone();
+        CoreTask::spawn(&self.inner.rt, async move { geo.import(paths).await })
+    }
+
+    pub fn geo_progress(&self) -> watch::Receiver<GeoProgress> {
+        self.inner.geo.subscribe()
+    }
+
     /// 立即检查服务状态，服务刚变为可用时把内核切换过去
     pub fn check_service(&self) -> CoreTask<ServiceHealth> {
         let core = self.inner.core.clone();
@@ -474,18 +503,21 @@ impl AppCore {
     }
 
     /// 以管理员身份安装、修复或卸载服务（docs/03-service.md §7）。安装和修复时交给服务设置中所选通道的内核和
-    /// 内置 geo 数据，之后等服务可用。用户取消认证时返回 [`ErrorKind::Cancelled`]
+    /// 内核工作目录中的 geo 数据，之后等服务可用。用户取消认证时返回 [`ErrorKind::Cancelled`]
     pub fn manage_service(&self, action: ServiceAction) -> CoreTask<ServiceOutcome> {
-        let inner = self.inner.clone();
+        let this = self.clone();
         CoreTask::spawn(&self.inner.rt, async move {
+            let inner = &this.inner;
             let Some(admin) = &inner.service_admin else {
                 return Err(CoreError::new(ErrorKind::Unsupported, "this build does not include the system service"));
             };
             let mut files = ServiceFiles::default();
             if action != ServiceAction::Uninstall {
+                // 服务只在安装时拿到 geo 数据
+                this.ensure_geo().await;
                 let channel = inner.stores.settings.get().core.channel;
                 let core = inner.locator.resolve(channel).await?;
-                files = ServiceFiles { core: Some((channel, core.path)), geo: inner.bundled.resources.clone() };
+                files = ServiceFiles { core: Some((channel, core.path)), geo: Some(inner.paths.mihomo_home()) };
             }
             let maintenance = inner.core.service_maintenance();
             match admin.run(action, files).await? {

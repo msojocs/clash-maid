@@ -31,6 +31,8 @@ pub enum ErrorKind {
     ProfileInUse,
     /// 订阅下载失败
     Download,
+    /// geo 数据下载、校验或导入失败
+    GeoData,
     /// 设置无法保存或校验失败
     Settings,
     /// 新的入站端口已被其他程序占用
@@ -70,6 +72,7 @@ impl ErrorKind {
             Self::ProfileNotFound => "error.profile.not_found",
             Self::ProfileInUse => "error.profile.in_use",
             Self::Download => "error.profile.download",
+            Self::GeoData => "error.geo",
             Self::Settings => "error.settings",
             Self::PortInUse => "error.port_in_use",
             Self::Io => "error.io",

@@ -107,17 +107,13 @@ fn run(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 安装目录里的内核、资源和服务程序。开发构建另外查找 `cargo xtask fetch-core` / `fetch-geo` 下载到
-/// `<workspace>/target/cores` 和 `<workspace>/target/resources` 的文件
+/// 安装目录里的内核和服务程序。开发构建另外查找 `cargo xtask fetch-core` 下载到 `<workspace>/target/cores` 的内核
 fn bundled(install: &Install) -> Bundled {
     let mut bundled = Bundled::in_install_dir(&install.dir);
     bundled.stage_service = install.kind == InstallKind::AppImage;
     if cfg!(debug_assertions) {
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         bundled.core_dirs.push(workspace.join("target").join("cores"));
-        if !bundled.resources.as_ref().is_some_and(|r| r.is_dir()) {
-            bundled.resources = Some(workspace.join("target").join("resources"));
-        }
     }
     bundled
 }
