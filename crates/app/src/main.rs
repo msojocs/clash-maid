@@ -32,6 +32,8 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 /// `--relaunch`：等旧进程退出、释放锁的时间
 const RELAUNCH_WAIT: Duration = Duration::from_secs(10);
+/// `--quit`：等主实例停止内核、退出的时间。安装程序靠它确认文件不再被占用
+const QUIT_WAIT: Duration = Duration::from_secs(20);
 /// 退出时等待运行时里剩余任务的时间
 const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(2);
 
@@ -63,6 +65,10 @@ fn main() -> ExitCode {
 
 fn run(args: Args) -> anyhow::Result<()> {
     let paths = AppPaths::resolve()?;
+    if args.quit && !paths.data_dir().exists() {
+        // 从没运行过，也就没有要退出的实例；卸载程序调用时不留下空的数据目录
+        return Ok(());
+    }
     paths.ensure()?;
 
     let instance = SingleInstance::new(paths.data_dir(), paths.runtime_dir())?;
@@ -72,6 +78,10 @@ fn run(args: Args) -> anyhow::Result<()> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(instance.forward(&args.to_argv()))
             .map_err(|e| anyhow::anyhow!("another instance is running but did not respond: {e}"))?;
+        // 主实例退出时才释放锁
+        if args.quit && instance.lock(QUIT_WAIT)?.is_none() {
+            anyhow::bail!("the running instance did not quit within {} seconds", QUIT_WAIT.as_secs());
+        }
         return Ok(());
     };
     if args.quit {

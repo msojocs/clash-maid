@@ -313,6 +313,7 @@ clash-master [选项] [URL]
    - Linux：运行期目录中的 `instance.sock`，与 `mihomo.sock` 位于同一个 0700 目录。默认数据目录的运行期目录是 `$XDG_RUNTIME_DIR/clash-master`，便携版和 `CLASH_MASTER_DATA_DIR` 指定的数据目录用 `<data>/run`，所以不同数据目录不会冲突；
    - Windows：`\\.\pipe\clash-master-instance-<hash(用户 SID ‖ 数据目录)前 8 位>`，用 tokio 的命名管道创建，设置只允许当前用户访问的 DACL，并拒绝远程客户端。
 3. **第二实例**：加锁失败后连接 socket，发送一行 JSON，例如 `{"v":1,"argv":["--action","toggle-tun"]}`，等待 `{"ok":true}` 回复后以 0 退出。主实例可能正在启动、还没开始监听，所以连接失败时重试，总共 3 秒，超时以非 0 退出，并把错误写到 stderr。
+   `--quit` 收到回复后还要等主实例释放锁（最多 20 秒），超时以非 0 退出。安装和卸载程序靠这一点确认文件不再被占用。数据目录不存在时说明从没运行过，直接以 0 退出，不创建目录。
 4. **主实例处理**：`--show` → `ShowWindow`；`--action` → 对应 Action；`--quit` → `Quit`；URL → deep link 流程（[05-profiles.md](05-profiles.md#6-导入入口)）。
 
 Wayland 不允许程序自己抢占焦点。从第二实例或托盘唤起时，如果合成器不认可，窗口可能只在任务栏上提示，而不会跳到最前面。
