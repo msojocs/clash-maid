@@ -83,12 +83,12 @@ tests/golden/<case>/
 | test | ubuntu-22.04、windows-latest | 单元测试、黄金样本、集成测试（真实内核、模拟订阅服务器、特权服务） |
 | build | `x86_64-pc-windows-msvc`（windows-latest）；`x86_64-unknown-linux-gnu`（ubuntu-22.04 容器）；`aarch64-unknown-linux-gnu`（ubuntu-22.04-arm） | release 构建，产物上传为 artifact |
 | release | 推送 tag 时触发 | `cargo xtask bundle` 生成全部格式 → 计算 sha256 → `cargo xtask release-manifest` 生成并签名 `latest.json` → 上传到 GitHub Release |
-| alpha | 每晚 main 分支有更新时触发 | 同 release，发布到 `updater-alpha` tag |
+| nightly | 每晚，main 分支在上一次成功的每晚构建之后有新提交时 | 同 build，产物只作为 artifact 保留 7 天，不发布；版本号与 `Cargo.toml` 相同，只用于测试 |
 | fuzz | 每周定时 | 运行模糊测试，各目标限时 |
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。alpha 和 fuzz 尚未实现。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build、release 和 nightly；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。fuzz 尚未实现。
 
 **发布步骤**
 
@@ -96,6 +96,8 @@ tests/golden/<case>/
 2. `release.yml` 检查 tag 与版本一致，在 Linux 的 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，在 Windows 上生成 x64 的安装程序和便携版 zip，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到草稿发布；版本号带 `-` 的标记为预发布。
 3. 在网页上检查产物、编辑发布说明，然后发布。
 4. 发布触发 `manifest` job：下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。
+
+Alpha 版本也按这些步骤发布，版本号写成 `0.2.0-alpha.1` 这样的预发布版本。它被标记为预发布，不会成为 latest，所以只有 Alpha 渠道（读取 `updater-alpha` 下的清单）收到更新提示。
 
 ## 4. 风险与对策
 

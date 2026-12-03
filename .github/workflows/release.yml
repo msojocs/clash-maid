@@ -7,7 +7,9 @@ on:
     tags: ["v*"]
   release:
     types: [published]
-  # 只构建，产物留在 artifact 中
+  # 每晚构建 main，只在它有新提交时；与手动运行一样只构建，产物留在 artifact 中
+  schedule:
+    - cron: "17 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,9 +20,31 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # 是否构建安装包：每晚构建与上一次成功的每晚构建比较，没有新提交时跳过；发布事件只生成清单
+  changed:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=""
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh run list --workflow release.yml --event schedule --branch "$GITHUB_REF_NAME" --status success \
+              --limit 1 --json headSha --jq '.[0].headSha // ""')
+          fi
+          echo "build=$([ "$last" = "$GITHUB_SHA" ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+
   linux:
     name: linux (${{ matrix.arch }})
-    if: github.event_name != 'release'
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -53,11 +77,14 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: target/bundle/*
           if-no-files-found: error
+          # 每晚构建的产物保留一周，其余用仓库的默认值
+          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
 
   # 在 Windows 上构建：gpui 的 release 构建要用 Windows SDK 的 fxc 预编译着色器
   windows:
     name: windows (x86_64)
-    if: github.event_name != 'release'
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -85,6 +112,8 @@ jobs:
           name: windows-x86_64
           path: target/bundle/*
           if-no-files-found: error
+          # 每晚构建的产物保留一周，其余用仓库的默认值
+          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
 
   draft:
     needs: [linux, windows]
