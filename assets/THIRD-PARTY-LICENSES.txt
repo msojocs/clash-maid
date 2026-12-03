@@ -406,7 +406,7 @@ phf_shared 0.14.0                            MIT
 pico-args 0.5.0                              MIT
 pin-project 1.2.0                            Apache-2.0 OR MIT
 pin-project-internal 1.2.0                   Apache-2.0 OR MIT
-pin-project-lite 0.2.18                      Apache-2.0 OR MIT
+pin-project-lite 0.2.19                      Apache-2.0 OR MIT
 piper 0.2.5                                  MIT OR Apache-2.0
 pkg-config 0.3.34                            MIT OR Apache-2.0
 png 0.18.1                                   MIT OR Apache-2.0
@@ -1284,7 +1284,7 @@ linux-raw-sys 0.12.1 (LICENSE-MIT), num_enum 0.7.6 (LICENSE-MIT),
 num_enum_derive 0.7.6 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), oneshot 0.2.1 (LICENSE-MIT),
 ordered-stream 0.2.0 (LICENSE-MIT), parking 2.2.1 (LICENSE-MIT), paste 1.0.15 (LICENSE-MIT),
 pastey 0.1.1 (LICENSE-MIT), pastey 0.2.3 (LICENSE-MIT), pin-project 1.2.0 (LICENSE-MIT),
-pin-project-internal 1.2.0 (LICENSE-MIT), pin-project-lite 0.2.18 (LICENSE-MIT),
+pin-project-internal 1.2.0 (LICENSE-MIT), pin-project-lite 0.2.19 (LICENSE-MIT),
 piper 0.2.5 (LICENSE-MIT), polling 3.11.0 (LICENSE-MIT), portable-atomic 1.15.0 (LICENSE-MIT),
 proc-macro-crate 3.5.0 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT),
 ref-cast 1.0.27 (LICENSE-MIT), ref-cast-impl 1.0.27 (LICENSE-MIT), rustc-hash 1.1.0 (LICENSE-MIT),
@@ -7066,7 +7066,7 @@ image-webp 0.2.4 (LICENSE-APACHE), linebender_resource_handle 0.1.1 (LICENSE-APA
 miniz_oxide 0.8.9 (LICENSE-APACHE.md), miniz_oxide 0.9.1 (LICENSE-APACHE.md),
 naga 30.0.2 (LICENSE.APACHE), naga-types 30.0.2 (LICENSE.APACHE), normpath 1.5.2 (LICENSE-APACHE),
 num-conv 0.2.2 (LICENSE-Apache), pin-project 1.2.0 (LICENSE-APACHE),
-pin-project-internal 1.2.0 (LICENSE-APACHE), pin-project-lite 0.2.18 (LICENSE-APACHE),
+pin-project-internal 1.2.0 (LICENSE-APACHE), pin-project-lite 0.2.19 (LICENSE-APACHE),
 portable-atomic 1.15.0 (LICENSE-APACHE), raw-window-handle 0.6.2 (LICENSE-APACHE.md),
 resvg 0.49.0 (LICENSE-APACHE), simdutf8 0.1.5 (LICENSE-Apache), sync_wrapper 1.0.2 (LICENSE),
 time 0.3.55 (LICENSE-Apache), time-core 0.1.9 (LICENSE-Apache), time-macros 0.2.32 (LICENSE-Apache),
