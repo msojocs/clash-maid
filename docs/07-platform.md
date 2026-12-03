@@ -548,7 +548,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 | 安装方式 | 更新方式 |
 | --- | --- |
-| NSIS 安装包 | 下载 setup.exe 并校验 → 走完整的 `Quit` 流程（恢复系统代理、停止内核）→ 以 `/S` 静默运行安装程序。安装程序完成后用 `--relaunch` 重新启动应用 |
+| NSIS 安装包 | 下载 setup.exe 并校验 → 走完整的 `Quit` 流程（恢复系统代理、停止内核）→ 以 `/S` 静默运行安装程序；为所有用户的安装要以 `runas` 运行，否则安装程序以 740 退出（§10.2）。安装程序完成后用 `--relaunch` 重新启动应用 |
 | Windows 便携版 | 下载 zip → 解压到 `<exe 目录>/.update/` → 把正在运行的 exe 重命名为 `clash-maid.exe.old`（Windows 允许重命名运行中的 exe）→ 移入新文件 → `Quit` → 以 `--relaunch` 启动新版本 |
 | AppImage | 把新文件下载到 `$APPIMAGE` 所在目录的临时文件 → `chmod +x` → `rename` 覆盖 `$APPIMAGE`（当前进程已经挂载了旧文件，不受影响）→ `Quit` → `--relaunch` |
 | tar 包 | 与便携版相同。Linux 上重命名正在运行的可执行文件是安全的 |
@@ -565,7 +565,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
-| Windows x64（arm64 后续） | `clash-maid_<ver>_x64-setup.exe` | NSIS。按当前用户安装到 `%LOCALAPPDATA%\Programs\clash-maid`，不需要管理员权限。“为所有用户安装”和在安装程序中勾选“安装 TUN 服务”暂不提供，TUN 服务在应用中安装（[03-service.md](03-service.md#7-安装升级卸载)） |
+| Windows x64（arm64 后续） | `clash-maid_<ver>_x64-setup.exe` | NSIS。默认为当前用户安装到 `%LOCALAPPDATA%\Programs\clash-maid`，不需要管理员权限；也可以为所有用户安装到 `%ProgramFiles%\clash-maid`，需要管理员权限。在安装程序中勾选“安装 TUN 服务”暂不提供，TUN 服务在应用中安装（[03-service.md](03-service.md#7-安装升级卸载)） |
 | | `clash-maid_<ver>_x64-portable.zip` | 解压后是一个 `clash-maid/` 目录，带 `.portable` 标记，数据放在其中的 `data/` 下（[04-config.md](04-config.md#1-数据目录)） |
 | Linux x64 / arm64 | `.deb` | Debian 12+、Ubuntu 22.04+ |
 | | `.rpm` | Fedora、openSUSE Tumbleweed |
@@ -580,14 +580,18 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。
 - **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-maid.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Maid”），由 `crates/app/build.rs` 用 `cg_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
-- **安装程序**：脚本是 `packaging/windows/clash-maid.nsi`。`bundle` 按安装后的布局准备好文件，生成图标和完成页的图片，传入版本等参数调用 makensis。界面有英语和简体中文，按系统界面语言选择。页面依次是组件（程序、桌面快捷方式）、安装位置（升级时跳过，沿用原来的位置）、安装和完成（可以勾选启动程序）；升级时，用户删掉的桌面快捷方式不再建回来。卸载信息写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<APP_ID>`。安装和卸载都支持 `/S` 静默运行。
+- **安装程序**：脚本是 `packaging/windows/clash-maid.nsi`。`bundle` 按安装后的布局准备好文件，生成图标和完成页的图片，传入版本等参数调用 makensis。界面有英语和简体中文，按系统界面语言选择。页面依次是安装方式（仅为我安装、为所有用户安装）、组件（程序、桌面快捷方式）、安装位置、安装和完成（可以勾选启动程序）；升级时跳过安装方式和安装位置，沿用原来的，用户删掉的桌面快捷方式也不再建回来。卸载信息写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<APP_ID>`，为所有用户安装时写在 HKLM 的同一位置（64 位视图）。安装和卸载都支持 `/S` 静默运行。
+- **为所有用户安装**：安装程序以普通权限启动（`RequestExecutionLevel user`），选择为所有用户安装后，以 `runas` 带上 `/ALLUSERS` 重新运行自己，这一页的“下一步”按钮上显示 UAC 盾牌；用户在 UAC 中取消时留在这一页。程序装在 `%ProgramFiles%\clash-maid`，快捷方式放在所有用户的开始菜单和公用桌面。
+  - 命令行的 `/ALLUSERS`、`/CURRENTUSER` 指定安装方式，不再显示选择页；`/D=` 指定位置。没有指定时，升级先找当前用户的安装，再找为所有用户的安装。
+  - 升级为所有用户的安装、卸载它（卸载程序所在的目录就是 HKLM 中登记的位置）时同样提权重新运行。静默运行时没法弹出 UAC，没有管理员权限就以 740（`ERROR_ELEVATION_REQUIRED`）退出，调用方要在管理员权限下运行。
+  - 完成页启动程序时，已经提权的安装程序交给 `explorer.exe` 打开程序，程序才以用户的普通权限运行。
 - 开始菜单和桌面快捷方式通过 `IPropertyStore` 设置 `System.AppUserModel.ID = APP_ID`（§7.1）。
 - 安装和卸载之前先执行 `clash-maid.exe --quit`，它等主实例退出后才返回；然后检查程序、服务程序和内核文件是否仍被占用，每 0.5 秒一次，10 秒后提示用户从托盘退出程序再重试（静默运行时直接放弃，退出码为 2）。
 - **卸载**：
   - 装了 TUN 服务时询问是否一并卸载，同意后以 `runas` 运行安装目录中的 `clash-maid-service.exe uninstall`（需要 UAC）；静默卸载时保留服务。没有卸载掉时给出手动卸载的命令。
-  - 删除开机自启的 `Run` 值和 `StartupApproved` 记录、`clash-maid` 和 `clash` 两个 URL scheme，都只在它们指向本次安装时删除；删除 AUMID 注册表项。
+  - 删除开机自启的 `Run` 值和 `StartupApproved` 记录、`clash-maid` 和 `clash` 两个 URL scheme，都只在它们指向本次安装时删除；删除 AUMID 注册表项。这些都在 HKCU 中，为所有用户安装时只能删掉运行卸载程序的用户的。
   - 只逐个删除安装的文件，安装目录中别的文件保留。
-  - 数据目录 `%APPDATA%\clash-maid` 是否删除由用户在卸载程序的组件页中选择，默认保留；`CLASH_MAID_DATA_DIR` 指定的目录和便携版的数据不删除。
+  - 数据目录 `%APPDATA%\clash-maid` 是否删除由用户在卸载程序的组件页中选择，默认保留，删除的也只是运行卸载程序的用户的；`CLASH_MAID_DATA_DIR` 指定的目录和便携版的数据不删除。
 - **便携版**：zip 解压后是一个 `clash-maid/` 目录，其中有程序、服务程序、`cores/`、`install-kind`、`.portable` 标记、空的 `data/` 目录和许可证文件。zip 由 `bundle` 自己写出，不依赖外部工具。
 - Windows 上附带的文本文件加 `.txt` 后缀：`LICENSE.txt`、`LICENSE.mihomo.txt`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE.txt`。
 - 不做 Authenticode 代码签名。因此首次运行安装包时，SmartScreen 会提示“Windows 已保护你的电脑”，需要点“更多信息 → 仍要运行”；安装服务时，UAC 对话框中的发布者显示为“未知”。发布说明和安装文档中写明这两处提示，发布页同时列出每个产物的 sha256。

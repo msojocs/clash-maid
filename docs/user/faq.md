@@ -69,7 +69,7 @@
 ## Windows
 
 - **SmartScreen 提示“Windows 已保护你的电脑”**：程序没有代码签名，下载量少的新版本尤其容易出现。点击“更多信息”，然后点击“仍要运行”。可以先按[安装与卸载](install.md#下载)中的方法核对 sha256。
-- **杀毒软件报毒或删除了文件**：代理内核（mihomo）常被误报。可以把安装目录（默认 `%LOCALAPPDATA%\Programs\clash-maid`）加入杀毒软件的排除列表。
+- **杀毒软件报毒或删除了文件**：代理内核（mihomo）常被误报。可以把安装目录（默认 `%LOCALAPPDATA%\Programs\clash-maid`，为所有用户安装时是 `C:\Program Files\clash-maid`）加入杀毒软件的排除列表。
 - **系统版本不支持**：需要 Windows 10 1803 或更高版本，更早的系统上安装程序会提示后退出。
 
 ## Geo 数据下载失败
