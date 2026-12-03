@@ -42,12 +42,10 @@ dirs = "6"
 flate2 = "1"
 futures = "0.3"
 hex = "0.4"
-http = "1"
 libc = "0.2"
 parking_lot = "0.12"
 png = "0.18"
 rand = "0.9"
-regex = "1"
 # 只放公共特性；TLS、socks、gzip 等由需要的 crate 自己追加（cg-mihomo 只走本地 socket，不需要 TLS）
 reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
 rust-i18n = "4"
@@ -68,7 +66,6 @@ tokio-util = { version = "0.7", features = ["codec", "rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
 url = { version = "2.5", features = ["serde"] }
-uuid = { version = "1", features = ["v4"] }
 windows-sys = "0.61"
 
 [workspace.lints.clippy]
@@ -83,7 +80,6 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package]
 resvg = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 gpui-pre = { opt-level = 3 }
