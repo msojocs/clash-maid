@@ -1,11 +1,11 @@
-//! 托盘和窗口图标：按状态换色的应用图标（`cg_platform::icon`）
+//! 托盘图标：按状态换色的应用图标（`cg_platform::icon`）
 
 use super::model::TrayIconKind;
 
 fn color(kind: TrayIconKind) -> [u8; 3] {
     match kind {
-        TrayIconKind::Idle => [0x6b, 0x72, 0x80],
-        TrayIconKind::SysProxy => cg_platform::icon::APP_COLOR,
+        TrayIconKind::Idle => cg_platform::icon::APP_COLOR,
+        TrayIconKind::SysProxy => [0x25, 0x63, 0xeb],
         TrayIconKind::Tun => [0x16, 0xa3, 0x4a],
         TrayIconKind::Error => [0xdc, 0x26, 0x26],
     }

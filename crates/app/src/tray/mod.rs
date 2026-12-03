@@ -16,7 +16,6 @@ use tokio::runtime::Handle;
 #[cfg(windows)]
 use windows::Backend;
 
-pub use self::icon::rgba as icon_rgba;
 use self::model::{MenuEntry, MenuId, TrayIconKind, TrayModel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

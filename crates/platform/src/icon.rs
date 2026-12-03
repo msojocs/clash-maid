@@ -3,7 +3,7 @@
 
 use resvg::{tiny_skia, usvg};
 
-/// 应用图标的底色，也是托盘在系统代理模式下的颜色
+/// 应用图标的底色，也是托盘在代理未开启时的颜色
 pub const APP_COLOR: [u8; 3] = [0xec, 0x48, 0x99];
 
 /// 底色写成 [`APP_COLOR`]，换色时整体替换

@@ -13,7 +13,6 @@ use gpui_kit::{
 
 use super::AppGlobal;
 use crate::models;
-use crate::tray::{self, model::TrayIconKind};
 use crate::views::MainView;
 
 const DEFAULT_SIZE: (f32, f32) = (1000.0, 680.0);
@@ -147,7 +146,7 @@ fn restore_bounds(saved: &WindowState, cx: &App) -> WindowBounds {
 
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let size = 64;
-    image::RgbaImage::from_raw(size, size, tray::icon_rgba(TrayIconKind::SysProxy, size)).map(Arc::new)
+    image::RgbaImage::from_raw(size, size, cg_platform::icon::rgba(cg_platform::icon::APP_COLOR, size)).map(Arc::new)
 }
 
 fn open(cx: &mut App) {
