@@ -54,6 +54,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - manifest 只能由 `install` 或 `core install` 子命令写入，这两个命令都需要提权，也就是需要管理员明确同意。
    - 每次启动内核前都重新计算一次 hash。由于目录本身不可被用户写入，不存在“检查完再被替换”的竞态（TOCTOU）。
    - 每个通道有两个文件（`mihomo`、`mihomo-b`）轮流使用，`core install` 写到当前登记的文件之外的那个。Windows 上运行中的内核文件被锁定（第 6 条），这样升级内核时不用先停止内核；旧文件留到下次升级时覆盖。
+   - 提权运行的 `install` / `core install` 读取调用者指定的内核和 geo 数据时，只接受普通文件：不跟随最后一级符号链接（Windows 上为重解析点），不会卡在 FIFO 上，大小有上限。geo 数据随后会复制进各所有者的工作目录，不这样做就可能把只有 root 能读的文件交给用户。内核副本在核对 sha256 之前只有 root 可读，核对失败的错误信息也不带实际的 hash。
 2. **不接受路径，只接受内容**
    - 客户端不能指定任何文件路径。它把运行时配置和依赖的本地文件打包成 `RuntimeBundle` 发给服务，由服务写入该所有者的工作目录。
    - 限制：总大小不超过 64 MiB；文件名只能是相对路径，不能包含 `..` 或绝对路径，也不能是符号链接。
@@ -66,6 +67,8 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - Windows：服务模拟客户端（`ImpersonateNamedPipeClient`），从线程令牌取用户 SID 后立即恢复自己的身份，恢复失败就终止进程。不用 `GetNamedPipeClientProcessId`，因为进程号可能被复用。
    - 只有 `allowed_users` 名单中的用户可以调用。名单在 `install` 时写入：主程序用 `--allow` 传入自己的 uid 或 SID，批准 pkexec / UAC 的管理员就是授权者。
    - 之后可以用 `allow-user` 增加用户，同样需要提权。
+   - 连接数：总共最多 64 条，每个用户最多 8 条（Linux 上连接建立时就能确定用户，Windows 上要等收到 `Hello`），超过时直接断开。`Hello` 必须在 5 秒内到达。
+   - 未授权的连接单帧最大 64 KiB，从建立起最多保持 30 秒，期间的 `GetStatus` 不会延长它；授权之后单帧上限才放宽到 80 MiB（§6.1）。
 5. **单一所有者**
    - 同一时刻只有一个所有者的内核在运行。
    - 另一个被授权的用户发起 `StartCore` 时，返回 `OwnerBusy`；对方选择“接管”（`force = true`）后，服务先校验新配置，再停止旧所有者的内核、启动新的，旧所有者收到 `TakenOver`。
@@ -77,6 +80,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
    - **环境变量**：`CLASH_POST_UP`、`CLASH_OVERRIDE_*` 这类环境变量会改变 mihomo 的行为，服务启动内核前清空全部环境变量。
    - **子进程**：Windows 上每个内核放进单独的 `KILL_ON_JOB_CLOSE` 作业对象。内核退出后关闭作业句柄，`POST /restart` 留下的新进程也随之结束，不会出现服务管不到的内核。
    - **有意保留的能力**：TUN、路由、`auto-redirect` 的 nftables 规则、绑定 1024 以下的端口、`find-process-mode` 查看其他用户的进程，这些都是 TUN 模式本身需要的，由管理员在安装服务时一并授权。
+   - **unit 的其余加固**：`NoNewPrivileges`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`RestrictSUIDSGID` 等；能力集再去掉加载模块、原始 I/O、审计等用不到的能力；地址族只留 unix、inet、inet6、netlink 和 packet；系统调用按 `@clock @debug @module @mount @raw-io @reboot` 等组拒绝，返回 `EPERM` 而不是杀死内核。没有用 `ProtectSystem=strict`（`iptables` 选项调用的 iptables 可能要创建 `/run/xtables.lock`）、`PrivateDevices` / `ProtectClock`（会挡住 `/dev/net/tun`）、`ProtectKernelTunables`（路由相关的 sysctl）和 `ProtectProc`（`find-process-mode`）。
 
 ## 5. 控制器通道
 
@@ -102,7 +106,7 @@ clash-gpui-service status                  # 供排障使用，输出可读文�
 
 - Linux 用 unix socket，Windows 用命名管道，具体权限由 §4 第 4 条的鉴权决定。
 - 命名管道的 DACL 为 `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12018b;;;AU)`：Authenticated Users 只能读写，没有创建新服务端实例的权限。客户端以 `GENERIC_READ | FILE_WRITE_DATA` 打开管道，并带 `SECURITY_IDENTIFICATION`，服务只能识别客户端身份，不能冒用。
-- 帧格式：`tokio_util::codec::LengthDelimitedCodec`，4 字节大端长度前缀，单帧最大 80 MiB。
+- 帧格式：`tokio_util::codec::LengthDelimitedCodec`，4 字节大端长度前缀，单帧最大 80 MiB；服务在连接通过授权之前只接受 64 KiB 以内的帧。
 - 编码用 CBOR（`ciborium`）。选择它是因为能原生承载二进制文件内容，又与 serde 兼容。
 - 协议类型定义在 `cg-service-ipc` 中，主程序和服务共用同一份代码。
 

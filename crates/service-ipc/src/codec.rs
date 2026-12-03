@@ -73,6 +73,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         }
     }
 
+    /// 改变接收的单帧上限，默认为 [`MAX_FRAME`]
+    pub fn set_max_frame(&mut self, max: usize) {
+        self.framed.codec_mut().set_max_frame_length(max.min(MAX_FRAME));
+    }
+
     pub fn get_ref(&self) -> &S {
         self.framed.get_ref()
     }
@@ -129,6 +134,12 @@ mod tests {
         assert!(matches!(a.recv::<Request>().await, Err(IpcError::Decode(_))));
         // 声明的长度超过上限时不等数据就报错
         raw.write_all(&(MAX_FRAME as u32 + 1).to_be_bytes()).await.unwrap();
+        assert!(matches!(a.recv::<Request>().await, Err(IpcError::Decode(_))));
+
+        let (a, mut raw) = tokio::io::duplex(1 << 16);
+        let mut a = Connection::new(a);
+        a.set_max_frame(16);
+        raw.write_all(&17u32.to_be_bytes()).await.unwrap();
         assert!(matches!(a.recv::<Request>().await, Err(IpcError::Decode(_))));
     }
 

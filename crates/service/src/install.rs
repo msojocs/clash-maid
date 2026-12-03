@@ -18,6 +18,9 @@ pub use scm::{Target, install, uninstall};
 #[cfg(unix)]
 pub use systemd::{Target, install, uninstall};
 
+/// geo 数据中最大的 GeoSite.dat 目前约 10 MiB
+const MAX_GEO_FILE: u64 = 256 << 20;
+
 #[derive(Debug)]
 pub struct Options {
     pub allow: UserId,
@@ -48,16 +51,19 @@ async fn prepare(layout: &Layout, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// 只复制认识的文件名，缺少的跳过
+/// 只复制认识的文件名，缺少的跳过。目录由调用者指定，文件随后会复制进各所有者的内核工作目录，
+/// 所以不跟随符号链接，免得把只有 root 能读的文件交给所有者
 fn copy_geo(from: &Path, to: &Path) -> io::Result<usize> {
     fsutil::create_dir(to, 0o700)?;
     let mut count = 0;
     for name in GEO_FILES {
-        let source = from.join(name);
-        if fs::metadata(&source).is_ok_and(|m| m.is_file()) {
-            fsutil::write_atomic(&to.join(name), &fs::read(&source)?, 0o600)?;
-            count += 1;
-        }
+        let data = match fsutil::read_untrusted(&from.join(name), MAX_GEO_FILE) {
+            Ok(data) => data,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        fsutil::write_atomic(&to.join(name), &data, 0o600)?;
+        count += 1;
     }
     Ok(count)
 }
@@ -242,6 +248,10 @@ mod systemd {
             fs::create_dir(&geo).unwrap();
             fs::write(geo.join("geoip.metadb"), "ip").unwrap();
             fs::write(geo.join("unknown.dat"), "x").unwrap();
+            // 符号链接的来源不复制
+            std::os::unix::fs::symlink(geo.join("geoip.metadb"), geo.join("GeoIP.dat")).unwrap();
+            assert!(copy_geo(&geo, &dir.path().join("copied")).is_err());
+            fs::remove_file(geo.join("GeoIP.dat")).unwrap();
 
             let mut target = Target::dev(&root, exe.clone());
             let source = CoreSource { channel: CoreChannel::Alpha, from: core, sha256 };
@@ -325,7 +335,7 @@ mod systemd {
         fn writes_the_unit() {
             let text = unit(Path::new("/usr/lib/clash-gpui/clash-gpui-service")).unwrap();
             assert!(text.contains("\nExecStart=/usr/lib/clash-gpui/clash-gpui-service run\n"));
-            assert!(!text.contains('@'));
+            assert!(!text.contains("@BINARY@"));
             for path in ["relative/x", "/opt/my app/x", "/opt/%h/x", "/opt/$X/x"] {
                 assert!(unit(Path::new(path)).is_err(), "{path}");
             }

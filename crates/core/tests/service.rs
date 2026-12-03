@@ -6,7 +6,7 @@
 #![cfg(unix)]
 
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -28,6 +28,7 @@ use cg_core::core::validator::Validator;
 use cg_core::events::CoreEvent;
 use cg_core::runtime::RuntimeConfig;
 use cg_mihomo::Endpoint;
+use cg_service_ipc::RuntimeBundle;
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, watch};
@@ -242,6 +243,15 @@ async fn runs_the_core_through_the_service() {
         }
     })
     .await;
+
+    // 所有者无法经重新加载配置挪动控制器：mihomo 只在启动时创建控制器，用的是服务在命令行上指定的地址
+    let moved = tmp.path().join("moved.sock");
+    let config_yaml = format!("{BASE}external-controller-unix: {}\n", moved.display()).into_bytes();
+    let staged = client.stage(RuntimeBundle { config_yaml, files: Vec::new() }).await.unwrap();
+    manager.client().reload_configs(Path::new(&staged), true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!moved.exists());
+    assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "rule");
 
     // Patch 经服务暂存，服务重启内核时用的是新配置
     let report = manager.apply(runtime(&BASE.replace("mode: rule", "mode: global"))).await.unwrap();

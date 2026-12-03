@@ -20,13 +20,32 @@ RuntimeDirectory=clash-gpui-service
 RuntimeDirectoryMode=0755
 LogsDirectory=clash-gpui-service
 LogsDirectoryMode=0700
+# Not strict: the iptables commands run for mihomo's `iptables` option may need to create /run/xtables.lock.
 ProtectSystem=full
 ProtectHome=yes
 PrivateTmp=yes
 # mihomo runs with the owner's configuration and API: keep its built-in core upgrade from replacing
 # the trusted cores, and keep `ntp.write-to-system` from changing the system clock.
 ReadOnlyPaths=-/var/lib/clash-gpui-service/cores
-CapabilityBoundingSet=~CAP_SYS_TIME CAP_WAKE_ALARM
+# TUN needs CAP_NET_ADMIN and /dev/net/tun, the find-process mode reads other users' /proc entries and
+# the ebpf option needs CAP_BPF / CAP_SYS_ADMIN, so devices, /proc and those capabilities stay available.
+CapabilityBoundingSet=~CAP_SYS_TIME CAP_WAKE_ALARM CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_PACCT \
+    CAP_SYS_TTY_CONFIG CAP_SYS_CHROOT CAP_MKNOD CAP_LINUX_IMMUTABLE CAP_LEASE CAP_MAC_ADMIN CAP_MAC_OVERRIDE \
+    CAP_AUDIT_CONTROL CAP_AUDIT_READ CAP_AUDIT_WRITE CAP_SYSLOG CAP_BLOCK_SUSPEND CAP_SETFCAP CAP_CHECKPOINT_RESTORE
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+# Fail the call instead of killing mihomo, for example when the configuration asks it to set the clock.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

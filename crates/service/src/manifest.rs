@@ -16,6 +16,8 @@ use crate::fsutil;
 use crate::layout::Layout;
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// mihomo 目前约 40 MiB
+const MAX_CORE: u64 = 512 << 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -102,11 +104,17 @@ pub async fn install(layout: &Layout, channel: CoreChannel, from: &Path, sha256:
     let target = layout.cores.join(&file);
     let staged = layout.cores.join(format!(".{file}.new"));
     fsutil::remove_if_exists(&staged)?;
-    fsutil::write_atomic(&staged, &fs::read(from)?, 0o755)?;
+    // 来源由调用者指定：只读普通文件，确认 hash 之前别人不能读取副本，错误信息中也不带实际的 hash
+    fsutil::write_atomic(&staged, &fsutil::read_untrusted(from, MAX_CORE)?, 0o700)?;
     let actual = sha256_file(&staged)?;
     if !actual.eq_ignore_ascii_case(sha256) {
         let _ = fs::remove_file(&staged);
-        return Err(io::Error::other(format!("the sha256 of {} is {actual}, expected {sha256}", from.display())));
+        return Err(io::Error::other(format!("the sha256 of {} is not {sha256}", from.display())));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
     }
     let version = match version(&staged).await {
         Ok(version) => version,
@@ -218,8 +226,13 @@ mod tests {
         let from = fake_core(dir.path(), "v1.19.13");
         let sha = sha256_file(&from).unwrap();
 
-        assert!(install(&layout, CoreChannel::Stable, &from, &"0".repeat(64)).await.is_err());
+        let e = install(&layout, CoreChannel::Stable, &from, &"0".repeat(64)).await.unwrap_err();
+        assert!(!e.to_string().contains(&sha), "{e}");
         assert!(Manifest::load(&layout).unwrap().cores.is_empty());
+        // 来源不能是符号链接
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&from, &link).unwrap();
+        assert!(install(&layout, CoreChannel::Stable, &link, &sha).await.is_err());
 
         let entry = install(&layout, CoreChannel::Stable, &from, &sha.to_uppercase()).await.unwrap();
         assert_eq!((entry.file.as_str(), entry.version.as_str()), ("mihomo", "v1.19.13"));

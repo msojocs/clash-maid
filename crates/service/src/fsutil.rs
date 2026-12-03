@@ -1,7 +1,7 @@
 //! 文件工具：原子写入、按权限创建目录、不跟随符号链接
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 
 /// 先写同目录下的临时文件再改名，读者不会看到写了一半的文件；`mode` 只在 Unix 上生效
@@ -72,6 +72,46 @@ pub fn create_subdirs(base: &Path, rel: &Path, mode: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// 提权运行时读取普通用户指定的文件：只接受普通文件，不跟随最后一级的符号链接（Windows 上为重解析点），
+/// 不会卡在 FIFO 上，超过 `max` 字节视为错误
+pub fn read_untrusted(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt as _;
+        meta.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    if !meta.is_file() || reparse {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display())));
+    }
+    let too_large = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is too large", path.display()));
+    if meta.len() > max {
+        return Err(too_large());
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize);
+    // 文件可能在读取期间变大
+    file.take(max + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(data)
+}
+
 pub fn remove_if_exists(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -108,5 +148,28 @@ mod tests {
         assert!(!outside.path().join("x").exists());
         create_subdirs(dir.path(), Path::new("a/b"), 0o700).unwrap();
         assert!(dir.path().join("a/b").is_dir());
+    }
+
+    #[test]
+    fn reads_only_regular_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        fs::write(&file, "1234").unwrap();
+        assert_eq!(read_untrusted(&file, 4).unwrap(), b"1234");
+        assert!(read_untrusted(&file, 3).is_err());
+        assert!(read_untrusted(dir.path(), 4).is_err());
+        assert!(read_untrusted(&dir.path().join("missing"), 4).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(read_untrusted(&link, 4).is_err());
+            // 没有写者的 FIFO 不会卡住
+            let fifo = dir.path().join("fifo");
+            let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+            // SAFETY: c 是以 NUL 结尾的路径
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            assert!(read_untrusted(&fifo, 4).is_err());
+        }
     }
 }

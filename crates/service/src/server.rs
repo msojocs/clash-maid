@@ -1,8 +1,9 @@
 //! IPC 服务端（docs/03-service.md §6、§8 IpcServer）：接受连接、握手、识别调用方，然后逐个处理请求。
 //! `Watch` 请求把连接变成事件流，连接本身就是租约。
 
+use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use cg_service_ipc::{Connection, ErrorCode, IpcError, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus};
@@ -17,12 +18,17 @@ use crate::users::{AllowedUsers, UserId};
 
 /// 同时处理的连接数上限，超过时直接断开新连接
 const MAX_CONNECTIONS: usize = 64;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// 未授权的连接空闲多久后断开
-const UNAUTHORIZED_IDLE: Duration = Duration::from_secs(30);
+/// 每个用户同时的连接数上限：应用通常只有两三条连接，一个用户不能占满全部连接
+const MAX_PER_USER: usize = 8;
+/// 授权之前的单帧上限：握手和查询状态的消息都很小
+const UNAUTHORIZED_FRAME: usize = 64 << 10;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// 未授权的连接从建立起最多保持多久，期间的请求不会延长它
+const UNAUTHORIZED_LIFETIME: Duration = Duration::from_secs(30);
 
 pub async fn serve(mut listener: Listener, supervisor: Supervisor, layout: Layout) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let per_user = PerUser::default();
     // drop 时取消所有连接任务
     let mut tasks = JoinSet::new();
     loop {
@@ -40,10 +46,10 @@ pub async fn serve(mut listener: Listener, supervisor: Supervisor, layout: Layou
             tracing::warn!("too many connections, dropping a new one");
             continue;
         };
-        let (supervisor, layout) = (supervisor.clone(), layout.clone());
+        let (supervisor, layout, per_user) = (supervisor.clone(), layout.clone(), per_user.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            match handle(stream, &supervisor, &layout).await {
+            match handle(stream, &supervisor, &layout, &per_user).await {
                 Ok(()) | Err(IpcError::Closed) => {}
                 Err(e) => tracing::debug!("connection ended: {e}"),
             }
@@ -51,11 +57,49 @@ pub async fn serve(mut listener: Listener, supervisor: Supervisor, layout: Layou
     }
 }
 
-async fn handle<S>(stream: S, supervisor: &Supervisor, layout: &Layout) -> Result<(), IpcError>
+/// 各用户当前的连接数
+#[derive(Clone, Default)]
+struct PerUser(Arc<Mutex<HashMap<UserId, usize>>>);
+
+/// 占用一个连接名额，drop 时归还
+struct UserSlot {
+    counts: PerUser,
+    user: UserId,
+}
+
+impl PerUser {
+    fn acquire(&self, user: UserId) -> Result<UserSlot, IpcError> {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(user.clone()).or_default();
+        if *count >= MAX_PER_USER {
+            return Err(IpcError::Unexpected(format!("user {user} has too many connections")));
+        }
+        *count += 1;
+        Ok(UserSlot { counts: self.clone(), user })
+    }
+}
+
+impl Drop for UserSlot {
+    fn drop(&mut self) {
+        let mut counts = self.counts.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.user) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.user);
+            }
+        }
+    }
+}
+
+async fn handle<S>(stream: S, supervisor: &Supervisor, layout: &Layout, per_user: &PerUser) -> Result<(), IpcError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Peer,
 {
+    let deadline = tokio::time::Instant::now() + UNAUTHORIZED_LIFETIME;
     let mut conn = Connection::new(stream);
+    conn.set_max_frame(UNAUTHORIZED_FRAME);
+    // Unix 上连接建立时就能确定调用方，握手之前就计入它的连接数；Windows 上要等读过数据
+    let early = if cfg!(unix) { Some(per_user.acquire(conn.get_ref().user()?)?) } else { None };
     let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.recv::<Request>())
         .await
         .map_err(|_| IpcError::Unexpected("handshake timed out".into()))??;
@@ -69,6 +113,10 @@ where
     }
     // Windows 上要读过数据之后才能取得调用方身份
     let user = conn.get_ref().user().map_err(IpcError::Io)?;
+    let _slot = match early {
+        Some(slot) => slot,
+        None => per_user.acquire(user.clone())?,
+    };
     let authorized = match AllowedUsers::load(&layout.allowed_users()) {
         Ok(users) => users.contains(&user),
         Err(e) => {
@@ -77,12 +125,15 @@ where
         }
     };
     tracing::debug!(%user, authorized, client_version, "client connected");
+    if authorized {
+        conn.set_max_frame(cg_service_ipc::MAX_FRAME);
+    }
 
     loop {
         let request = if authorized {
             conn.recv::<Request>().await?
         } else {
-            tokio::time::timeout(UNAUTHORIZED_IDLE, conn.recv::<Request>()).await.map_err(|_| IpcError::Closed)??
+            tokio::time::timeout_at(deadline, conn.recv::<Request>()).await.map_err(|_| IpcError::Closed)??
         };
         let response = match request {
             Request::GetStatus => Response::Status(status(&supervisor.snapshot(), &user, authorized)),
@@ -407,6 +458,39 @@ mod tests {
         server.abort();
         let _ = server.await;
         assert!(!std::path::Path::new(&layout.endpoint).exists());
+        supervisor.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn limits_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::dev(dir.path());
+        let supervisor = Supervisor::new(layout.clone(), CoreLogs::default(), Duration::from_secs(60));
+        let server = tokio::spawn(serve(Listener::bind(&layout).unwrap(), supervisor.clone(), layout.clone()));
+
+        // 未授权时不接受大的消息
+        let mut client = Client::connect(&layout.endpoint, "test").await.unwrap();
+        let big = bundle(&"#".repeat(UNAUTHORIZED_FRAME));
+        let e = client.call(&Request::StartCore { channel: CoreChannel::Stable, bundle: big, force: false }).await;
+        assert!(matches!(e, Err(IpcError::Closed | IpcError::Io(_))), "{e:?}");
+
+        // 每个用户的连接数有上限，断开后归还
+        let mut clients = Vec::new();
+        for _ in 0..MAX_PER_USER {
+            clients.push(Client::connect(&layout.endpoint, "test").await.unwrap());
+        }
+        assert!(Client::connect(&layout.endpoint, "test").await.is_err());
+        clients.pop();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while Client::connect(&layout.endpoint, "test").await.is_err() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        server.abort();
+        let _ = server.await;
         supervisor.shutdown().await;
     }
 }
