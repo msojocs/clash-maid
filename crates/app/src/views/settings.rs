@@ -20,7 +20,7 @@ use cg_core::geo::GeoProgress;
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
-use cg_core::updater::AppUpdate;
+use cg_core::updater::{self, AppUpdate};
 use cg_core::{CoreError, CoreTask, ErrorKind};
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
@@ -407,6 +407,12 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
 
 /// 应用更新检查（docs/07-platform.md §9）。只提示，下载由用户在发布页完成
 fn update_group() -> SettingGroup {
+    // 预发布版本不论选哪个渠道都检查 Alpha 渠道
+    let channel_desc = if updater::is_prerelease() {
+        "settings.general.update_channel_prerelease"
+    } else {
+        "settings.general.update_channel_desc"
+    };
     SettingGroup::new().title(t!("settings.general.group_update").into_owned()).items([
         SettingItem::new(
             t!("settings.general.auto_check_update").into_owned(),
@@ -417,7 +423,7 @@ fn update_group() -> SettingGroup {
             t!("settings.general.update_channel").into_owned(),
             choice(UPDATE_CHANNELS, |s| s.general.update_channel, |s, v| s.general.update_channel = v),
         )
-        .description(t!("settings.general.update_channel_desc").into_owned()),
+        .description(t!(channel_desc).into_owned()),
     ])
 }
 
@@ -2080,7 +2086,7 @@ fn version_item(cx: &App) -> SettingItem {
 
 /// 最近一次检查的结果；之后切换了渠道就作废
 fn current_app_update(cx: &App) -> Option<&AppUpdate> {
-    let channel = models::settings(cx).general.update_channel;
+    let channel = updater::effective_channel(models::settings(cx).general.update_channel);
     app::models(cx).app_update.read(cx).latest().filter(|u| u.channel == channel)
 }
 

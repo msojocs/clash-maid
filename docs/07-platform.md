@@ -531,12 +531,12 @@ M4 只实现了检查与提示（§9.2）：读取清单，有新版本时提示
 - **验证**（M5）：用 `minisign-verify` 校验签名。程序内置两把公钥（主钥和备用钥），任意一把验证通过即可，便于轮换密钥。下载的安装包按清单中的 `sha256` 校验，清单本身已经签过名，所以安装包不需要单独签名。原地更新必须先通过签名校验。
 - **M4 读取的字段**：清单还没有校验，只读取 `version`、`pub_date`、`notes`（超过 32 KiB 截断）和 `service_protocol`，其余字段忽略。链接总是本项目的发布页 `https://github.com/msojocs/clash-master/releases/tag/v<version>`，`version` 会拼进链接，所以必须是语义化版本（可以带 `v` 前缀）。
 - **拒绝降级**：`version` 必须大于当前版本，防止重放旧清单。按语义化版本的优先级比较：预发布版本早于同号的正式版，构建元数据不参与比较。
-- **地址**：稳定版使用 GitHub Releases 的 `releases/latest/download/latest.json`；Alpha 版使用固定 tag `updater-alpha` 下的同名文件。发布稳定版时也更新 `updater-alpha` 下的清单，让 Alpha 渠道的用户收到更新的正式版。两个渠道的版本都发布在 `v<version>` tag 下。清单限制为 256 KiB。
+- **地址**：稳定版使用 GitHub Releases 的 `releases/latest/download/latest.json`；Alpha 版使用固定 tag `updater-alpha` 下的同名文件。发布稳定版时也更新 `updater-alpha` 下的清单，让 Alpha 渠道的用户收到更新的正式版。两个渠道的版本都发布在 `v<version>` tag 下。当前版本是预发布版本（如 `0.1.0-beta.1`）时，不论设置都读取 Alpha 渠道的清单：稳定版的清单收不到下一个预发布版本，在第一个正式版发布之前也不存在。清单限制为 256 KiB。
 - **下载策略**：与订阅相同的策略回退（[05-profiles.md](05-profiles.md#41-请求)），但内核在运行时先走内核代理（有些网络直连 GitHub 很慢），之后是直连和系统代理。
 
 ### 9.2 检查与提示
 
-- **定时检查**：由 UpdateScheduler 调度。调度器在内核进入 Running 10 秒后（内核一直没有启动时为 60 秒后）开始，再过 20 秒做第一次检查，合计约在启动 30 秒后，之后每 24 小时一次。相关设置在“设置 → 通用 → 更新”中：`general.auto_check_update`（默认开启，关闭后不再定时检查）、`general.update_channel`（`stable` / `alpha`）。定时检查失败只写日志。
+- **定时检查**：由 UpdateScheduler 调度。调度器在内核进入 Running 10 秒后（内核一直没有启动时为 60 秒后）开始，再过 20 秒做第一次检查，合计约在启动 30 秒后，之后每 24 小时一次。相关设置在“设置 → 通用 → 更新”中：`general.auto_check_update`（默认开启，关闭后不再定时检查）、`general.update_channel`（`stable` / `alpha`，预发布版本总是 Alpha，设置中会说明）。定时检查失败只写日志。
 - **手动检查**：“设置 → 关于”中版本号旁的“检查更新”。手动检查不理会跳过的版本；已是最新时给一条提示，失败时显示错误。发现新版本后，按钮变成“查看”，重新打开对话框。
 - **提示**：定时检查发现新版本、并且不是用户跳过的版本时，核心发出 `AppUpdateAvailable` 事件，界面弹出对话框。窗口没有打开（只在托盘中）时先记下，等窗口打开后再弹出；窗口不在前台时另发一条系统通知。
 - **对话框**：显示当前版本、新版本和发布日期，用 GPUI Kit 的 markdown 组件（`TextView::markdown`）显示更新说明。说明中只有 http(s) 链接可以点击，图片一律不加载：加载图片不经过内核代理，还会让说明中的任意地址看到本机 IP。如果服务协议有变化并且已经装了服务，提前说明更新后要重新安装服务。按钮有“跳过此版本”“稍后提醒”和“前往下载”（打开发布页），M5 把“前往下载”换成“立即更新”。跳过的版本记在 `state.yaml` 的 `skipped-version` 中。

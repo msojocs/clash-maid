@@ -62,6 +62,24 @@ impl AppUpdate {
     }
 }
 
+/// 正在用的是预发布版本
+pub fn is_prerelease() -> bool {
+    prerelease(CURRENT_VERSION)
+}
+
+fn prerelease(version: &str) -> bool {
+    parse_version(version).is_some_and(|v| !v.pre.is_empty())
+}
+
+/// 实际检查的渠道：正在用预发布版本的，不论设置都检查 Alpha 渠道，否则收不到下一个预发布版本
+pub fn effective_channel(setting: UpdateChannel) -> UpdateChannel {
+    channel_for(setting, CURRENT_VERSION)
+}
+
+fn channel_for(setting: UpdateChannel, current: &str) -> UpdateChannel {
+    if prerelease(current) { UpdateChannel::Alpha } else { setting }
+}
+
 pub fn manifest_url(releases: &str, channel: UpdateChannel) -> String {
     match channel {
         UpdateChannel::Stable => format!("{releases}/latest/download/latest.json"),
@@ -151,10 +169,10 @@ impl AppUpdater {
         }
     }
 
-    /// 查询设置中所选渠道的最新版本
+    /// 查询所选渠道的最新版本，渠道见 [`effective_channel`]
     pub async fn check(&self) -> Result<AppUpdate> {
         let _busy = self.busy.lock().await;
-        let channel = self.deps.settings.get().general.update_channel;
+        let channel = channel_for(self.deps.settings.get().general.update_channel, &self.current);
         let url = manifest_url(&self.releases, channel);
         let body =
             self.downloader.download_bytes(&self.request(&url), MAX_MANIFEST_BYTES, &mut |_, _| {}).await.map_err(
@@ -249,6 +267,14 @@ mod tests {
         // 构建元数据不算新版本
         assert!(!update("0.2.0", "0.2.0+build.5").available());
         assert!(!update("0.2.0", "latest").available());
+    }
+
+    #[test]
+    fn prereleases_check_the_alpha_channel() {
+        assert_eq!(channel_for(UpdateChannel::Stable, "0.1.0"), UpdateChannel::Stable);
+        assert_eq!(channel_for(UpdateChannel::Alpha, "0.1.0"), UpdateChannel::Alpha);
+        assert_eq!(channel_for(UpdateChannel::Stable, "0.1.0+build.5"), UpdateChannel::Stable);
+        assert_eq!(channel_for(UpdateChannel::Stable, "0.1.0-beta.1"), UpdateChannel::Alpha);
     }
 
     #[test]
@@ -358,6 +384,12 @@ mod tests {
         f.settings.update(|s| s.general.update_channel = UpdateChannel::Alpha).await.unwrap();
         let update = updater.check().await.unwrap();
         assert_eq!((update.channel, update.latest.as_str()), (UpdateChannel::Alpha, "0.4.0-alpha.1"));
+        // 预发布版本总是检查 Alpha 渠道
+        f.settings.update(|s| s.general.update_channel = UpdateChannel::Stable).await.unwrap();
+        updater.current = "0.4.0-alpha.0".into();
+        let update = updater.check().await.unwrap();
+        assert_eq!((update.channel, update.latest.as_str()), (UpdateChannel::Alpha, "0.4.0-alpha.1"));
+        assert!(update.available());
 
         // 还没有发布过：失败只记日志
         updater.releases = format!("http://{addr}/missing");

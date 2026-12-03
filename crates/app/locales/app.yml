@@ -1446,6 +1446,9 @@ settings:
     update_channel_desc:
       en: Alpha versions get new features first and may be unstable
       zh-CN: Alpha 预览版先得到新功能，可能不稳定
+    update_channel_prerelease:
+      en: This is a preview version, so it always checks the Alpha channel
+      zh-CN: 当前是预览版，总是检查 Alpha 渠道
     update_stable:
       en: Stable
       zh-CN: 稳定版
