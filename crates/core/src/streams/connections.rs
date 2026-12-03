@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cg_mihomo::{Connection, ConnectionsSnapshot};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -22,7 +22,7 @@ pub struct ConnectionEntry {
     pub upload_speed: u64,
     pub download_speed: u64,
     /// 已关闭的连接：发现它消失的时间
-    pub closed_at: Option<DateTime<Utc>>,
+    pub closed_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -50,7 +50,7 @@ pub struct ConnectionsTracker {
 }
 
 impl ConnectionsTracker {
-    pub fn update(&mut self, snapshot: ConnectionsSnapshot, now: Instant, wall: DateTime<Utc>) -> ConnectionsView {
+    pub fn update(&mut self, snapshot: ConnectionsSnapshot, now: Instant, wall: Timestamp) -> ConnectionsView {
         let elapsed = self.last.replace(now).map(|last| now.saturating_duration_since(last));
         let mut previous = std::mem::take(&mut self.active);
         let (mut upload_speed, mut download_speed) = (0, 0);
@@ -85,7 +85,7 @@ impl ConnectionsTracker {
     }
 
     /// 内核停止：所有活动连接都已关闭
-    pub fn close_all(&mut self, wall: DateTime<Utc>) -> ConnectionsView {
+    pub fn close_all(&mut self, wall: Timestamp) -> ConnectionsView {
         let active = std::mem::take(&mut self.active);
         self.close(active.into_values().collect(), wall);
         self.last = None;
@@ -101,7 +101,7 @@ impl ConnectionsTracker {
         self.active.is_empty() && self.closed.is_empty() && self.last.is_none()
     }
 
-    fn close(&mut self, mut gone: Vec<Arc<ConnectionEntry>>, wall: DateTime<Utc>) {
+    fn close(&mut self, mut gone: Vec<Arc<ConnectionEntry>>, wall: Timestamp) {
         if gone.is_empty() {
             return;
         }
@@ -153,14 +153,14 @@ impl Feed for ConnectionsFeed {
     }
 
     fn item(&mut self, snapshot: ConnectionsSnapshot, _: &usize, now: Instant) {
-        let view = self.tracker.update(snapshot, now, Utc::now());
+        let view = self.tracker.update(snapshot, now, Timestamp::now());
         self.tx.send_replace(Arc::new(view));
     }
 
     fn reset(&mut self, why: Reset, _: &usize) {
         match why {
             Reset::CoreStopped if self.tracker.is_live() => {
-                let view = self.tracker.close_all(Utc::now());
+                let view = self.tracker.close_all(Timestamp::now());
                 self.tx.send_replace(Arc::new(view));
             }
             Reset::CoreStopped => {}

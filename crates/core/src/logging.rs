@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime};
 use cg_config::fs::with_suffix;
 use cg_config::settings::{LogLevel, LoggingSettings};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::fmt::time::ChronoLocal;
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
@@ -182,6 +183,16 @@ impl Drop for Record<'_> {
     }
 }
 
+/// 本地时间，精确到毫秒
+#[derive(Clone, Copy)]
+struct LocalTime;
+
+impl FormatTime for LocalTime {
+    fn format_time(&self, w: &mut Writer<'_>) -> std::fmt::Result {
+        write!(w, "{}", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f"))
+    }
+}
+
 struct Logger {
     filter: reload::Handle<EnvFilter, Registry>,
     sink: Option<FileSink>,
@@ -201,11 +212,10 @@ pub fn init(logs_dir: &Path, settings: &LoggingSettings) {
         Ok(sink) => (Some(sink), None),
         Err(e) => (None, Some(e)),
     };
-    let timer = ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".into());
     let file = sink.clone().map(|sink| {
-        fmt::layer().with_timer(timer.clone()).with_ansi(false).with_thread_names(true).with_writer(SinkWriter(sink))
+        fmt::layer().with_timer(LocalTime).with_ansi(false).with_thread_names(true).with_writer(SinkWriter(sink))
     });
-    let stderr = fmt::layer().with_timer(timer).with_ansi(io::stderr().is_terminal()).with_writer(io::stderr);
+    let stderr = fmt::layer().with_timer(LocalTime).with_ansi(io::stderr().is_terminal()).with_writer(io::stderr);
     if tracing_subscriber::registry().with(filter).with(file).with(stderr).try_init().is_err() {
         return;
     }

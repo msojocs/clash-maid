@@ -106,7 +106,8 @@ impl ProvidersPanel {
 
         let updated = provider
             .updated_at
-            .map(|at| SharedString::from(t!("profiles.updated_ago", ago = fmt::ago(SystemTime::from(at), now))));
+            .and_then(|at| SystemTime::try_from(at).ok())
+            .map(|at| SharedString::from(t!("profiles.updated_ago", ago = fmt::ago(at, now))));
 
         let name = provider.name.clone();
         let actions = h_flex()

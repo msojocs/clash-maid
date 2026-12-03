@@ -309,7 +309,7 @@ fn load_value<T: Persist>(path: &Path, report: &mut LoadReport) -> T {
 }
 
 fn set_aside_broken(path: &Path, report: &mut LoadReport) {
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S");
     let target = with_suffix(path, &format!(".broken-{stamp}"));
     match fs::rename(path, &target) {
         Ok(()) => report.broken.push(target),

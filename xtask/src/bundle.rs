@@ -614,7 +614,7 @@ fn numeric_version(version: &str) -> String {
 fn source_date_epoch() -> Result<i64> {
     match std::env::var("SOURCE_DATE_EPOCH") {
         Ok(value) => value.trim().parse().context("SOURCE_DATE_EPOCH is not a number"),
-        Err(_) => Ok(chrono::Utc::now().timestamp()),
+        Err(_) => Ok(jiff::Timestamp::now().as_second()),
     }
 }
 

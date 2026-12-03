@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use cg_config::settings::CoreChannel;
 use cg_mihomo::{Connection, Endpoint, MihomoError};
-use chrono::{DateTime, Utc};
 use futures::channel::mpsc as chan;
+use jiff::Timestamp;
 use parking_lot::Mutex;
 
 use super::logs::{BATCH_INTERVAL, BATCH_SIZE, CHANNEL_CAPACITY, MAX_BACKLOG};
@@ -220,7 +220,7 @@ fn conn(id: &str, start: i64, upload: u64, download: u64) -> Connection {
         metadata: Default::default(),
         upload,
         download,
-        start: DateTime::from_timestamp(start, 0).unwrap(),
+        start: Timestamp::from_second(start).unwrap(),
         chains: Vec::new(),
         provider_chains: Vec::new(),
         rule: String::new(),
@@ -239,7 +239,7 @@ fn ids(entries: &[Arc<ConnectionEntry>]) -> Vec<&str> {
 #[test]
 fn tracker_computes_speeds_and_keeps_closed() {
     let t0 = Instant::now();
-    let w0 = Utc::now();
+    let w0 = Timestamp::now();
     let mut tracker = ConnectionsTracker::default();
 
     // 第一份快照没有参照
@@ -249,7 +249,7 @@ fn tracker_computes_speeds_and_keeps_closed() {
     assert_eq!((view.upload_total, view.download_total, view.memory), (50, 100, 7));
 
     let t1 = t0 + Duration::from_secs(2);
-    let w1 = w0 + chrono::Duration::seconds(2);
+    let w1 = w0 + Duration::from_secs(2);
     let view = tracker.update(snapshot(vec![conn("a", 1, 300, 1500), conn("c", 3, 50, 0)]), t1, w1);
     assert_eq!(ids(&view.active), ["c", "a"]);
     let speeds: Vec<_> = view.active.iter().map(|e| (e.upload_speed, e.download_speed)).collect();

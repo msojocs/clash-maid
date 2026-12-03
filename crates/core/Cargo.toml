@@ -18,11 +18,11 @@ arc-swap.workspace = true
 # 代理组图标的 data URI
 base64.workspace = true
 bitflags.workspace = true
-chrono.workspace = true
 # 内核发行包：Linux 为 .gz，Windows 为 .zip（只需要解出单个文件，zip 自己解析）
 flate2.workspace = true
 futures.workspace = true
 hex.workspace = true
+jiff.workspace = true
 parking_lot.workspace = true
 rand.workspace = true
 # 订阅下载：TLS 证书用系统信任库校验（rustls-platform-verifier），可走内核或系统代理

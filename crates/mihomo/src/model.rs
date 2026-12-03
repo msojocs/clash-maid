@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -190,7 +190,7 @@ impl<'de> Deserialize<'de> for ProxyKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DelayHistory {
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     /// 0 表示失败
     pub delay: u32,
 }
@@ -295,7 +295,7 @@ pub struct ProxyProvider {
     #[serde(default, deserialize_with = "empty_as_none")]
     pub expected_status: Option<String>,
     #[serde(default, deserialize_with = "time_or_none")]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
     #[serde(default)]
     pub subscription_info: Option<SubscriptionInfo>,
 }
@@ -320,7 +320,7 @@ pub struct RuleProvider {
     #[serde(default)]
     pub rule_count: u64,
     #[serde(default, deserialize_with = "time_or_none")]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -354,10 +354,10 @@ pub struct RuleExtra {
     pub disabled: bool,
     pub hit_count: u64,
     #[serde(deserialize_with = "time_or_none")]
-    pub hit_at: Option<DateTime<Utc>>,
+    pub hit_at: Option<Timestamp>,
     pub miss_count: u64,
     #[serde(deserialize_with = "time_or_none")]
-    pub miss_at: Option<DateTime<Utc>>,
+    pub miss_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -431,7 +431,7 @@ pub struct Connection {
     pub upload: u64,
     #[serde(default)]
     pub download: u64,
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// 出站链，从最终节点到最外层的组
     #[serde(default, deserialize_with = "null_default")]
     pub chains: Vec<String>,
@@ -473,9 +473,9 @@ pub(crate) fn empty_as_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<St
 }
 
 /// Go 的零值时间（0001-01-01）视为没有
-pub(crate) fn time_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
-    let t = Option::<DateTime<Utc>>::deserialize(d)?;
-    Ok(t.filter(|t| t.timestamp() > 0))
+pub(crate) fn time_or_none<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Timestamp>, D::Error> {
+    let t = Option::<Timestamp>::deserialize(d)?;
+    Ok(t.filter(|t| t.as_second() > 0))
 }
 
 /// mihomo 为兼容旧版本把端口序列化成字符串，这里两种都接受

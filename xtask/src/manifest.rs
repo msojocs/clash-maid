@@ -104,14 +104,13 @@ fn hash(path: &Path) -> Result<(String, u64)> {
 
 /// 设置了 `SOURCE_DATE_EPOCH` 时用它，便于重复生成相同的清单
 fn pub_date() -> Result<String> {
-    let time = match std::env::var("SOURCE_DATE_EPOCH") {
-        Ok(epoch) => {
-            let secs = epoch.trim().parse().context("SOURCE_DATE_EPOCH is not a number")?;
-            chrono::DateTime::from_timestamp(secs, 0).context("SOURCE_DATE_EPOCH is out of range")?
-        }
-        Err(_) => chrono::Utc::now(),
+    let secs = match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(epoch) => epoch.trim().parse().context("SOURCE_DATE_EPOCH is not a number")?,
+        Err(_) => jiff::Timestamp::now().as_second(),
     };
-    Ok(time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    // 整秒，以 Z 结尾
+    let time = jiff::Timestamp::from_second(secs).context("SOURCE_DATE_EPOCH is out of range")?;
+    Ok(time.to_string())
 }
 
 #[cfg(test)]

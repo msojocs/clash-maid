@@ -36,12 +36,12 @@ bitflags = { version = "2", features = ["serde"] }
 # 不需要 Temporal、Math.sumPrecise 等，关掉默认特性能省下 ICU 相关依赖
 boa_engine = { version = "0.22", default-features = false }
 bytes = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 ciborium = "0.2"
 dirs = "6"
 flate2 = "1"
 futures = "0.3"
 hex = "0.4"
+jiff = { version = "1.1", features = ["serde"] }
 libc = "0.2"
 parking_lot = "0.12"
 png = "0.18"
@@ -64,7 +64,7 @@ tokio = { version = "1.54", features = ["full"] }
 tokio-tungstenite = "0.30"
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = { version = "2.5", features = ["serde"] }
 windows-sys = "0.61"
 

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use cg_config::settings::CoreChannel;
 use cg_mihomo::{Connection, Endpoint, TunnelMode};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -121,14 +121,14 @@ fn chain_follows_the_selected_members() {
     assert_eq!(view.chain("Main"), ["Fast"]);
 }
 
-fn history(at: DateTime<Utc>, delay: u32) -> Value {
+fn history(at: Timestamp, delay: u32) -> Value {
     json!([{"time": at, "delay": delay}])
 }
 
 #[test]
 fn delay_map_prefers_the_newer_result() {
-    let now = Utc::now();
-    let hour = chrono::Duration::hours(1);
+    let now = Timestamp::now();
+    let hour = SignedDuration::from_hours(1);
     let url = DEFAULT_TEST_URL;
     let old: Proxy = from_json(json!({
         "name": "Tokyo", "type": "Vmess",
@@ -154,10 +154,10 @@ fn delay_map_prefers_the_newer_result() {
     batch.finish("Tokyo", DelayState::Ms(120));
     let map = store.snapshot();
     assert_eq!(map.get_at(&old, url, now), Some(DelayState::Ms(120)));
-    assert_eq!(map.get_at(&newer, url, now + chrono::Duration::seconds(1)), Some(DelayState::Ms(40)));
+    assert_eq!(map.get_at(&newer, url, now + SignedDuration::from_secs(1)), Some(DelayState::Ms(40)));
     assert_eq!(map.get_at(&old, FAST_URL, now), Some(DelayState::Ms(80)));
     // 30 分钟后本地结果过期
-    let later = now + chrono::Duration::minutes(31);
+    let later = now + SignedDuration::from_mins(31);
     assert_eq!(map.get_at(&blank, url, later), None);
     assert_eq!(map.get_at(&old, url, later), Some(DelayState::Timeout));
 

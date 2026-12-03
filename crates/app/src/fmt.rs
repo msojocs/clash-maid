@@ -3,6 +3,8 @@
 use std::time::{Duration, SystemTime};
 
 use cg_core::proxies::DelayState;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use rust_i18n::t;
 
 const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -79,6 +81,11 @@ pub fn duration(secs: u64) -> String {
         3600..86400 => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
         _ => format!("{}d {}h", secs / 86400, secs % 86400 / 3600),
     }
+}
+
+/// 本地时间，`format` 同 strftime
+pub fn local_time(time: Timestamp, format: &str) -> String {
+    time.to_zoned_datetime(TimeZone::system()).strftime(format).to_string()
 }
 
 /// 订阅到期日，UTC 日期

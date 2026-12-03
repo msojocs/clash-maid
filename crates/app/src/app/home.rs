@@ -10,7 +10,6 @@ use cg_core::ipinfo::IpInfo;
 use cg_core::proxies::{GroupView, ProxyView};
 use cg_core::{AppCore, CoreError};
 use cg_mihomo::Traffic;
-use chrono::Local;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
 
 use crate::models::Live;
@@ -101,7 +100,7 @@ impl HomeModel {
             // 内核每秒推送一次速率，每次推送取一个点
             _sampler: cx.observe(traffic, |this, traffic, cx| {
                 let traffic = *traffic.read(cx).get();
-                let time = Local::now().format("%H:%M:%S").to_string().into();
+                let time = jiff::ZonedDateTime::now().strftime("%H:%M:%S").to_string().into();
                 this.history.push(Sample { time, up: traffic.up, down: traffic.down });
                 cx.notify();
             }),

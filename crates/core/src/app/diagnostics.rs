@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use cg_config::fs::{with_suffix, write_atomic};
 use cg_config::{AppSettings, ClashBase, DnsConfig, Profiles, redact};
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 use serde::Serialize;
 use serde_yaml_ng::{Mapping, Value};
 
@@ -58,7 +58,7 @@ impl AppCore {
         };
         CoreTask::spawn(&inner.rt, async move {
             tokio::task::spawn_blocking(move || {
-                let data = snapshot.zip(Local::now());
+                let data = snapshot.zip(&ZonedDateTime::now());
                 write_atomic(&path, &data, false)
                     .map_err(|e| CoreError::from(e).context(format!("writing {}", path.display())))
             })
@@ -82,9 +82,9 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn zip(&self, now: DateTime<Local>) -> Vec<u8> {
+    fn zip(&self, now: &ZonedDateTime) -> Vec<u8> {
         let scrub = Scrub::new(std::env::home_dir());
-        let mut zip = ZipWriter::new(now.naive_local());
+        let mut zip = ZipWriter::new(now.datetime());
         let add_yaml = |zip: &mut ZipWriter, name: &str, mut value: Value| {
             redact::value(&mut value);
             zip.add(name, scrub.home(yaml(&value)).as_bytes());
@@ -115,7 +115,7 @@ impl Snapshot {
         zip.finish()
     }
 
-    fn info(&self, now: DateTime<Local>) -> Value {
+    fn info(&self, now: &ZonedDateTime) -> Value {
         let mut app: Mapping = self.about.iter().map(|(k, v)| (k.as_str().into(), v.as_str().into())).collect();
         app.insert("data-dir".into(), self.data_dir.display().to_string().into());
         app.insert("portable".into(), self.portable.into());
@@ -154,7 +154,7 @@ impl Snapshot {
             PROXY_ENV.iter().map(|name| (Value::from(*name), env(name))).filter(|(_, v)| !v.is_null()).collect(),
         );
         map([
-            ("generated", now.format("%Y-%m-%d %H:%M:%S %:z").to_string().into()),
+            ("generated", now.strftime(TIME_FORMAT).to_string().into()),
             ("app", Value::Mapping(app)),
             (
                 "system",
@@ -238,8 +238,10 @@ fn yaml(value: &Value) -> String {
     serde_yaml_ng::to_string(value).unwrap_or_else(|e| format!("# cannot serialize: {e}\n"))
 }
 
+const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %:z";
+
 fn time(time: SystemTime) -> String {
-    DateTime::<Local>::from(time).format("%Y-%m-%d %H:%M:%S %:z").to_string()
+    ZonedDateTime::try_from(time).map_or_else(|_| format!("{time:?}"), |t| t.strftime(TIME_FORMAT).to_string())
 }
 
 fn kernel_release() -> Option<String> {
@@ -376,7 +378,7 @@ mod tests {
             dns: Default::default(),
             profiles: Default::default(),
         };
-        let data = snapshot.zip(Local::now());
+        let data = snapshot.zip(&ZonedDateTime::now());
         let entries = crate::zip::tests::read(&data);
         let names: Vec<_> = entries.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(

@@ -2,9 +2,9 @@
 
 use std::io::Write as _;
 
-use chrono::{Datelike, NaiveDateTime, Timelike};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
+use jiff::civil::DateTime;
 
 pub(crate) const EOCD: [u8; 4] = *b"PK\x05\x06";
 pub(crate) const CENTRAL_HEADER: u32 = 0x0201_4b50;
@@ -29,9 +29,10 @@ pub(crate) struct ZipWriter {
 
 impl ZipWriter {
     /// 所有条目的修改时间都是 `time`
-    pub(crate) fn new(time: NaiveDateTime) -> Self {
-        let date = (time.year().clamp(1980, 2107) as u32 - 1980) << 9 | time.month() << 5 | time.day();
-        let clock = time.hour() << 11 | time.minute() << 5 | (time.second() / 2);
+    pub(crate) fn new(time: DateTime) -> Self {
+        let year = (time.year().clamp(1980, 2107) - 1980) as u32;
+        let date = year << 9 | (time.month() as u32) << 5 | time.day() as u32;
+        let clock = (time.hour() as u32) << 11 | (time.minute() as u32) << 5 | (time.second() as u32 / 2);
         Self { out: Vec::new(), central: Vec::new(), entries: 0, stamp: (date, clock) }
     }
 
@@ -127,8 +128,7 @@ pub(crate) mod tests {
 
     #[test]
     fn round_trip() {
-        let time = NaiveDateTime::parse_from_str("2026-12-03 10:20:31", "%Y-%m-%d %H:%M:%S").unwrap();
-        let mut zip = ZipWriter::new(time);
+        let mut zip = ZipWriter::new(jiff::civil::datetime(2026, 12, 3, 10, 20, 31, 0));
         let log = "line\n".repeat(10_000);
         zip.add("info.yaml", b"a: 1\n");
         zip.add("logs/app.log", log.as_bytes());

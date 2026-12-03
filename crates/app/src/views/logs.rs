@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 
 use cg_core::streams::LogEntry;
 use cg_mihomo::LogLevel;
-use chrono::Local;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -21,6 +20,7 @@ use rust_i18n::t;
 use super::common::{empty, not_running};
 use crate::app::logs::LogsModel;
 use crate::app::{self};
+use crate::fmt;
 
 const LEVELS: [LogLevel; 4] = [LogLevel::Debug, LogLevel::Info, LogLevel::Warning, LogLevel::Error];
 /// 单行日志的高度，用来在渲染之前估算滚动范围
@@ -218,7 +218,7 @@ fn render_entry(entry: &LogEntry, cx: &App) -> impl IntoElement {
         LogLevel::Warning => ("WARN", theme.warning),
         LogLevel::Error | LogLevel::Silent => ("ERROR", theme.danger),
     };
-    let time = entry.time.with_timezone(&Local).format("%H:%M:%S").to_string();
+    let time = fmt::local_time(entry.time, "%H:%M:%S");
     h_flex()
         .items_start()
         .gap_3()

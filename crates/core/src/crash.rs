@@ -8,7 +8,7 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 
 use crate::logging::open_append;
 
@@ -34,10 +34,10 @@ fn record(logs_dir: &Path, app: &str, info: &PanicHookInfo) {
     let message = info.payload_as_str().unwrap_or("Box<dyn Any>");
     let location = info.location().map(ToString::to_string).unwrap_or_default();
     let backtrace = Backtrace::force_capture();
-    let now = Local::now();
-    let text = format(app, now, thread.name().unwrap_or("<unnamed>"), &location, message, &backtrace);
+    let now = ZonedDateTime::now();
+    let text = format(app, &now, thread.name().unwrap_or("<unnamed>"), &location, message, &backtrace);
     // 先落盘：进程可能马上结束，app.log 来不及写
-    match save(logs_dir, now, &text) {
+    match save(logs_dir, &now, &text) {
         Ok(path) => tracing::error!(path = %path.display(), "panicked at {location}: {message}"),
         Err(e) => tracing::error!("panicked at {location}: {message} (cannot save the backtrace: {e})"),
     }
@@ -45,20 +45,20 @@ fn record(logs_dir: &Path, app: &str, info: &PanicHookInfo) {
 
 fn format(
     app: &str,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
     thread: &str,
     location: &str,
     message: &str,
     backtrace: &dyn Display,
 ) -> String {
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let time = now.format("%Y-%m-%d %H:%M:%S%.3f %:z");
+    let time = now.strftime("%Y-%m-%d %H:%M:%S%.3f %:z");
     format!("{app} ({os})\ntime: {time}\nthread '{thread}' panicked at {location}:\n{message}\n\n{backtrace}\n\n")
 }
 
 /// 同一秒内的多次 panic 写进同一个文件
-fn save(logs_dir: &Path, now: DateTime<Local>, text: &str) -> io::Result<PathBuf> {
-    let path = logs_dir.join(format!("{PREFIX}{}.log", now.format("%Y%m%d-%H%M%S")));
+fn save(logs_dir: &Path, now: &ZonedDateTime, text: &str) -> io::Result<PathBuf> {
+    let path = logs_dir.join(format!("{PREFIX}{}.log", now.strftime("%Y%m%d-%H%M%S")));
     open_append(&path)?.write_all(text.as_bytes())?;
     Ok(path)
 }
@@ -95,12 +95,13 @@ mod tests {
     #[test]
     fn saves_records() {
         let dir = tempfile::tempdir().unwrap();
-        let now = DateTime::parse_from_rfc3339("2026-12-03T10:20:30.5+08:00").unwrap().with_timezone(&Local);
-        let text = format("clash-master 1.2.3", now, "main", "src/main.rs:1:2", "boom", &"   0: main");
+        let at: jiff::Timestamp = "2026-12-03T10:20:30.5+08:00".parse().unwrap();
+        let now = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+        let text = format("clash-master 1.2.3", &now, "main", "src/main.rs:1:2", "boom", &"   0: main");
         assert!(text.starts_with("clash-master 1.2.3 ("), "{text}");
         assert!(text.contains("\nthread 'main' panicked at src/main.rs:1:2:\nboom\n\n   0: main\n"), "{text}");
-        let path = save(dir.path(), now, "first\n").unwrap();
-        assert_eq!(save(dir.path(), now, "second\n").unwrap(), path);
+        let path = save(dir.path(), &now, "first\n").unwrap();
+        assert_eq!(save(dir.path(), &now, "second\n").unwrap(), path);
         let name = path.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("panic-20261203-") && name.ends_with(".log"), "{name}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond\n");

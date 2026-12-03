@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cg_config::settings::LatencySettings;
 use cg_mihomo::{Delay, DelayHistory, DelayTest, Proxy};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use tokio::sync::watch;
 
 pub const DEFAULT_TEST_URL: &str = "https://cp.cloudflare.com/generate_204";
@@ -40,7 +40,7 @@ impl DelayState {
 #[derive(Clone, Debug)]
 struct Record {
     state: DelayState,
-    at: DateTime<Utc>,
+    at: Timestamp,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,10 +52,10 @@ pub struct DelayMap {
 impl DelayMap {
     /// 显示用的延迟：本地的测试结果和 mihomo 记录的历史（包括组的自动健康检查）中较新的一个
     pub fn get(&self, proxy: &Proxy, url: &str) -> Option<DelayState> {
-        self.get_at(proxy, url, Utc::now())
+        self.get_at(proxy, url, Timestamp::now())
     }
 
-    pub(super) fn get_at(&self, proxy: &Proxy, url: &str, now: DateTime<Utc>) -> Option<DelayState> {
+    pub(super) fn get_at(&self, proxy: &Proxy, url: &str, now: Timestamp) -> Option<DelayState> {
         let local = self.by_url.get(url).and_then(|m| m.get(&proxy.name)).filter(|r| !expired(r, now));
         if let Some(r) = local
             && r.state == DelayState::Testing
@@ -75,7 +75,7 @@ impl DelayMap {
         self.by_url.get(url).and_then(|m| m.get(name)).is_some_and(|r| r.state == DelayState::Testing)
     }
 
-    fn set(&mut self, url: &str, name: &str, state: DelayState, at: DateTime<Utc>) {
+    fn set(&mut self, url: &str, name: &str, state: DelayState, at: Timestamp) {
         let names = self.by_url.entry(url.to_owned()).or_default();
         names.insert(name.to_owned(), Record { state, at });
     }
@@ -89,8 +89,8 @@ impl DelayMap {
 }
 
 /// 测试中的记录不过期，由发起测试的一方负责清理
-fn expired(r: &Record, now: DateTime<Utc>) -> bool {
-    r.state != DelayState::Testing && (now - r.at).to_std().is_ok_and(|age| age >= DELAY_TTL)
+fn expired(r: &Record, now: Timestamp) -> bool {
+    r.state != DelayState::Testing && Duration::try_from(now.duration_since(r.at)).is_ok_and(|age| age >= DELAY_TTL)
 }
 
 /// 测试结果的发布者。可以 clone，共享同一份结果。
@@ -114,7 +114,7 @@ impl DelayStore {
     }
 
     pub(super) fn begin<'a>(&self, url: &str, names: impl IntoIterator<Item = &'a str>) -> TestBatch {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let names: Vec<String> = names.into_iter().map(str::to_owned).collect();
         self.tx.send_modify(|map| {
             map.retain(|r| !expired(r, now));
@@ -143,7 +143,7 @@ impl TestBatch {
     }
 
     pub(super) fn finish_all<'a>(&self, results: impl IntoIterator<Item = (&'a str, DelayState)>) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         self.store.tx.send_modify(|map| {
             for (name, state) in results {
                 map.set(&self.url, name, state, now);

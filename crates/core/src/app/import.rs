@@ -185,7 +185,7 @@ fn can_bind(port: u16) -> bool {
 
 /// 把导入会改动的文件复制到 `backups/cvr-import-<时间>/`
 fn backup(paths: &AppPaths) -> io::Result<PathBuf> {
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S");
     let base = paths.backups_dir().join(format!("cvr-import-{stamp}"));
     let dir = (0..)
         .map(|n| if n == 0 { base.clone() } else { with_suffix(&base, &format!("-{n}")) })

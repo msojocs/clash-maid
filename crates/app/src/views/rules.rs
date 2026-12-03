@@ -90,7 +90,7 @@ impl Col {
             Col::Proxy => rule.proxy.clone(),
             Col::Hits => extra.map(|e| e.hit_count.to_string()).unwrap_or_default(),
             Col::LastHit => {
-                extra.and_then(|e| e.hit_at).map(|at| fmt::ago(SystemTime::from(at), now)).unwrap_or_default()
+                extra.and_then(|e| SystemTime::try_from(e.hit_at?).ok()).map(|at| fmt::ago(at, now)).unwrap_or_default()
             }
             Col::Enabled => String::new(),
         }
@@ -322,7 +322,8 @@ impl RulesPage {
         .join(" · ");
         let updated = provider
             .updated_at
-            .map(|at| SharedString::from(t!("profiles.updated_ago", ago = fmt::ago(SystemTime::from(at), now))));
+            .and_then(|at| SystemTime::try_from(at).ok())
+            .map(|at| SharedString::from(t!("profiles.updated_ago", ago = fmt::ago(at, now))));
 
         let name = provider.name.clone();
         let model = self.model.clone();

@@ -17,13 +17,13 @@ cg-platform.workspace = true
 
 anyhow.workspace = true
 async-channel.workspace = true
-chrono.workspace = true
 # 诊断包默认存到下载目录
 dirs.workspace = true
 futures.workspace = true
 global-hotkey = "0.10"
 # 与 gpui 使用的版本一致：X11 的窗口图标需要 `RgbaImage`
 image = { version = "0.25", default-features = false }
+jiff.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true

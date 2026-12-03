@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use cg_core::streams::ConnectionEntry;
 use cg_mihomo::ConnMetadata;
-use chrono::{DateTime, Local, Utc};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;
@@ -21,6 +20,7 @@ use gpui_kit::{
     Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
     div, px,
 };
+use jiff::Timestamp;
 use rust_i18n::t;
 
 use super::common::{empty, not_running};
@@ -162,7 +162,7 @@ impl Col {
         }
     }
 
-    fn text(self, entry: &ConnectionEntry, now: DateTime<Utc>) -> String {
+    fn text(self, entry: &ConnectionEntry, now: Timestamp) -> String {
         let c = &entry.connection;
         let m = &c.metadata;
         match self {
@@ -176,7 +176,7 @@ impl Col {
             Col::Download => fmt::bytes(c.download),
             Col::Upload => fmt::bytes(c.upload),
             Col::Duration => fmt::duration(connections::duration(entry, now)),
-            Col::ClosedAt => entry.closed_at.map(|t| local_time(t, "%H:%M:%S")).unwrap_or_default(),
+            Col::ClosedAt => entry.closed_at.map(|t| fmt::local_time(t, "%H:%M:%S")).unwrap_or_default(),
             Col::Source => addr(&m.source_ip, m.source_port),
             Col::Destination => m.destination_ip.clone(),
             Col::Close => String::new(),
@@ -200,10 +200,6 @@ fn chains(chains: &[String]) -> String {
 
 fn rule(rule: &str, payload: &str) -> String {
     if payload.is_empty() { rule.to_owned() } else { format!("{rule},{payload}") }
-}
-
-fn local_time(time: DateTime<Utc>, format: &str) -> String {
-    time.with_timezone(&Local).format(format).to_string()
 }
 
 struct ConnectionsTable {
@@ -305,14 +301,14 @@ impl TableDelegate for ConnectionsTable {
                     })
                     .into_any_element()
             }
-            col => div().w_full().truncate().child(col.text(&entry, Utc::now())).into_any_element(),
+            col => div().w_full().truncate().child(col.text(&entry, Timestamp::now())).into_any_element(),
         }
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, cx: &App) -> Option<SharedString> {
         let entry = self.entry(row_ix, cx)?;
         let col = *self.cols().get(col_ix)?;
-        (col != Col::Close).then(|| col.text(&entry, Utc::now()).into())
+        (col != Col::Close).then(|| col.text(&entry, Timestamp::now()).into())
     }
 }
 
@@ -574,7 +570,7 @@ impl Render for ConnectionDetail {
         let entry = &self.entry;
         let c = &entry.connection;
         let m = &c.metadata;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let closed = entry.closed_at.is_some();
         let theme = cx.theme();
 
@@ -610,9 +606,9 @@ impl Render for ConnectionDetail {
             ("detail.dscp", if m.dscp == 0 { String::new() } else { m.dscp.to_string() }),
             ("detail.traffic", traffic),
             ("detail.speed", speed.unwrap_or_default()),
-            ("detail.start", local_time(c.start, "%Y-%m-%d %H:%M:%S")),
+            ("detail.start", fmt::local_time(c.start, "%Y-%m-%d %H:%M:%S")),
             ("col.duration", fmt::duration(connections::duration(entry, now))),
-            ("col.closed_at", entry.closed_at.map(|t| local_time(t, "%Y-%m-%d %H:%M:%S")).unwrap_or_default()),
+            ("col.closed_at", entry.closed_at.map(|t| fmt::local_time(t, "%Y-%m-%d %H:%M:%S")).unwrap_or_default()),
             ("detail.id", c.id.clone()),
         ];
         let list = items

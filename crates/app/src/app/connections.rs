@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use cg_core::AppCore;
 use cg_core::streams::{ConnectionEntry, ConnectionsView};
-use chrono::{DateTime, Utc};
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+use jiff::Timestamp;
 
 use super::columns::TableColumns;
 
@@ -162,15 +162,15 @@ impl ConnectionsModel {
             Tab::Active => &self.view.active[..],
             Tab::Closed => &self.view.closed[..],
         };
-        self.rows = arrange(entries, &self.query, self.sort, Utc::now());
+        self.rows = arrange(entries, &self.query, self.sort, Timestamp::now());
         cx.notify();
     }
 }
 
 /// 已经持续的秒数；关闭的连接算到关闭为止
-pub fn duration(entry: &ConnectionEntry, now: DateTime<Utc>) -> u64 {
+pub fn duration(entry: &ConnectionEntry, now: Timestamp) -> u64 {
     let end = entry.closed_at.unwrap_or(now);
-    u64::try_from((end - entry.connection.start).num_seconds()).unwrap_or(0)
+    u64::try_from(end.duration_since(entry.connection.start).as_secs()).unwrap_or(0)
 }
 
 /// 按搜索词（不区分大小写）筛选，再排序。没有排序或者相等时保持原来的顺序，即新的在前
@@ -178,7 +178,7 @@ pub fn arrange(
     entries: &[Arc<ConnectionEntry>],
     query: &str,
     sort: Option<Sort>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Vec<Arc<ConnectionEntry>> {
     let query = query.trim().to_lowercase();
     let mut rows: Vec<_> = entries.iter().filter(|e| query.is_empty() || matches(e, &query)).cloned().collect();
@@ -200,7 +200,7 @@ fn matches(entry: &ConnectionEntry, query: &str) -> bool {
         .any(|field| field.to_lowercase().contains(query))
 }
 
-fn compare(a: &ConnectionEntry, b: &ConnectionEntry, key: SortKey, now: DateTime<Utc>) -> Ordering {
+fn compare(a: &ConnectionEntry, b: &ConnectionEntry, key: SortKey, now: Timestamp) -> Ordering {
     let (x, y) = (&a.connection, &b.connection);
     match key {
         SortKey::Host => x.metadata.target().cmp(y.metadata.target()),
@@ -219,12 +219,11 @@ fn compare(a: &ConnectionEntry, b: &ConnectionEntry, key: SortKey, now: DateTime
 #[cfg(test)]
 mod tests {
     use cg_mihomo::{ConnMetadata, Connection};
-    use chrono::TimeZone as _;
 
     use super::*;
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        Utc.timestamp_opt(1_800_000_000 + secs, 0).unwrap()
+    fn at(secs: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + secs).unwrap()
     }
 
     fn entry(id: &str, host: &str, process: &str, download: u64, start: i64) -> Arc<ConnectionEntry> {

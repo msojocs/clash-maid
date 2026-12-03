@@ -95,8 +95,8 @@ pub fn parse_manifest(body: &[u8], channel: UpdateChannel, current: &str, releas
     let pub_date = manifest
         .pub_date
         .as_deref()
-        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d.trim()).ok())
-        .and_then(|d| u64::try_from(d.timestamp()).ok());
+        .and_then(|d| d.trim().parse::<jiff::Timestamp>().ok())
+        .and_then(|d| u64::try_from(d.as_second()).ok());
     Ok(AppUpdate {
         channel,
         current: current.to_owned(),

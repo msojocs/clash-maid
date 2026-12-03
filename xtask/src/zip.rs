@@ -3,9 +3,10 @@
 use std::io::Write as _;
 
 use anyhow::{Result, ensure};
-use chrono::{DateTime, Datelike, Timelike};
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 /// DOS 时间只能表示 1980 年以后
 const DOS_EPOCH: i64 = 315_532_800;
@@ -80,9 +81,10 @@ pub fn zip(entries: &[(String, Option<Vec<u8>>)], mtime: i64) -> Result<Vec<u8>>
 
 /// (时间, 日期)；早于 1980 年的按 1980-01-01 00:00 写
 fn dos_time(unix: i64) -> (u16, u16) {
-    let Some(t) = DateTime::from_timestamp(unix.max(DOS_EPOCH), 0) else {
+    let Ok(t) = Timestamp::from_second(unix.max(DOS_EPOCH)) else {
         return (0, (1 << 5) | 1);
     };
+    let t = t.to_zoned_datetime(TimeZone::UTC);
     let year = u16::try_from(t.year() - 1980).unwrap_or(0).min(127);
     let date = (year << 9) | ((t.month() as u16) << 5) | t.day() as u16;
     let time = ((t.hour() as u16) << 11) | ((t.minute() as u16) << 5) | (t.second() as u16 / 2);

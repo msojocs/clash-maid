@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use cg_mihomo::{LogLevel, LogMessage};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::time::Instant;
@@ -21,7 +21,7 @@ pub(super) const MAX_BACKLOG: usize = 5000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogEntry {
     /// 收到的时间
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub level: LogLevel,
     pub payload: String,
 }
@@ -76,7 +76,7 @@ impl Feed for LogsFeed {
     }
 
     fn item(&mut self, message: LogMessage, sinks: &Vec<LogSink>, now: Instant) {
-        self.batch.push(LogEntry { time: Utc::now(), level: message.level, payload: message.payload });
+        self.batch.push(LogEntry { time: Timestamp::now(), level: message.level, payload: message.payload });
         if self.batch.len() >= BATCH_SIZE {
             self.flush(sinks, now);
         } else {
