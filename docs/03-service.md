@@ -217,10 +217,10 @@ sequenceDiagram
 **Windows**
 
 - 应用内安装：`ShellExecuteExW` 以 `runas` 提权运行安装目录中的 `clash-master-service.exe install ...`，然后等待进程结束并读取退出码。
-- 使用 NSIS/Inno 安装包按“所有用户”安装时，安装器里可以勾选“安装 TUN 服务”，执行同一条命令。
+- 安装程序目前只按当前用户安装，不提供“安装 TUN 服务”选项（[07-platform.md](07-platform.md#101-产物)）。
 - `install` 先停止已有的服务（运行中的二进制和内核不能替换），把自己复制到 `%ProgramFiles%\clash-master-service\`，创建或更新服务配置，再启动并等待进入运行状态。中途失败时尝试启动原来的服务。
 - `install` 同时为受保护目录中的内核添加入站防火墙规则（名为 `clash-master-service-core`，stable 和 alpha 的两个文件各一条，路径固定，升级内核不用改）。服务在会话 0 中运行，Windows 不会为它弹出防火墙提示，没有这条规则时，开启 `allow-lan` 后局域网的入站连接会被直接拦截（[07-platform.md](07-platform.md#3-tun-的平台事项)）。`uninstall` 时删除这些规则。
-- 卸载程序先执行 `clash-master-service uninstall`：停止并删除服务、防火墙规则、状态目录和程序目录。从程序目录里的那份二进制执行时，它删不掉自己，会提示在退出后手动删除。
+- `uninstall` 停止并删除服务、防火墙规则、状态目录和程序目录。从程序目录里的那份二进制执行时，它删不掉自己，会提示在退出后手动删除，所以应用的卸载程序询问用户后，提权执行安装目录中的那份（静默卸载时不执行，[07-platform.md](07-platform.md#102-windows)）。
 
 **Linux**
 

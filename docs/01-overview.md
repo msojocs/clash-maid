@@ -11,7 +11,7 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 本项目的目标是**用纯 Rust 原生 UI 重新实现一个同等功能的 mihomo 客户端**：
 
 1. **UI**：Rust + [GPUI Kit](https://gpui-kit.com)（原 gpui-component），GPU 渲染，不用 WebView。
-2. **平台**：Windows 10+（x64，后续加 arm64）、Linux（x64/arm64，X11 与 Wayland）。macOS 暂不支持。
+2. **平台**：Windows 10 1903+（x64，后续加 arm64）、Linux（x64/arm64，X11 与 Wayland）。macOS 暂不支持。
 3. **内核**：mihomo（Clash.Meta）。内核以独立进程运行，客户端只负责编排它。
 4. **兼容**：订阅、扩展配置（Merge）、扩展脚本（Script）、规则/节点/代理组增强项的格式与 CVR 兼容，并提供从 CVR 一键迁移。
 
@@ -146,7 +146,7 @@ clash-master/
 │   ├── service/                # [bin] clash-master-service
 │   └── service-ipc/            # cg-service-ipc：协议类型 + 客户端
 ├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC、第三方许可证清单
-├── packaging/                  # NSIS/Inno 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
+├── packaging/                  # NSIS 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
 ├── xtask/                      # cargo xtask：golden、licenses、fetch-core、bundle、release-manifest
 └── docs/
 ```

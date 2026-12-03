@@ -71,7 +71,7 @@ tests/golden/<case>/
 - **基准**：用 criterion 测增强管道（5 万条规则的订阅）、ProxyView 聚合（5000 个节点）、连接差分（2000 条连接）。CI 中性能下降超过 20% 时给出警告。
 - **UI 性能**：每次发布前用模拟内核按 [06-ui.md](06-ui.md#9-性能目标与手段) 的指标测一遍。
 - **手工测试矩阵**（发布前）：
-  - Windows 10 22H2、Windows 11 最新版；100% / 150% / 200% 缩放；多显示器。
+  - Windows 10 22H2、Windows 11 最新版；100% / 150% / 200% 缩放；多显示器；安装、升级、卸载，任务栏固定的图标与窗口归为一组（快捷方式的 AUMID）。
   - Ubuntu 22.04 与 24.04 GNOME（X11、Wayland）；Fedora KDE（Wayland）；Debian 12 Xfce；Arch + Hyprland。
   - 中文输入法；托盘；开机自启；注销与关机时系统代理是否被恢复；睡眠唤醒后的流与系统代理。
 
@@ -88,12 +88,12 @@ tests/golden/<case>/
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 Linux 的 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、依赖方向检查、Windows 安装包、alpha 和 fuzz 尚未实现。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、依赖方向检查、alpha 和 fuzz 尚未实现。
 
 **发布步骤**
 
 1. 修改 `Cargo.toml` 中的版本，在 metainfo 中加上该版本的 `<release>`（`bundle` 会检查），提交后推送 `v<version>` tag。
-2. `release.yml` 检查 tag 与版本一致，在 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到草稿发布；版本号带 `-` 的标记为预发布。
+2. `release.yml` 检查 tag 与版本一致，在 Linux 的 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，在 Windows 上生成 x64 的安装程序和便携版 zip，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传到草稿发布；版本号带 `-` 的标记为预发布。
 3. 在网页上检查产物、编辑发布说明，然后发布。
 4. 发布触发 `manifest` job：下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。
 
@@ -120,5 +120,5 @@ tests/golden/<case>/
 3. **默认 User-Agent**：`clash-master/v{版本} (mihomo; clash.meta)` 是否会被只认白名单 UA 的机场拒绝？是否应该默认使用 `clash-verge/v2.x`？需要在 Beta 期间收集反馈（[05-profiles.md](05-profiles.md#41-请求)）。
 4. **Windows 数据目录**：目前与 CVR 一样放在漫游的 `%APPDATA%` 下。但 `cores/`（内核约 30 MB）和 `logs/` 放在漫游配置文件中并不合适，在域环境中会拖慢登录。考虑把这两个目录移到 `%LOCALAPPDATA%`（[04-config.md](04-config.md#1-数据目录)）。
 5. **软件源**：是否提供 APT / RPM 仓库（例如 OBS、Copr），让 deb / rpm 用户可以通过系统更新升级。
-6. **最低系统版本**：Windows 10 从哪个版本开始支持；Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。
+6. **最低系统版本**：Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。Windows 已定为 Windows 10 1903（[07-platform.md](07-platform.md#102-windows)）。
 7. **无界面模式**：`cg-core` 不依赖 UI，可以做一个服务器上用的命令行版本。是否有这个需求，是否放进路线图。
