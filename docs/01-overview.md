@@ -147,22 +147,24 @@ clash-master/
 │   └── service-ipc/            # cg-service-ipc：协议类型 + 客户端
 ├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC、第三方许可证清单
 ├── packaging/                  # NSIS 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
-├── xtask/                      # cargo xtask：golden、licenses、fetch-core、bundle、release-manifest
+├── xtask/                      # cargo xtask：golden、licenses、deps、fetch-core、bundle、release-manifest
 └── docs/
 ```
 
-依赖方向是严格的。在 CI 里用 `cargo deny` 加一个自定义脚本检查：
+依赖方向是严格的，CI 用 `cargo xtask deps` 检查（允许的依赖列在 `xtask/src/deps.rs` 中）：
 
 ```text
 app ──▶ core ──▶ config
   │       ├────▶ mihomo
   │       ├────▶ platform
   │       └────▶ service-ipc ◀── service
+  ├──▶ config、mihomo、platform（直接使用它们的类型）
   └──▶ gpui-kit（只有 app 依赖）
 ```
 
 - `service` 不依赖 `core`、`config`，以保持特权二进制小而可审计。
 - `mihomo`、`config` 不依赖 tokio 运行时以外的任何平台代码，可以跑纯单元测试。
+- 除 `app` 以外，任何成员的依赖树（不含 dev 依赖）中都不能出现 GPUI。
 
 ## 7. 并发与数据流模型
 

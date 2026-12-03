@@ -79,7 +79,7 @@ tests/golden/<case>/
 
 | Job | Runner | 内容 |
 | --- | --- | --- |
-| lint | ubuntu-22.04、windows-latest | `cargo fmt --check`；`cargo clippy --workspace --all-targets -D warnings`（两个平台都跑，因为有大量 `cfg` 代码）；`cargo deny check`（许可证白名单只包含与 GPL-3.0 兼容的许可证，例如 MIT、BSD、Apache-2.0、MPL-2.0、LGPL、GPL-3.0，拒绝 GPL-2.0-only 等不兼容的许可证；安全公告；重复依赖）；`cargo xtask licenses --check`（第三方许可证清单是否最新）；crate 依赖方向检查脚本（[01-overview.md](01-overview.md#6-工程结构)） |
+| lint | ubuntu-22.04、windows-latest | `cargo fmt --check`；`cargo clippy --workspace --all-targets -D warnings`（两个平台都跑，因为有大量 `cfg` 代码）；`cargo deny check`（许可证白名单只包含与 GPL-3.0 兼容的许可证，例如 MIT、BSD、Apache-2.0、MPL-2.0、LGPL、GPL-3.0，拒绝 GPL-2.0-only 等不兼容的许可证；安全公告；重复依赖）；`cargo xtask licenses --check`（第三方许可证清单是否最新）；`cargo xtask deps`（crate 之间的依赖方向，[01-overview.md](01-overview.md#6-工程结构)） |
 | test | ubuntu-22.04、windows-latest | 单元测试、黄金样本、集成测试（真实内核、模拟订阅服务器、特权服务） |
 | build | `x86_64-pc-windows-msvc`（windows-latest）；`x86_64-unknown-linux-gnu`（ubuntu-22.04 容器）；`aarch64-unknown-linux-gnu`（ubuntu-22.04-arm） | release 构建，产物上传为 artifact |
 | release | 推送 tag 时触发 | `cargo xtask bundle` 生成全部格式 → 计算 sha256 → `cargo xtask release-manifest` 生成并签名 `latest.json` → 上传到 GitHub Release |
@@ -88,7 +88,7 @@ tests/golden/<case>/
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、依赖方向检查、alpha 和 fuzz 尚未实现。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。cargo deny、alpha 和 fuzz 尚未实现。
 
 **发布步骤**
 

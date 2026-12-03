@@ -38,6 +38,10 @@ jobs:
       - name: Third-party licenses
         if: runner.os == 'Linux'
         run: cargo xtask licenses --check
+      # 不按平台过滤，一次检查各平台的依赖
+      - name: Dependency direction
+        if: runner.os == 'Linux'
+        run: cargo xtask deps
 
   test:
     name: test (${{ matrix.os }})

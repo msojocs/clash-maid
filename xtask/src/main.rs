@@ -6,6 +6,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 mod bundle;
+mod deps;
 mod fetch;
 mod licenses;
 mod manifest;
@@ -16,6 +17,7 @@ const USAGE: &str = "usage: cargo xtask <command>
 commands:
   golden [--bless]   run the enhance pipeline golden tests; --bless rewrites the expected files
   licenses [--check] write assets/THIRD-PARTY-LICENSES.txt; --check fails if it is out of date
+  deps               check that the workspace crates depend on each other only in the allowed direction
   fetch-core [--target <triple>] [--out <dir>] [--no-alpha]
                      download the bundled mihomo: stable as pinned in packaging/mihomo.json, and the
                      latest alpha; both are checked against their sha256
@@ -40,6 +42,7 @@ fn main() -> Result<()> {
         ["golden", "--bless"] => golden(true),
         ["licenses"] => licenses::run(false),
         ["licenses", "--check"] => licenses::run(true),
+        ["deps"] => deps::run(),
         ["fetch-core", "--update"] => fetch::update_pins(),
         ["fetch-core", rest @ ..] => {
             let mut options = fetch::CoreOptions { target: None, out: None, alpha: true };
