@@ -93,7 +93,7 @@ ProfileService 负责订阅的增删改查，接口一律返回 `CoreTask`：
 
 ### 4.1 请求
 
-- **客户端**：每种代理策略各一个 `reqwest::Client`（rustls），按需创建。开启 gzip/brotli 解压，最多跟随 10 次重定向，超时取 `option.timeout_seconds`（默认 20 秒）。
+- **客户端**：每种代理策略各一个 `reqwest::Client`（rustls），按需创建。开启 gzip/brotli 解压，最多跟随 10 次重定向，超时取 `option.timeout_seconds`（默认 20 秒）；连接 15 秒没有建立就换下一种策略，不等到整个请求超时。
 - **User-Agent**：
   - 默认值为 `clash-master/v{版本} (mihomo; clash.meta)`。常见的机场面板通过 UA 中的 `clash`、`meta`、`mihomo` 等关键字决定返回什么格式，这个默认值能命中“Clash Meta”格式。
   - 也可以在设置中修改全局默认 UA，或者在单个订阅上覆盖。UI 提供几个常用预设，包括 `clash-verge/v2.x`，供只认 CVR UA 的服务使用。

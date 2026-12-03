@@ -17,6 +17,8 @@ use crate::runtime::RuntimeConfig;
 use crate::runtime::service::listen_host;
 
 const MAX_REDIRECTS: usize = 10;
+/// 连不上（比如直连被丢包）时不等到整个请求超时，早点换下一种策略
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Strategy {
@@ -150,9 +152,19 @@ impl Downloader {
 
     /// 下载二进制内容（内核发行包），正文超过 `limit` 字节时失败
     pub async fn download_bytes(&self, req: &Request<'_>, limit: usize, progress: Progress<'_>) -> Result<Vec<u8>> {
+        self.download_bytes_via(req, limit, progress).await.map(|(body, _)| body)
+    }
+
+    /// 同 [`Self::download_bytes`]，另外返回成功的策略
+    pub async fn download_bytes_via(
+        &self,
+        req: &Request<'_>,
+        limit: usize,
+        progress: Progress<'_>,
+    ) -> Result<(Vec<u8>, Strategy)> {
         let (_, body, strategy) = self.get(req, limit, progress).await?;
         tracing::info!(url = %subscription::mask_url(req.url), %strategy, bytes = body.len(), "file downloaded");
-        Ok(body)
+        Ok((body, strategy))
     }
 
     /// 按策略依次尝试，返回响应头、正文和成功的策略
@@ -208,6 +220,7 @@ impl Downloader {
         crate::ensure_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+            .connect_timeout(CONNECT_TIMEOUT)
             .tls_danger_accept_invalid_certs(req.accept_invalid_certs);
         builder = match (strategy, &proxy) {
             // 不读取环境变量中的代理
