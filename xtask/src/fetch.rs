@@ -3,6 +3,8 @@
 //! 稳定版内核按 [`PINS`] 记录的版本和 sha256 下载，`--update` 把记录改为上游最新的稳定版。Alpha 版在上游原地覆盖，
 //! 无法固定，只检查压缩包自带的 CRC。
 //! 不使用 GitHub API（未登录时每小时只能请求 60 次）。下载的文件缓存在 `target/downloads/`。
+//!
+//! 打 AppImage 用的 type2 runtime 也在这里下载，同样按记录的 sha256 校验。
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,6 +22,10 @@ const SOURCE: &str = "https://raw.githubusercontent.com/MetaCubeX/mihomo";
 const ALPHA_TAG: &str = "Prerelease-Alpha";
 /// 相对仓库根目录
 const PINS: &str = "packaging/mihomo.json";
+/// AppImage 的 runtime：版本、各架构的 sha256 和许可证的 sha256
+const RUNTIME_PINS: &str = "packaging/linux/appimage-runtime.json";
+const RUNTIME_RELEASES: &str = "https://github.com/AppImage/type2-runtime/releases";
+const RUNTIME_SOURCE: &str = "https://raw.githubusercontent.com/AppImage/type2-runtime";
 /// mihomo 的构建名；x86-64 内置 v2（docs/02-core.md §1.2）
 const BUILDS: [(&str, &str, &str); 4] = [
     ("linux", "x86_64", "linux-amd64-v2"),
@@ -35,6 +41,21 @@ struct Pins {
     packages: BTreeMap<String, String>,
     /// 这个版本源码中的 LICENSE，随内核一起打包
     license: String,
+}
+
+#[derive(Deserialize)]
+struct RuntimePins {
+    version: String,
+    /// 架构 → runtime 的 sha256
+    runtimes: BTreeMap<String, String>,
+    license: String,
+}
+
+/// 静态链接的 type2 runtime，不依赖宿主的 libfuse2（docs/07-platform.md §10.3）
+pub struct AppImageRuntime {
+    pub runtime: Vec<u8>,
+    /// 其中也列出了静态链接进去的库
+    pub license: Vec<u8>,
 }
 
 pub struct CoreOptions {
@@ -102,6 +123,19 @@ pub fn update_pins() -> Result<()> {
     fs::write(root.join(PINS), text).with_context(|| format!("writing {PINS}"))?;
     println!("pinned mihomo {version} in {PINS}");
     Ok(())
+}
+
+pub fn appimage_runtime(root: &Path, arch: &str) -> Result<AppImageRuntime> {
+    let pins: RuntimePins =
+        serde_json::from_slice(&fs::read(root.join(RUNTIME_PINS)).with_context(|| format!("reading {RUNTIME_PINS}"))?)
+            .with_context(|| format!("parsing {RUNTIME_PINS}"))?;
+    let version = &pins.version;
+    let sha256 = pins.runtimes.get(arch).with_context(|| format!("{RUNTIME_PINS} has no runtime for {arch}"))?;
+    let url = format!("{RUNTIME_RELEASES}/download/{version}/runtime-{arch}");
+    let runtime = download(root, &url, &format!("appimage-runtime-{version}-{arch}"), Some(sha256))?;
+    let url = format!("{RUNTIME_SOURCE}/{version}/LICENSE");
+    let license = download(root, &url, &format!("appimage-runtime-{version}-LICENSE"), Some(&pins.license))?;
+    Ok(AppImageRuntime { runtime, license })
 }
 
 /// `fetch-core` 默认的输出目录

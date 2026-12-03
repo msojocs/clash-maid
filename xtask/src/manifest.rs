@@ -53,6 +53,7 @@ fn artifacts(version: &str) -> Vec<(String, String)> {
         .into_iter()
         .flat_map(|(arch, deb_arch)| {
             [
+                (format!("linux-{arch}-appimage"), crate::bundle::appimage_name(version, arch)),
                 (format!("linux-{arch}-deb"), format!("clash-master_{deb}_{deb_arch}.deb")),
                 (format!("linux-{arch}-tar"), format!("clash-master_{version}_linux-{arch}.tar.gz")),
             ]
@@ -116,6 +117,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("clash-master_0.2.0~alpha.1_amd64.deb"), "deb").unwrap();
         fs::write(dir.join("clash-master_0.2.0-alpha.1_linux-aarch64.tar.gz"), "tar!").unwrap();
+        fs::write(dir.join("clash-master_0.2.0-alpha.1_x86_64.AppImage"), "image").unwrap();
         // 其他版本的不算
         fs::write(dir.join("clash-master_0.1.0_amd64.deb"), "old").unwrap();
 
@@ -126,11 +128,14 @@ mod tests {
         assert_eq!(m["notes"], "## 新功能");
         assert_eq!(m["service_protocol"], cg_service_ipc::PROTOCOL_VERSION);
         let artifacts = m["artifacts"].as_object().unwrap();
-        assert_eq!(artifacts.keys().collect::<Vec<_>>(), ["linux-x86_64-deb", "linux-aarch64-tar"]);
+        let keys = ["linux-x86_64-appimage", "linux-x86_64-deb", "linux-aarch64-tar"];
+        assert_eq!(artifacts.keys().collect::<Vec<_>>(), keys);
         let deb = &artifacts["linux-x86_64-deb"];
         let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master_0.2.0.alpha.1_amd64.deb");
         assert_eq!(deb["url"], url);
         assert_eq!(deb["sha256"], hex::encode(Sha256::digest(b"deb")));
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-master_0.2.0-alpha.1_x86_64.AppImage");
+        assert_eq!(artifacts["linux-x86_64-appimage"]["url"], url);
         assert_eq!((deb["size"].as_u64(), artifacts["linux-aarch64-tar"]["size"].as_u64()), (Some(3), Some(4)));
 
         assert_eq!(channel("0.2.0"), "stable");

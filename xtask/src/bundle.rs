@@ -1,7 +1,7 @@
-//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|tar`。
+//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|tar|appimage`。
 //!
 //! 以 release 构建主程序和服务，和内置内核、许可证一起放进 `target/bundle-work/` 下的目录，
-//! 再交给 `dpkg-deb` 或 `tar`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
+//! 再交给 `dpkg-deb`、`tar` 或 `mksquashfs`。内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
 
 use std::fs;
 use std::io::Write as _;
@@ -36,6 +36,7 @@ const DEB_DESCRIPTION: &str = "Proxy client for the mihomo core
 pub enum Format {
     Deb,
     Tar,
+    AppImage,
 }
 
 impl Format {
@@ -43,7 +44,8 @@ impl Format {
         Ok(match s {
             "deb" => Self::Deb,
             "tar" => Self::Tar,
-            _ => bail!("unsupported format {s}; supported: deb, tar"),
+            "appimage" => Self::AppImage,
+            _ => bail!("unsupported format {s}; supported: deb, tar, appimage"),
         })
     }
 
@@ -51,6 +53,7 @@ impl Format {
         match self {
             Self::Deb => "deb",
             Self::Tar => "tar",
+            Self::AppImage => "appimage",
         }
     }
 }
@@ -85,6 +88,7 @@ pub fn bundle(options: Options) -> Result<()> {
     let file = match options.format {
         Format::Deb => deb(&root, &inputs, arch, &work, &out)?,
         Format::Tar => tar(&root, &inputs, arch, &work, &out)?,
+        Format::AppImage => appimage(&root, &inputs, arch, &work, &out)?,
     };
     println!("{}", file.display());
     Ok(())
@@ -161,6 +165,17 @@ impl Tree {
         set_mode(&path, mode)
     }
 
+    #[cfg(unix)]
+    fn link(&self, path: &str, target: &str) -> Result<()> {
+        let path = self.parent_of(path)?;
+        std::os::unix::fs::symlink(target, &path).with_context(|| format!("linking {}", path.display()))
+    }
+
+    #[cfg(not(unix))]
+    fn link(&self, path: &str, _: &str) -> Result<()> {
+        bail!("cannot create the symbolic link {path} on this system")
+    }
+
     fn parent_of(&self, path: &str) -> Result<PathBuf> {
         let path = self.root.join(path);
         let dir = path.parent().context("no parent directory")?;
@@ -226,14 +241,7 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
         _ => bail!("no Debian architecture for {arch}"),
     };
     let linux = root.join(LINUX);
-    let metainfo_path = linux.join(format!("{APP_ID}.metainfo.xml"));
-    let metainfo =
-        fs::read_to_string(&metainfo_path).with_context(|| format!("reading {}", metainfo_path.display()))?;
-    ensure!(
-        metainfo.contains(&format!("<release version=\"{VERSION}\"")),
-        "{} has no <release> for {VERSION}",
-        metainfo_path.display()
-    );
+    let metainfo = metainfo(&linux)?;
 
     // dpkg-shlibdeps 要在有 debian/control 的目录里运行，包的内容按惯例放在 debian/<包名>/
     let tree = Tree { root: work.join("debian/clash-master") };
@@ -244,14 +252,8 @@ fn deb(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     install_files(&tree, PACKAGE_INSTALL_DIR, inputs, InstallKind::Deb)?;
     let service = format!("/{PACKAGE_INSTALL_DIR}/clash-master-service");
     tree.put("usr/lib/systemd/system/clash-master-service.service", unit(root, &service)?, 0o644)?;
-    tree.copy(&format!("usr/share/applications/{APP_ID}.desktop"), &linux.join(format!("{APP_ID}.desktop")), 0o644)?;
-    tree.put(&format!("usr/share/metainfo/{APP_ID}.metainfo.xml"), &metainfo, 0o644)?;
+    desktop_files(&tree, &linux, &metainfo)?;
     tree.copy(&format!("usr/share/polkit-1/actions/{APP_ID}.policy"), &linux.join(format!("{APP_ID}.policy")), 0o644)?;
-    for size in ICON_SIZES {
-        let path = format!("usr/share/icons/hicolor/{size}x{size}/apps/{APP_ID}.png");
-        tree.put(&path, icon::png(icon::APP_COLOR, size), 0o644)?;
-    }
-    tree.put(&format!("usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg"), icon::svg(icon::APP_COLOR), 0o644)?;
     tree.copy("usr/share/doc/clash-master/copyright", &linux.join("deb/copyright"), 0o644)?;
     let licenses = fs::read(root.join(crate::licenses::OUTPUT)).context("reading the third-party licenses")?;
     tree.put("usr/share/doc/clash-master/THIRD-PARTY-LICENSES.txt.gz", gzip(&licenses)?, 0o644)?;
@@ -321,6 +323,74 @@ fn tar(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     ensure!(tar.success() && gzip.context("failed to run gzip")?.success(), "creating {} failed", file.display());
     fs::rename(&part, &file).with_context(|| format!("writing {}", file.display()))?;
     Ok(file)
+}
+
+/// 解压后的目录（AppDir）与软件包的布局相同，根目录另有入口 `AppRun`、桌面文件和图标；
+/// 用 mksquashfs 打包后接在 type2 runtime 后面。polkit 策略要装进系统目录才有用，不放进去
+fn appimage(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let runtime = crate::fetch::appimage_runtime(root, arch)?;
+    let linux = root.join(LINUX);
+    let metainfo = metainfo(&linux)?;
+    let tree = Tree { root: work.join("AppDir") };
+    tree.copy("usr/bin/clash-master", &inputs.app, 0o755)?;
+    install_files(&tree, PACKAGE_INSTALL_DIR, inputs, InstallKind::AppImage)?;
+    desktop_files(&tree, &linux, &metainfo)?;
+    let doc = "usr/share/doc/clash-master";
+    tree.copy(&format!("{doc}/LICENSE"), &root.join("LICENSE"), 0o644)?;
+    tree.copy(&format!("{doc}/LICENSE.mihomo"), &inputs.core_license, 0o644)?;
+    tree.put(&format!("{doc}/LICENSE.appimage-runtime"), &runtime.license, 0o644)?;
+    tree.copy(&format!("{doc}/THIRD-PARTY-LICENSES.txt"), &root.join(crate::licenses::OUTPUT), 0o644)?;
+    tree.copy(&format!("{doc}/NOTICE"), &root.join(NOTICE), 0o644)?;
+    tree.link("AppRun", "usr/bin/clash-master")?;
+    tree.copy(&format!("{APP_ID}.desktop"), &linux.join(format!("{APP_ID}.desktop")), 0o644)?;
+    tree.put(&format!("{APP_ID}.png"), icon::png(icon::APP_COLOR, 256), 0o644)?;
+    tree.link(".DirIcon", &format!("{APP_ID}.png"))?;
+    tree.fix_dirs()?;
+
+    // runtime 内置的 squashfuse 支持 zstd；SOURCE_DATE_EPOCH 由 mksquashfs 自己读取
+    let squashfs = work.join("AppDir.squashfs");
+    let status = Command::new("mksquashfs")
+        .arg(&tree.root)
+        .arg(&squashfs)
+        .args(["-noappend", "-all-root", "-no-xattrs", "-comp", "zstd", "-b", "1048576", "-no-progress"])
+        .status()
+        .context("failed to run mksquashfs; it is in squashfs-tools")?;
+    ensure!(status.success(), "mksquashfs failed");
+    let file = out.join(appimage_name(VERSION, arch));
+    let part = file.with_extension("part");
+    let mut image = runtime.runtime;
+    image.extend(fs::read(&squashfs).with_context(|| format!("reading {}", squashfs.display()))?);
+    fs::write(&part, image).with_context(|| format!("writing {}", part.display()))?;
+    set_mode(&part, 0o755)?;
+    fs::rename(&part, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(file)
+}
+
+pub fn appimage_name(version: &str, arch: &str) -> String {
+    format!("clash-master_{version}_{arch}.AppImage")
+}
+
+/// AppStream 元数据，必须写了本版本的 `<release>`
+fn metainfo(linux: &Path) -> Result<String> {
+    let path = linux.join(format!("{APP_ID}.metainfo.xml"));
+    let metainfo = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    ensure!(
+        metainfo.contains(&format!("<release version=\"{VERSION}\"")),
+        "{} has no <release> for {VERSION}",
+        path.display()
+    );
+    Ok(metainfo)
+}
+
+/// 桌面文件、AppStream 元数据和 hicolor 图标
+fn desktop_files(tree: &Tree, linux: &Path, metainfo: &str) -> Result<()> {
+    tree.copy(&format!("usr/share/applications/{APP_ID}.desktop"), &linux.join(format!("{APP_ID}.desktop")), 0o644)?;
+    tree.put(&format!("usr/share/metainfo/{APP_ID}.metainfo.xml"), metainfo, 0o644)?;
+    for size in ICON_SIZES {
+        let path = format!("usr/share/icons/hicolor/{size}x{size}/apps/{APP_ID}.png");
+        tree.put(&path, icon::png(icon::APP_COLOR, size), 0o644)?;
+    }
+    tree.put(&format!("usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg"), icon::svg(icon::APP_COLOR), 0o644)
 }
 
 /// 由模板生成软件包自带的 unit
