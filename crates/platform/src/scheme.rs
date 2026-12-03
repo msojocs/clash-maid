@@ -79,7 +79,7 @@ mod windows {
 }
 
 #[cfg(unix)]
-pub use self::linux::{desktop_entry, integrate, owner, register, remove_integration};
+pub use self::linux::{Integration, desktop_entry, integrate, integration, owner, register, remove_integration};
 
 #[cfg(unix)]
 mod linux {
@@ -87,7 +87,16 @@ mod linux {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::{APP_ID, APP_NAME, cmd, desktop};
+    use crate::{APP_ID, APP_NAME, cmd, desktop, icon};
+
+    /// 用户目录里本应用的桌面文件
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Integration {
+        None,
+        Current,
+        /// 指向别的位置，比如 AppImage 被移动了
+        Stale,
+    }
 
     fn mime(scheme: &str) -> String {
         format!("x-scheme-handler/{scheme}")
@@ -95,6 +104,10 @@ mod linux {
 
     fn entry_name() -> String {
         format!("{APP_ID}.desktop")
+    }
+
+    fn icon_path(data: &Path) -> PathBuf {
+        data.join("icons/hicolor/256x256/apps").join(format!("{APP_ID}.png"))
     }
 
     fn user_data_dir() -> io::Result<PathBuf> {
@@ -127,35 +140,46 @@ mod linux {
             .find(|path| path.is_file())
     }
 
-    /// “集成到桌面”（AppImage、tar 包）：把桌面文件和图标写到用户目录。`icon` 是 256×256 的 PNG。
-    pub fn integrate(launcher: &Path, icon: &[u8]) -> io::Result<()> {
+    pub fn integration(launcher: &Path) -> Integration {
+        let Ok(data) = user_data_dir() else { return Integration::None };
+        match fs::read_to_string(data.join("applications").join(entry_name())) {
+            Ok(text) if text == entry_text(launcher) => Integration::Current,
+            Ok(_) => Integration::Stale,
+            Err(_) => Integration::None,
+        }
+    }
+
+    /// “集成到桌面”（AppImage、tar 包）：把桌面文件和图标写到用户目录
+    pub fn integrate(launcher: &Path) -> io::Result<()> {
         let data = user_data_dir()?;
-        let icon_path = data.join("icons/hicolor/256x256/apps").join(format!("{APP_ID}.png"));
+        let icon_path = icon_path(&data);
         if let Some(dir) = icon_path.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&icon_path, icon)?;
+        fs::write(&icon_path, icon::png(icon::APP_COLOR, 256))?;
         let applications = data.join("applications");
         desktop::write_file(&applications.join(entry_name()), &entry_text(launcher))?;
-        // 只是刷新缓存，失败了 xdg-mime 也能找到文件
-        if let Err(e) = cmd::run("update-desktop-database", &[&applications]) {
-            tracing::debug!("cannot update the desktop database: {e}");
-        }
+        update_database(&applications);
         Ok(())
     }
 
     pub fn remove_integration() -> io::Result<()> {
         let data = user_data_dir()?;
-        for path in [
-            data.join("applications").join(entry_name()),
-            data.join("icons/hicolor/256x256/apps").join(format!("{APP_ID}.png")),
-        ] {
+        for path in [data.join("applications").join(entry_name()), icon_path(&data)] {
             match fs::remove_file(&path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => {}
             }
         }
+        update_database(&data.join("applications"));
         Ok(())
+    }
+
+    /// 只是刷新缓存，失败了 xdg-mime 也能找到文件
+    fn update_database(applications: &Path) {
+        if let Err(e) = cmd::run("update-desktop-database", &[applications]) {
+            tracing::debug!("cannot update the desktop database: {e}");
+        }
     }
 
     /// `StartupWMClass` 必须与窗口的 app_id 一致，任务栏才能把窗口和图标对应起来

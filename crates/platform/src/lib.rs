@@ -6,6 +6,7 @@ mod cmd;
 #[cfg(unix)]
 mod desktop;
 pub mod elevation;
+pub mod icon;
 #[cfg(windows)]
 pub mod identity;
 pub mod install;

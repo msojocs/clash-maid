@@ -45,6 +45,7 @@ hex = "0.4"
 http = "1"
 libc = "0.2"
 parking_lot = "0.12"
+png = "0.18"
 rand = "0.9"
 regex = "1"
 # 只放公共特性；TLS、socks、gzip 等由需要的 crate 自己追加（cg-mihomo 只走本地 socket，不需要 TLS）

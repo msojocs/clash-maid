@@ -652,7 +652,8 @@ fn handle_url(link: &str, cx: &mut App) {
     import_url(url, name, cx).detach();
 }
 
-/// 安装包没有登记 URL scheme 时由应用自己登记；开发构建不登记
+/// 安装包没有登记 URL scheme 时由应用自己登记；开发构建不登记。Linux 上的 AppImage 和 tar 包要先在设置页
+/// 集成到桌面，程序换了位置时更新桌面文件
 fn register_scheme(cx: &mut App) {
     let install = &cx.global::<AppGlobal>().install;
     if install.kind == cg_platform::install::InstallKind::Unknown || install.kind.is_packaged() {
@@ -660,6 +661,20 @@ fn register_scheme(cx: &mut App) {
     }
     let launcher = install.launcher.clone();
     core(cx).rt().spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        {
+            use cg_platform::scheme::{self, Integration};
+            match scheme::integration(&launcher) {
+                Integration::None => return,
+                Integration::Current => {}
+                Integration::Stale => {
+                    if let Err(e) = scheme::integrate(&launcher) {
+                        tracing::warn!("cannot update the desktop entry: {e}");
+                        return;
+                    }
+                }
+            }
+        }
         if let Err(e) = cg_platform::scheme::ensure_registered(&launcher) {
             tracing::warn!("cannot register the URL schemes: {e}");
         }

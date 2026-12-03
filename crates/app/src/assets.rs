@@ -53,6 +53,8 @@ gpui_kit::assets::icon_assets!(
         Scale,
         FileArchive,
         Waypoints,
+        MonitorDown,
+        MonitorX,
     ]
 );
 

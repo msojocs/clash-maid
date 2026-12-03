@@ -3,7 +3,7 @@
 //! 设置组件按位置保存输入框的状态，所以每组的条目固定不变，不可用的条目用 `disabled` 表示。
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cg_config::base::LINUX_ONLY_PORTS;
@@ -149,6 +149,10 @@ pub struct SettingsPage {
     geo: Option<Task<()>>,
     /// 本机的局域网地址和读取的时间，允许局域网连接时才读取
     lan: Option<(Instant, Vec<Ipv4Addr>)>,
+    /// AppImage 和 tar 包是否已集成到桌面；其他安装方式为 `None`
+    desktop: Option<bool>,
+    /// 正在集成到桌面或者移除
+    desktop_task: Option<Task<()>>,
     /// 设置组件的状态，用来知道显示的是哪一页
     state: Entity<SettingsState>,
     /// 强调色的取色器
@@ -209,7 +213,17 @@ impl SettingsPage {
             }),
         ];
         cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
-        Self { geo: None, lan: None, state, accent, ui_font, mono_font, _subscriptions: subscriptions }
+        Self {
+            geo: None,
+            lan: None,
+            desktop: desktop_integrated(cx),
+            desktop_task: None,
+            state,
+            accent,
+            ui_font,
+            mono_font,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// 设置在别处改了（恢复主题的颜色、重置设置、导入）时更新取色器和字体选择框
@@ -267,13 +281,75 @@ impl SettingsPage {
         }));
         cx.notify();
     }
+
+    fn toggle_desktop(&mut self, cx: &mut Context<Self>) {
+        let Some(integrated) = self.desktop else { return };
+        if self.desktop_task.is_some() {
+            return;
+        }
+        let launcher = cx.global::<app::AppGlobal>().install.launcher.clone();
+        let task = CoreTask::spawn(app::core(cx).rt(), async move {
+            let result = tokio::task::spawn_blocking(move || set_desktop_integration(!integrated, &launcher))
+                .await
+                .map_err(|e| CoreError::internal(e.to_string()))?;
+            result.map_err(|e| {
+                CoreError::with_source(ErrorKind::Io, format!("cannot change the desktop integration: {e}"), e)
+            })
+        });
+        self.desktop_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.desktop_task = None;
+                // 集成后登记 URL scheme 失败时桌面文件已经写好了，以实际状态为准
+                this.desktop = desktop_integrated(cx);
+                cx.notify();
+                match result {
+                    Ok(()) if integrated => notify::success(t!("settings.general.desktop_removed"), cx),
+                    Ok(()) => notify::success(t!("settings.general.desktop_added"), cx),
+                    Err(e) => notify::core_error(&e, cx),
+                }
+            });
+        }));
+        cx.notify();
+    }
+}
+
+/// AppImage 和 tar 包由用户选择是否集成到桌面，软件包自带桌面文件
+fn desktop_integrated(cx: &App) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        use cg_platform::install::InstallKind;
+        use cg_platform::scheme::{self, Integration};
+        let install = &cx.global::<app::AppGlobal>().install;
+        if matches!(install.kind, InstallKind::AppImage | InstallKind::Tar) {
+            return Some(scheme::integration(&install.launcher) != Integration::None);
+        }
+    }
+    let _ = cx;
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn set_desktop_integration(enable: bool, launcher: &Path) -> std::io::Result<()> {
+    use cg_platform::scheme;
+    if !enable {
+        return scheme::remove_integration();
+    }
+    scheme::integrate(launcher)?;
+    scheme::ensure_registered(launcher)
+}
+
+/// 只有 Linux 有这一项
+#[cfg(not(target_os = "linux"))]
+fn set_desktop_integration(_: bool, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lan = self.lan_addresses(cx);
         Settings::new("settings").state(&self.state).pages([
-            general_page(),
+            general_page(self.desktop, cx),
             sysproxy_page(cx),
             network_page(&lan),
             tun_page(cx),
@@ -288,7 +364,7 @@ impl Render for SettingsPage {
     }
 }
 
-fn general_page() -> SettingPage {
+fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> SettingPage {
     let mut languages = vec![(SharedString::default(), SharedString::from(t!("settings.general.language_system")))];
     languages.extend(i18n::LANGUAGES.iter().map(|(code, name)| (SharedString::from(*code), SharedString::from(*name))));
     let language = SettingField::dropdown(
@@ -308,7 +384,7 @@ fn general_page() -> SettingPage {
             }
         },
     );
-    SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)).group(
+    let page = SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)).group(
         SettingGroup::new().items([
             SettingItem::new(t!("settings.general.language").into_owned(), language),
             SettingItem::new(
@@ -332,7 +408,40 @@ fn general_page() -> SettingPage {
             )
             .description(t!("settings.general.env_type_desc").into_owned()),
         ]),
+    );
+    // 安装方式在运行期间不变，这一组要么一直有、要么一直没有
+    match desktop {
+        Some(integrated) => page.group(desktop_group(integrated, cx)),
+        None => page,
+    }
+}
+
+fn desktop_group(integrated: bool, cx: &mut Context<SettingsPage>) -> SettingGroup {
+    let page = cx.entity().downgrade();
+    let (icon, label, description) = if integrated {
+        (Lucide::MonitorX, "settings.general.desktop_remove", "settings.general.desktop_integrated")
+    } else {
+        (Lucide::MonitorDown, "settings.general.desktop_add", "settings.general.desktop_desc")
+    };
+    let field = SettingField::render(move |_, _, cx| {
+        let busy = page.upgrade().is_some_and(|p| p.read(cx).desktop_task.is_some());
+        let page = page.clone();
+        Button::new("desktop-integration")
+            .small()
+            .outline()
+            .icon(Icon::from(icon))
+            .label(SharedString::from(t!(label)))
+            .loading(busy)
+            .disabled(busy)
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |this, cx| this.toggle_desktop(cx));
+            })
+    });
+    SettingGroup::new().title(t!("settings.general.group_desktop").into_owned()).items([SettingItem::new(
+        t!("settings.general.desktop").into_owned(),
+        field,
     )
+    .description(t!(description).into_owned())])
 }
 
 fn page_value(page: Page) -> SharedString {

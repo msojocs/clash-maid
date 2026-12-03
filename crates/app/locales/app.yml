@@ -1428,6 +1428,30 @@ settings:
     env_type_desc:
       en: The shell syntax used by "Copy proxy env"
       zh-CN: “复制终端代理命令”使用的命令格式
+    group_desktop:
+      en: Desktop
+      zh-CN: 桌面
+    desktop:
+      en: Desktop integration
+      zh-CN: 集成到桌面
+    desktop_desc:
+      en: Add the app to the application menu and open subscription links with it
+      zh-CN: 加入应用菜单，并用它打开导入订阅的链接
+    desktop_integrated:
+      en: The app is in the application menu
+      zh-CN: 应用已在应用菜单中
+    desktop_add:
+      en: Integrate
+      zh-CN: 集成
+    desktop_remove:
+      en: Remove
+      zh-CN: 移除
+    desktop_added:
+      en: Added to the application menu
+      zh-CN: 已加入应用菜单
+    desktop_removed:
+      en: Removed from the application menu
+      zh-CN: 已从应用菜单移除
   sysproxy:
     title:
       en: System Proxy
