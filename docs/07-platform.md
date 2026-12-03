@@ -576,6 +576,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。
+- **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-master.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Master”），由 `crates/app/build.rs` 用 `cg_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
 - 开始菜单快捷方式设置 `System.AppUserModel.ID = APP_ID`（§7.1）。
 - 安装和卸载之前先执行 `clash-master.exe --quit` 并等待进程退出。卸载时还要：卸载 TUN 服务（需要提权）、删除 `Run` 键、URL scheme 和 AUMID 注册表项；数据目录是否删除由用户选择，默认保留。
 - 不做 Authenticode 代码签名。因此首次运行安装包时，SmartScreen 会提示“Windows 已保护你的电脑”，需要点“更多信息 → 仍要运行”；安装服务时，UAC 对话框中的发布者显示为“未知”。发布说明和安装文档中写明这两处提示，发布页同时列出每个产物的 sha256。

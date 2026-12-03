@@ -39,5 +39,10 @@ ksni = "0.3.8"
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.27", default-features = false }
 
+# 构建依赖按宿主平台选择，交叉编译到 Windows 时也要用到，所以不加平台条件
+[build-dependencies]
+embed-resource = "3.0"
+png.workspace = true
+
 [lints]
 workspace = true
