@@ -42,8 +42,14 @@ pub fn is_active(cx: &mut App) -> bool {
 /// 打开主窗口，已经打开时提到前面
 pub fn show(cx: &mut App) {
     if let Some(handle) = handle(cx) {
-        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
-            cx.activate(true);
+        // 在窗口自己的事件中调用时窗口正在更新，update 会失败，误以为窗口已经关闭就会再打开一个：
+        // 按窗口列表判断它是否还在，更新结束后再提到前面
+        if cx.windows().contains(&handle) {
+            cx.defer(move |cx| {
+                if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+                    cx.activate(true);
+                }
+            });
             return;
         }
         cx.global_mut::<AppGlobal>().window = None;
