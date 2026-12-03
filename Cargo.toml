@@ -16,7 +16,7 @@ default-members = ["crates/app"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/msojocs/clash-gpui"
+repository = "https://github.com/msojocs/clash-master"
 rust-version = "1.100"
 
 [workspace.dependencies]

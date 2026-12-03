@@ -1,4 +1,4 @@
-//! 经服务运行内核。设置 `CG_TEST_SERVICE=<clash-gpui-service 路径>` 和 `CG_TEST_MIHOMO=<mihomo 路径>` 时运行，
+//! 经服务运行内核。设置 `CG_TEST_SERVICE=<clash-master-service 路径>` 和 `CG_TEST_MIHOMO=<mihomo 路径>` 时运行，
 //! 否则跳过。
 //!
 //! 服务以普通权限运行在临时目录里（`--root`），不安装到系统，也不提权；配置不开入站端口，也不开 TUN。

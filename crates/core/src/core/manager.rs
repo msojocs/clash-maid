@@ -48,7 +48,7 @@ const MAINTENANCE_GRACE: Duration = Duration::from_secs(5);
 pub enum RunMode {
     /// 普通权限子进程，由本应用直接管理
     Sidecar,
-    /// 由 clash-gpui-service 代为启动
+    /// 由 clash-master-service 代为启动
     Service,
 }
 

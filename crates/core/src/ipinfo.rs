@@ -65,7 +65,7 @@ pub(crate) const SERVICES: &[Service] = &[
 /// 每个服务的超时
 const TIMEOUT: Duration = Duration::from_secs(8);
 
-const AGENT: &str = concat!("clash-gpui/", env!("CARGO_PKG_VERSION"));
+const AGENT: &str = concat!("clash-master/", env!("CARGO_PKG_VERSION"));
 
 /// 都失败时返回 `Network`，详情里是每个服务的错误
 pub(crate) async fn lookup(client: &reqwest::Client, services: &[Service]) -> Result<IpInfo> {

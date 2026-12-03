@@ -9,7 +9,7 @@ use super::{core, notify};
 
 /// 设置页的入口：选择保存位置，默认在下载目录
 pub fn export(window: &mut Window, cx: &mut App) {
-    let name = format!("clash-gpui-diagnostics-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let name = format!("clash-master-diagnostics-{}.zip", chrono::Local::now().format("%Y%m%d-%H%M%S"));
     let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
     let picked = cx.prompt_for_new_path(&dir, Some(&name));
     let about = about(window);

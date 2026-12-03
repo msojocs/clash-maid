@@ -222,7 +222,7 @@ fn render(root: &Path, crates: &BTreeMap<(String, String), Crate>) -> Result<Str
     let mut out = String::new();
     out.push_str("Third-party licenses\n====================\n\n");
     let intro = format!(
-        "Clash GPUI is licensed under GPL-3.0-only. Its builds for {} include the {} Rust crates listed below. \
+        "Clash Master is licensed under GPL-3.0-only. Its builds for {} include the {} Rust crates listed below. \
          Their licenses are reproduced after the list; files with the same text are shown once.",
         TARGETS.join(", "),
         crates.len()

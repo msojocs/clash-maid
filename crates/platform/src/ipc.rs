@@ -10,20 +10,20 @@ use sha2::{Digest, Sha256};
 /// `sun_path` 是 108 字节，含结尾的 0
 const MAX_SOCKET_PATH: usize = 107;
 
-/// `<runtime_dir>/<file>`；路径太长时退到 `/tmp/clash-gpui-<uid>-<数据目录哈希>/<file>`
+/// `<runtime_dir>/<file>`；路径太长时退到 `/tmp/clash-master-<uid>-<数据目录哈希>/<file>`
 pub fn socket_path(runtime_dir: &Path, data_dir: &Path, uid: u32, file: &str) -> PathBuf {
     let preferred = runtime_dir.join(file);
     if preferred.as_os_str().len() <= MAX_SOCKET_PATH {
         return preferred;
     }
     let hash = short_hash(&[data_dir.as_os_str().as_encoded_bytes()]);
-    PathBuf::from(format!("/tmp/clash-gpui-{uid}-{hash}")).join(file)
+    PathBuf::from(format!("/tmp/clash-master-{uid}-{hash}")).join(file)
 }
 
-/// `\\.\pipe\clash-gpui-<kind>-<hash>`：同一用户的不同数据目录（开发版、便携版）使用不同的管道
+/// `\\.\pipe\clash-master-<kind>-<hash>`：同一用户的不同数据目录（开发版、便携版）使用不同的管道
 pub fn pipe_name(kind: &str, sid: &str, data_dir: &Path) -> String {
     let hash = short_hash(&[sid.as_bytes(), &[0], data_dir.as_os_str().as_encoded_bytes()]);
-    format!(r"\\.\pipe\clash-gpui-{kind}-{hash}")
+    format!(r"\\.\pipe\clash-master-{kind}-{hash}")
 }
 
 /// 只允许指定用户和 SYSTEM 访问，不继承父对象的 ACE
@@ -131,13 +131,13 @@ mod tests {
 
     #[test]
     fn socket_path_fallback() {
-        let short = socket_path(Path::new("/run/user/1000/clash-gpui"), Path::new("/d"), 1000, "mihomo.sock");
-        assert_eq!(short, Path::new("/run/user/1000/clash-gpui/mihomo.sock"));
+        let short = socket_path(Path::new("/run/user/1000/clash-master"), Path::new("/d"), 1000, "mihomo.sock");
+        assert_eq!(short, Path::new("/run/user/1000/clash-master/mihomo.sock"));
 
         let long_dir = format!("/home/{}/data/run", "x".repeat(100));
         let a = socket_path(Path::new(&long_dir), Path::new("/home/a"), 1000, "mihomo.sock");
         let b = socket_path(Path::new(&long_dir), Path::new("/home/b"), 1000, "mihomo.sock");
-        assert!(a.to_string_lossy().starts_with("/tmp/clash-gpui-1000-"), "{}", a.display());
+        assert!(a.to_string_lossy().starts_with("/tmp/clash-master-1000-"), "{}", a.display());
         assert_ne!(a, b);
         assert!(a.as_os_str().len() <= MAX_SOCKET_PATH);
         // 同一数据目录的不同 socket 在同一个目录里
@@ -147,10 +147,10 @@ mod tests {
 
     #[test]
     fn pipe_names() {
-        let data = Path::new(r"C:\Users\a\AppData\Roaming\clash-gpui");
+        let data = Path::new(r"C:\Users\a\AppData\Roaming\clash-master");
         let a = pipe_name("mihomo", "S-1-5-21-1", data);
-        assert!(a.starts_with(r"\\.\pipe\clash-gpui-mihomo-"));
-        assert_eq!(a.len(), r"\\.\pipe\clash-gpui-mihomo-".len() + 8);
+        assert!(a.starts_with(r"\\.\pipe\clash-master-mihomo-"));
+        assert_eq!(a.len(), r"\\.\pipe\clash-master-mihomo-".len() + 8);
         assert_ne!(a, pipe_name("mihomo", "S-1-5-21-2", data));
         assert_eq!(owner_only_sddl("S-1-5-21-1"), "D:PAI(A;;GA;;;S-1-5-21-1)(A;;GA;;;SY)");
     }

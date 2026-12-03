@@ -1,7 +1,7 @@
 Third-party licenses
 ====================
 
-Clash GPUI is licensed under GPL-3.0-only. Its builds for x86_64-pc-windows-msvc,
+Clash Master is licensed under GPL-3.0-only. Its builds for x86_64-pc-windows-msvc,
 x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu include the 725 Rust crates listed below. Their
 licenses are reproduced after the list; files with the same text are shown once.
 

@@ -96,8 +96,8 @@ mod tests {
     fn saves_records() {
         let dir = tempfile::tempdir().unwrap();
         let now = DateTime::parse_from_rfc3339("2026-12-03T10:20:30.5+08:00").unwrap().with_timezone(&Local);
-        let text = format("clash-gpui 1.2.3", now, "main", "src/main.rs:1:2", "boom", &"   0: main");
-        assert!(text.starts_with("clash-gpui 1.2.3 ("), "{text}");
+        let text = format("clash-master 1.2.3", now, "main", "src/main.rs:1:2", "boom", &"   0: main");
+        assert!(text.starts_with("clash-master 1.2.3 ("), "{text}");
         assert!(text.contains("\nthread 'main' panicked at src/main.rs:1:2:\nboom\n\n   0: main\n"), "{text}");
         let path = save(dir.path(), now, "first\n").unwrap();
         assert_eq!(save(dir.path(), now, "second\n").unwrap(), path);

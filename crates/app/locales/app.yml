@@ -250,9 +250,9 @@ service:
     zh-CN: 安装服务
   install_desc:
     en: >-
-      TUN mode runs the core with elevated rights. This installs the clash-gpui-service system service, which only
+      TUN mode runs the core with elevated rights. This installs the clash-master-service system service, which only
       starts and stops the core and only runs the core registered during installation.
-    zh-CN: TUN 模式需要以特权运行内核。将安装系统服务 clash-gpui-service，它只负责启动和停止内核，并且只运行安装时登记过的内核。
+    zh-CN: TUN 模式需要以特权运行内核。将安装系统服务 clash-master-service，它只负责启动和停止内核，并且只运行安装时登记过的内核。
   update_title:
     en: Update the service
     zh-CN: 更新服务
@@ -2405,8 +2405,8 @@ notify:
 
 crash:
   title:
-    en: Clash GPUI ran into an error last time
-    zh-CN: Clash GPUI 上次运行时出错了
+    en: Clash Master ran into an error last time
+    zh-CN: Clash Master 上次运行时出错了
   body:
     en: "Details were saved to %{file} in the logs folder. Attach the exported diagnostics to a bug report to help find the cause."
     zh-CN: "详细信息已保存到日志目录中的 %{file}。把导出的诊断信息附在问题报告中，可以帮助找到原因。"

@@ -10,7 +10,7 @@ pub struct Args {
     /// Action 名的 kebab-case 形式，例如 `toggle-system-proxy`
     pub action: Option<String>,
     pub quit: bool,
-    /// clash:// 或 clash-gpui:// 链接
+    /// clash:// 或 clash-master:// 链接
     pub url: Option<String>,
     /// 由旧进程拉起：抢锁失败时重试，而不是转发给旧实例
     pub relaunch: bool,
@@ -24,7 +24,7 @@ pub enum Parsed {
 }
 
 pub const USAGE: &str = "\
-Usage: clash-gpui [OPTIONS] [URL]
+Usage: clash-master [OPTIONS] [URL]
 
 Options:
   --silent          start without opening the main window
@@ -120,7 +120,7 @@ mod tests {
             show: true,
             action: Some("toggle-tun".into()),
             quit: true,
-            url: Some("clash-gpui://x".into()),
+            url: Some("clash-master://x".into()),
             ..Args::default()
         };
         assert_eq!(run(&args.to_argv().iter().map(String::as_str).collect::<Vec<_>>()).unwrap(), args);

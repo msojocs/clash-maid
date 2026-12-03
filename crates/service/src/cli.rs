@@ -7,7 +7,7 @@ use cg_service_ipc::CoreChannel;
 use crate::users::UserId;
 
 pub const USAGE: &str = "\
-usage: clash-gpui-service <command> [options]
+usage: clash-master-service <command> [options]
 
 commands:
   run                         run the service (started by the service manager)

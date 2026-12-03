@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.msojocs.clash_gpui</id>
+  <id>io.github.msojocs.clash_master</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
 
-  <name>Clash GPUI</name>
+  <name>Clash Master</name>
   <summary>Proxy client for the mihomo core</summary>
   <summary xml:lang="zh-CN">mihomo 内核的代理客户端</summary>
   <description>
     <p>
-      Clash GPUI is a desktop client for the mihomo proxy core. It runs the core for you and puts its
+      Clash Master is a desktop client for the mihomo proxy core. It runs the core for you and puts its
       profiles, proxies and connections in a native window and the system tray.
     </p>
-    <p xml:lang="zh-CN">Clash GPUI 是 mihomo 代理内核的桌面客户端。它负责运行内核，并在原生窗口和系统托盘中管理配置、节点和连接。</p>
+    <p xml:lang="zh-CN">Clash Master 是 mihomo 代理内核的桌面客户端。它负责运行内核，并在原生窗口和系统托盘中管理配置、节点和连接。</p>
     <ul>
       <li>Import subscriptions and keep them up to date, and adjust them with merge files and scripts</li>
       <li xml:lang="zh-CN">导入并自动更新订阅，用合并文件和脚本调整配置</li>
@@ -23,10 +23,10 @@
     </ul>
   </description>
 
-  <launchable type="desktop-id">io.github.msojocs.clash_gpui.desktop</launchable>
-  <url type="homepage">https://github.com/msojocs/clash-gpui</url>
-  <url type="bugtracker">https://github.com/msojocs/clash-gpui/issues</url>
-  <url type="vcs-browser">https://github.com/msojocs/clash-gpui</url>
+  <launchable type="desktop-id">io.github.msojocs.clash_master.desktop</launchable>
+  <url type="homepage">https://github.com/msojocs/clash-master</url>
+  <url type="bugtracker">https://github.com/msojocs/clash-master/issues</url>
+  <url type="vcs-browser">https://github.com/msojocs/clash-master</url>
   <developer id="io.github.msojocs">
     <name>msojocs</name>
   </developer>
@@ -41,7 +41,7 @@
     <keyword>tun</keyword>
   </keywords>
   <provides>
-    <binary>clash-gpui</binary>
+    <binary>clash-master</binary>
   </provides>
   <supports>
     <control>pointing</control>

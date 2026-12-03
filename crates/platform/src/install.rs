@@ -89,13 +89,13 @@ impl Install {
     }
 }
 
-/// Linux 软件包（以及 AppImage 内部）的布局是 `<prefix>/bin/clash-gpui` 加 `<prefix>/lib/clash-gpui/`；
+/// Linux 软件包（以及 AppImage 内部）的布局是 `<prefix>/bin/clash-master` 加 `<prefix>/lib/clash-master/`；
 /// 其他情况下就是可执行文件所在的目录
 fn install_dir(exe_dir: &Path) -> PathBuf {
     if exe_dir.file_name().is_some_and(|n| n == "bin")
         && let Some(prefix) = exe_dir.parent()
     {
-        let lib = prefix.join("lib").join("clash-gpui");
+        let lib = prefix.join("lib").join("clash-master");
         if lib.is_dir() {
             return lib;
         }
@@ -127,11 +127,11 @@ mod tests {
     fn package_layout() {
         let tmp = tempfile::tempdir().unwrap();
         let prefix = tmp.path().join("usr");
-        let lib = prefix.join("lib").join("clash-gpui");
+        let lib = prefix.join("lib").join("clash-master");
         fs::create_dir_all(prefix.join("bin")).unwrap();
         fs::create_dir_all(&lib).unwrap();
         fs::write(lib.join(INSTALL_KIND_FILE), "deb\n").unwrap();
-        let exe = prefix.join("bin").join("clash-gpui");
+        let exe = prefix.join("bin").join("clash-master");
 
         let install = Install::detect_from(&exe, None, None);
         assert_eq!(install.kind, InstallKind::Deb);
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn portable_layout() {
         let tmp = tempfile::tempdir().unwrap();
-        let exe = tmp.path().join("clash-gpui.exe");
+        let exe = tmp.path().join("clash-master.exe");
         fs::write(tmp.path().join(INSTALL_KIND_FILE), "portable").unwrap();
         let install = Install::detect_from(&exe, None, None);
         assert_eq!(install.kind, InstallKind::Portable);
@@ -156,17 +156,17 @@ mod tests {
     #[test]
     fn appimage_needs_both_variables() {
         let mount = Path::new("/tmp/.mount_abc");
-        let exe = mount.join("usr/bin/clash-gpui");
-        let image = Some(OsString::from("/home/u/Apps/clash-gpui.AppImage"));
+        let exe = mount.join("usr/bin/clash-master");
+        let image = Some(OsString::from("/home/u/Apps/clash-master.AppImage"));
 
         let install = Install::detect_from(&exe, image.clone(), Some(mount.into()));
         assert_eq!(install.kind, InstallKind::AppImage);
-        assert_eq!(install.launcher, Path::new("/home/u/Apps/clash-gpui.AppImage"));
+        assert_eq!(install.launcher, Path::new("/home/u/Apps/clash-master.AppImage"));
         assert_eq!(install.exe, exe);
 
         // 从别的 AppImage 启动，继承了它的变量
-        let install = Install::detect_from(Path::new("/opt/clash-gpui/clash-gpui"), image, Some(mount.into()));
+        let install = Install::detect_from(Path::new("/opt/clash-master/clash-master"), image, Some(mount.into()));
         assert_eq!(install.kind, InstallKind::Unknown);
-        assert_eq!(install.launcher, Path::new("/opt/clash-gpui/clash-gpui"));
+        assert_eq!(install.launcher, Path::new("/opt/clash-master/clash-master"));
     }
 }

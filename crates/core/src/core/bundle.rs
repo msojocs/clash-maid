@@ -228,7 +228,7 @@ mod tests {
         std::fs::create_dir_all(home.join("cache")).unwrap();
         std::fs::write(home.join("cache/ads.mrs"), [1, 2, 3]).unwrap();
         let config = parse(
-            "external-controller-unix: /run/user/1000/clash-gpui/mihomo.sock\n\
+            "external-controller-unix: /run/user/1000/clash-master/mihomo.sock\n\
              external-ui: /home/u/ui\n\
              proxy-providers:\n  local:\n    type: file\n    path: profiles/nodes.yaml\n  \
              remote:\n    type: http\n    url: https://example.com/sub\n    path: ./remote.yaml\n  \

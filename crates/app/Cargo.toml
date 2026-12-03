@@ -1,5 +1,5 @@
 [package]
-name = "clash-gpui"
+name = "clash-master"
 description = "A mihomo desktop client built with GPUI Kit"
 version.workspace = true
 edition.workspace = true

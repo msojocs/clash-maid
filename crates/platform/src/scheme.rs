@@ -1,12 +1,12 @@
 //! URL scheme 的登记（docs/07-platform.md §6.3）。
 //!
-//! `clash-gpui://` 总是登记；`clash://` 只在没有其他程序登记时才登记，不和别的客户端抢。
+//! `clash-master://` 总是登记；`clash://` 只在没有其他程序登记时才登记，不和别的客户端抢。
 
 use std::io;
 use std::path::Path;
 
 /// 本应用专属的 scheme
-pub const OWN_SCHEME: &str = "clash-gpui";
+pub const OWN_SCHEME: &str = "clash-master";
 /// 各客户端通用的 scheme
 pub const SHARED_SCHEME: &str = "clash";
 
@@ -205,10 +205,10 @@ mod tests {
 
     #[test]
     fn desktop_entry_text() {
-        let text = linux::entry_text(Path::new("/home/u/clash-gpui.AppImage"));
+        let text = linux::entry_text(Path::new("/home/u/clash-master.AppImage"));
         assert!(text.starts_with("[Desktop Entry]\nType=Application\n"), "{text}");
-        assert!(text.contains("\nExec=/home/u/clash-gpui.AppImage %u\n"), "{text}");
-        assert!(text.contains("\nMimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;\n"), "{text}");
+        assert!(text.contains("\nExec=/home/u/clash-master.AppImage %u\n"), "{text}");
+        assert!(text.contains("\nMimeType=x-scheme-handler/clash-master;x-scheme-handler/clash;\n"), "{text}");
         assert!(text.contains(&format!("\nStartupWMClass={}\n", crate::APP_ID)), "{text}");
     }
 }

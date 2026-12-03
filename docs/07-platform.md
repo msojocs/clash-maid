@@ -19,7 +19,7 @@
 
 系统通知和打开文件、目录、URL 直接使用 GPUI 的内置能力（§7），不在 `cg-platform` 里再封装。
 
-`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。暂定为 `io.github.msojocs.clash_gpui`，见 [08-roadmap.md](08-roadmap.md#开放问题)。
+`APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。暂定为 `io.github.msojocs.clash_master`，见 [08-roadmap.md](08-roadmap.md#开放问题)。
 
 **线程约定**
 
@@ -69,7 +69,7 @@ pub trait TrayBackend {
 ### 1.2 菜单布局
 
 ```text
-Clash GPUI · 规则 · 我的机场            （禁用的标题行：当前模式与订阅）
+Clash Master · 规则 · 我的机场            （禁用的标题行：当前模式与订阅）
 显示主窗口
 ──────────
 ◉ 规则模式   ○ 全局模式   ○ 直连模式
@@ -111,7 +111,7 @@ Clash GPUI · 规则 · 我的机场            （禁用的标题行：当前�
 ### 1.4 Windows 后端
 
 - **图标**：使用多尺寸 `.ico`（16、20、24、32 px，对应 100%–200% 缩放）。深浅色跟随**任务栏**的颜色，也就是 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\SystemUsesLightTheme`，而不是应用主题用的 `AppsUseLightTheme`。用一个后台线程对该键执行 `RegNotifyChangeKeyValue`，变化后通知主线程换图标。
-- **tooltip**：Windows 限制为 127 个 UTF-16 字符，超出部分截断。内容示例：`Clash GPUI · 我的机场\n香港 01\n↑ 1.2 MB/s  ↓ 3.4 MB/s`。
+- **tooltip**：Windows 限制为 127 个 UTF-16 字符，超出部分截断。内容示例：`Clash Master · 我的机场\n香港 01\n↑ 1.2 MB/s  ↓ 3.4 MB/s`。
 - **Explorer 重启**：tray-icon 会处理 `TaskbarCreated` 消息并重新添加图标，我们不需要额外处理。
 - **不设置 `with_guid`**：Windows 会把托盘图标的 GUID 与可执行文件路径绑定，便携版移动目录或自动更新改名后，再用同一个 GUID 注册会失败。
 - 菜单重建时调用 `set_menu` 整体替换，不逐项修改。
@@ -267,7 +267,7 @@ TUN 本身由 mihomo 实现，客户端负责的是“谁来启动内核”（[0
 
 Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有 X11 窗口获得焦点时才能收到按键，等于不可用。所以检测到 Wayland 会话（GPUI 的合成器是 Wayland，或者设置了 `WAYLAND_DISPLAY`）时不注册系统热键，“全局快捷键”开关灰显，绑定只在窗口内生效（§4.1）。
 
-- **M2：命令行动作**。`clash-gpui --action <name>` 通过单实例通道（§6）把动作转发给正在运行的实例，然后立即退出。设置页的快捷键页面在 Wayland 下改为显示每个动作对应的命令（可以一键复制），并说明如何在桌面环境中绑定：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键 → 自定义快捷键）、Sway（`bindsym … exec clash-gpui --action toggle-system-proxy`）、Hyprland（`bind = …, exec, clash-gpui --action …`）。
+- **M2：命令行动作**。`clash-master --action <name>` 通过单实例通道（§6）把动作转发给正在运行的实例，然后立即退出。设置页的快捷键页面在 Wayland 下改为显示每个动作对应的命令（可以一键复制），并说明如何在桌面环境中绑定：GNOME（设置 → 键盘 → 自定义快捷键）、KDE（系统设置 → 快捷键 → 自定义快捷键）、Sway（`bindsym … exec clash-master --action toggle-system-proxy`）、Hyprland（`bind = …, exec, clash-master --action …`）。
 - **M5：xdg-desktop-portal GlobalShortcuts**。使用 `ashpd 0.13`：
   1. 非沙箱程序先调用 `ashpd::register_host_app(APP_ID)`，让 portal 把本进程和 `APP_ID.desktop` 对应起来；
   2. `GlobalShortcuts::create_session()`，再用 `bind_shortcuts` 提交动作列表，按键只作为建议值（`preferred_trigger`），由系统弹窗让用户确认；
@@ -292,12 +292,12 @@ Wayland 不允许普通程序全局抓键。global-hotkey 在 XWayland 下只有
 ### 6.1 命令行
 
 ```text
-clash-gpui [选项] [URL]
+clash-master [选项] [URL]
   --silent              启动时不打开主窗口（开机自启使用）
   --show                显示主窗口（没有参数时的默认行为）
   --action <NAME>       让正在运行的实例执行一个动作，例如 toggle-system-proxy
   --quit                让正在运行的实例退出
-  URL                   clash://install-config?... 或 clash-gpui://install-config?...
+  URL                   clash://install-config?... 或 clash-master://install-config?...
 
 隐藏选项：
   --relaunch            重启或更新后由旧进程拉起；抢锁失败时重试最多 10 秒，而不是转发给旧实例
@@ -310,8 +310,8 @@ clash-gpui [选项] [URL]
 
 1. **选举**：对 `<data>/.instance.lock` 加独占锁（标准库的 `File::try_lock`），锁在进程整个生命周期内保持。锁以数据目录为单位，因此便携版和安装版可以各自运行一个实例（端口是否冲突由用户负责），同一个数据目录则绝不会被两个进程同时使用。
 2. **主实例**：删除可能残留的 socket 文件（持有锁时这样做是安全的），然后监听：
-   - Linux：运行期目录中的 `instance.sock`，与 `mihomo.sock` 位于同一个 0700 目录。默认数据目录的运行期目录是 `$XDG_RUNTIME_DIR/clash-gpui`，便携版和 `CLASH_GPUI_DATA_DIR` 指定的数据目录用 `<data>/run`，所以不同数据目录不会冲突；
-   - Windows：`\\.\pipe\clash-gpui-instance-<hash(用户 SID ‖ 数据目录)前 8 位>`，用 tokio 的命名管道创建，设置只允许当前用户访问的 DACL，并拒绝远程客户端。
+   - Linux：运行期目录中的 `instance.sock`，与 `mihomo.sock` 位于同一个 0700 目录。默认数据目录的运行期目录是 `$XDG_RUNTIME_DIR/clash-master`，便携版和 `CLASH_MASTER_DATA_DIR` 指定的数据目录用 `<data>/run`，所以不同数据目录不会冲突；
+   - Windows：`\\.\pipe\clash-master-instance-<hash(用户 SID ‖ 数据目录)前 8 位>`，用 tokio 的命名管道创建，设置只允许当前用户访问的 DACL，并拒绝远程客户端。
 3. **第二实例**：加锁失败后连接 socket，发送一行 JSON，例如 `{"v":1,"argv":["--action","toggle-tun"]}`，等待 `{"ok":true}` 回复后以 0 退出。主实例可能正在启动、还没开始监听，所以连接失败时重试，总共 3 秒，超时以非 0 退出，并把错误写到 stderr。
 4. **主实例处理**：`--show` → `ShowWindow`；`--action` → 对应 Action；`--quit` → `Quit`；URL → deep link 流程（[05-profiles.md](05-profiles.md#6-导入入口)）。
 
@@ -319,31 +319,31 @@ Wayland 不允许程序自己抢占焦点。从第二实例或托盘唤起时，
 
 ### 6.3 URL scheme
 
-- `clash-gpui://` 始终注册。
+- `clash-master://` 始终注册。
 - `clash://`：首次启动时，如果系统中还没有程序注册它，就注册；如果已被其他程序（例如 CVR）注册，就不抢。设置页提供“设为 clash:// 的默认处理程序”按钮。
 
 **Windows**（启动时检查并修正路径，卸载程序负责删除）：
 
 ```text
-HKCU\Software\Classes\clash-gpui
-    (默认)        = "URL:Clash GPUI"
+HKCU\Software\Classes\clash-master
+    (默认)        = "URL:Clash Master"
     URL Protocol  = ""
     DefaultIcon\(默认)         = "<exe>",0
     shell\open\command\(默认)  = "<exe>" "%1"
 ```
 
-**Linux**：软件包把 `.desktop` 文件安装到 `/usr/share/applications/`；AppImage 和 tar 包由设置页的“集成到桌面”写到 `~/.local/share/applications/`，然后执行 `update-desktop-database`，以及 `xdg-mime default <APP_ID>.desktop x-scheme-handler/clash-gpui`（需要时再加上 `clash`）。
+**Linux**：软件包把 `.desktop` 文件安装到 `/usr/share/applications/`；AppImage 和 tar 包由设置页的“集成到桌面”写到 `~/.local/share/applications/`，然后执行 `update-desktop-database`，以及 `xdg-mime default <APP_ID>.desktop x-scheme-handler/clash-master`（需要时再加上 `clash`）。
 
 ```ini
 [Desktop Entry]
 Type=Application
-Name=Clash GPUI
-Exec=clash-gpui %u
-Icon=io.github.msojocs.clash_gpui
+Name=Clash Master
+Exec=clash-master %u
+Icon=io.github.msojocs.clash_master
 Categories=Network;
 Terminal=false
-StartupWMClass=io.github.msojocs.clash_gpui
-MimeType=x-scheme-handler/clash-gpui;x-scheme-handler/clash;
+StartupWMClass=io.github.msojocs.clash_master
+MimeType=x-scheme-handler/clash-master;x-scheme-handler/clash;
 ```
 
 `StartupWMClass` 必须和窗口的 `app_id`（[06-ui.md](06-ui.md#2-窗口模型)）一致，任务栏才能把窗口和图标对应起来。
@@ -392,7 +392,7 @@ pub enum ElevationError {
 - **已经提权**：直接运行，不再弹认证（Windows 加 `CREATE_NO_WINDOW`）。
 - **Windows**：`ShellExecuteExW`，`lpVerb = "runas"`，`fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`，`nShow = SW_HIDE`，然后等待进程句柄并取退出码。在阻塞线程上调用，调用前初始化 COM。返回 `ERROR_CANCELLED`（1223）时为 `Cancelled`。参数按 `CommandLineToArgvW` 的规则加引号。runas 拿不到子进程的输出，失败时只能报告退出码。
 - **Linux**：`pkexec <program> <args>`（程序用绝对路径），stderr 一并收集。退出码 126 表示用户关闭了认证对话框（`Cancelled`）；127 表示未授权或认证失败，这时再看 stderr 中是否有 “No authentication agent”，有就返回 `NoAgent`。系统里没有 `pkexec` 时也返回 `NoAgent`。sudo 命令里的每个词按 POSIX shell 规则加单引号。
-- **polkit 策略**：deb/rpm 包安装 `/usr/share/polkit-1/actions/<APP_ID>.policy`，为 `/usr/lib/clash-gpui/clash-gpui-service` 设置 `org.freedesktop.policykit.exec.path`，并要求 `auth_admin`（不缓存）。这样认证对话框显示的是“Clash GPUI 需要管理 TUN 服务”，而不是 pkexec 的通用文案。AppImage 和 tar 包没有这个文件，只能显示通用文案。
+- **polkit 策略**：deb/rpm 包安装 `/usr/share/polkit-1/actions/<APP_ID>.policy`，为 `/usr/lib/clash-master/clash-master-service` 设置 `org.freedesktop.policykit.exec.path`，并要求 `auth_admin`（不缓存）。这样认证对话框显示的是“Clash Master 需要管理 TUN 服务”，而不是 pkexec 的通用文案。AppImage 和 tar 包没有这个文件，只能显示通用文案。
 - 主程序以 root 身份启动时（Linux），给出警告：Wayland 下基本无法显示，数据也会写到 `/root` 中。
 
 ### 7.3 UWP 回环豁免（Windows，P2）
@@ -515,7 +515,7 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
   "notes": "## 新功能\n- ...",
   "service_protocol": 1,
   "artifacts": {
-    "windows-x86_64-setup":    { "url": "https://…/clash-gpui_0.3.0_x64-setup.exe", "sha256": "…", "size": 21345678 },
+    "windows-x86_64-setup":    { "url": "https://…/clash-master_0.3.0_x64-setup.exe", "sha256": "…", "size": 21345678 },
     "windows-x86_64-portable": { "url": "…", "sha256": "…", "size": 0 },
     "linux-x86_64-appimage":   { "url": "…", "sha256": "…", "size": 0 },
     "linux-x86_64-deb":        { "url": "…", "sha256": "…", "size": 0 },
@@ -542,7 +542,7 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 | 安装方式 | 更新方式 |
 | --- | --- |
 | NSIS 安装包 | 下载 setup.exe 并校验 → 走完整的 `Quit` 流程（恢复系统代理、停止内核）→ 以 `/S` 静默运行安装程序。安装程序完成后用 `--relaunch` 重新启动应用 |
-| Windows 便携版 | 下载 zip → 解压到 `<exe 目录>/.update/` → 把正在运行的 exe 重命名为 `clash-gpui.exe.old`（Windows 允许重命名运行中的 exe）→ 移入新文件 → `Quit` → 以 `--relaunch` 启动新版本 |
+| Windows 便携版 | 下载 zip → 解压到 `<exe 目录>/.update/` → 把正在运行的 exe 重命名为 `clash-master.exe.old`（Windows 允许重命名运行中的 exe）→ 移入新文件 → `Quit` → 以 `--relaunch` 启动新版本 |
 | AppImage | 把新文件下载到 `$APPIMAGE` 所在目录的临时文件 → `chmod +x` → `rename` 覆盖 `$APPIMAGE`（当前进程已经挂载了旧文件，不受影响）→ `Quit` → `--relaunch` |
 | tar 包 | 与便携版相同。Linux 上重命名正在运行的可执行文件是安全的 |
 | deb / rpm | 下载安装包 → 通知用户 → 用 `xdg-open` 交给系统的软件中心安装，同时给出 `sudo apt install ./…deb` 或 `sudo dnf install ./…rpm` 命令。不自己调用 pkexec 安装 |
@@ -558,45 +558,45 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
-| Windows x64（arm64 后续） | `clash-gpui_<ver>_x64-setup.exe` | NSIS。默认按当前用户安装到 `%LOCALAPPDATA%\Programs\clash-gpui`，不需要管理员权限；可以选择“为所有用户安装”到 `%ProgramFiles%`（需要 UAC），这时可以勾选“安装 TUN 服务” |
-| | `clash-gpui_<ver>_x64-portable.zip` | 带 `.portable` 标记，数据放在 `data/` 下（[04-config.md](04-config.md#1-数据目录)） |
+| Windows x64（arm64 后续） | `clash-master_<ver>_x64-setup.exe` | NSIS。默认按当前用户安装到 `%LOCALAPPDATA%\Programs\clash-master`，不需要管理员权限；可以选择“为所有用户安装”到 `%ProgramFiles%`（需要 UAC），这时可以勾选“安装 TUN 服务” |
+| | `clash-master_<ver>_x64-portable.zip` | 带 `.portable` 标记，数据放在 `data/` 下（[04-config.md](04-config.md#1-数据目录)） |
 | Linux x64 / arm64 | `.deb` | Debian 12+、Ubuntu 22.04+ |
 | | `.rpm` | Fedora、openSUSE Tumbleweed |
 | | `.AppImage` | 通用 |
 | | `.tar.gz` | 通用，适合手工安装 |
-| | AUR `clash-gpui-bin` | 提供 PKGBUILD，由社区维护 |
+| | AUR `clash-master-bin` | 提供 PKGBUILD，由社区维护 |
 
 ### 10.2 Windows
 
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。
 - 开始菜单快捷方式设置 `System.AppUserModel.ID = APP_ID`（§7.1）。
-- 安装和卸载之前先执行 `clash-gpui.exe --quit` 并等待进程退出。卸载时还要：卸载 TUN 服务（需要提权）、删除 `Run` 键、URL scheme 和 AUMID 注册表项；数据目录是否删除由用户选择，默认保留。
+- 安装和卸载之前先执行 `clash-master.exe --quit` 并等待进程退出。卸载时还要：卸载 TUN 服务（需要提权）、删除 `Run` 键、URL scheme 和 AUMID 注册表项；数据目录是否删除由用户选择，默认保留。
 - 不做 Authenticode 代码签名。因此首次运行安装包时，SmartScreen 会提示“Windows 已保护你的电脑”，需要点“更多信息 → 仍要运行”；安装服务时，UAC 对话框中的发布者显示为“未知”。发布说明和安装文档中写明这两处提示，发布页同时列出每个产物的 sha256。
 
 ### 10.3 Linux
 
 - **构建基线**：在 Ubuntu 22.04 容器中构建，glibc 基线为 2.35。Debian 12、Ubuntu 22.04 及更新的发行版都可以运行；RHEL 9（glibc 2.34）不支持。
 - **依赖**：动态库依赖由 `dpkg-shlibdeps` 和 rpm 的自动依赖生成。wgpu 在运行时用 `dlopen` 加载 Vulkan loader、EGL 和 Wayland 的库，它们不会被自动识别，需要在包元数据中手工声明；deb 中是 `libvulkan1, libegl1, libwayland-client0, libwayland-egl1`。deb 另外推荐（Recommends）`pkexec | policykit-1`（安装服务时提权）和 `xdg-utils`（打开网页、登记 URL scheme）。
-- **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-gpui`）：
+- **文件布局**（安装包中 `<install>` 解析为 `/usr/lib/clash-master`）：
 
 ```text
-/usr/bin/clash-gpui
-/usr/lib/clash-gpui/clash-gpui-service
-/usr/lib/clash-gpui/cores/{mihomo,mihomo-alpha}
-/usr/lib/clash-gpui/resources/              # geo 数据
-/usr/lib/clash-gpui/install-kind
-/usr/lib/systemd/system/clash-gpui-service.service   # 默认不启用（03-service.md §7）
-/usr/share/applications/io.github.msojocs.clash_gpui.desktop
-/usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_gpui.{png,svg}
-/usr/share/metainfo/io.github.msojocs.clash_gpui.metainfo.xml
-/usr/share/polkit-1/actions/io.github.msojocs.clash_gpui.policy
-/usr/share/doc/clash-gpui/{copyright,THIRD-PARTY-LICENSES.txt.gz}
+/usr/bin/clash-master
+/usr/lib/clash-master/clash-master-service
+/usr/lib/clash-master/cores/{mihomo,mihomo-alpha}
+/usr/lib/clash-master/resources/              # geo 数据
+/usr/lib/clash-master/install-kind
+/usr/lib/systemd/system/clash-master-service.service   # 默认不启用（03-service.md §7）
+/usr/share/applications/io.github.msojocs.clash_master.desktop
+/usr/share/icons/hicolor/{16x16,…,512x512,scalable}/apps/io.github.msojocs.clash_master.{png,svg}
+/usr/share/metainfo/io.github.msojocs.clash_master.metainfo.xml
+/usr/share/polkit-1/actions/io.github.msojocs.clash_master.policy
+/usr/share/doc/clash-master/{copyright,THIRD-PARTY-LICENSES.txt.gz}
 ```
 
-- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-gpui-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
-- **tar.gz**：解压后是一个 `clash-gpui/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
-- **AppImage**：使用静态链接的新版 type2 runtime，不依赖宿主的 libfuse2。内含 mihomo 和服务二进制；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-gpui-service/`。
+- **安装脚本**：`postinst` 只执行 `systemctl daemon-reload`，不启动或重启服务（图标缓存和桌面数据库由发行版的 trigger 更新）；`prerm` 只在卸载（参数为 `remove`）时调用 `clash-master-service uninstall`，升级时不调用（[03-service.md](03-service.md#7-安装升级卸载)）。
+- **tar.gz**：解压后是一个 `clash-master/` 目录，程序和 `<install>` 中的文件在同一层，另有 `LICENSE`、`LICENSE.mihomo`、`THIRD-PARTY-LICENSES.txt` 和 `NOTICE`。
+- **AppImage**：使用静态链接的新版 type2 runtime，不依赖宿主的 libfuse2。内含 mihomo 和服务二进制；安装服务时，服务二进制会被复制到 `/usr/local/lib/clash-master-service/`。
 - **渲染**：GPUI 在 Linux 上通过 wgpu 渲染，优先 Vulkan，不可用时回退到 GL/GLES；它可能跳过软件渲染的适配器。多显卡机器可以用环境变量 `ZED_DEVICE_ID` 指定显卡。虚拟机、只有 llvmpipe 的环境、NVIDIA 闭源驱动、X11 和 Wayland 的组合，需要在 M0 实测（[08-roadmap.md](08-roadmap.md)）。找不到可用的图形适配器时，把错误写到 stderr 和日志，并尽量通过 D-Bus 发一条通知，而不是静默退出。
 - Flatpak 和 Snap 不支持（[01-overview.md](01-overview.md#22-非目标)）。
 
@@ -605,6 +605,6 @@ GPUI 提供 `cx.on_system_sleep` 和 `cx.on_system_wake`：Windows 上来自电�
 | 命令 | 作用 |
 | --- | --- |
 | `cargo xtask fetch-core` / `fetch-geo` | 下载内置的 mihomo 和 geo 数据，默认放到 `target/cores/`、`target/resources/`（开发构建也在这两处查找），缓存在 `target/downloads/`。稳定版内核的版本和各平台发行包的 sha256 记录在 `packaging/mihomo.json` 中，下载后按它校验，`fetch-core --update` 改为上游最新版；Alpha 内核在上游原地覆盖，无法固定，只检查压缩包自带的 CRC；geo 数据用同一发布中的 `.sha256sum` 校验 |
-| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--resources <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核和 geo 数据默认取 `fetch-core`、`fetch-geo` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-gpui_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-gpui_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
+| `cargo xtask bundle --format nsis\|zip\|deb\|rpm\|appimage\|tar [--target <triple>] [--cores <dir>] [--resources <dir>] [--out <dir>]` | 生成安装包，目前实现了 deb 和 tar。先做 `licenses --check`，再用 `--locked` 做 release 构建，内核和 geo 数据默认取 `fetch-core`、`fetch-geo` 的输出目录；写入 `install-kind` 和 `.portable` 标记，附带本项目和 mihomo 的 `LICENSE`、第三方许可证清单 `assets/THIRD-PARTY-LICENSES.txt` 和 `packaging/NOTICE`。产物放在 `target/bundle/`，例如 `clash-master_<ver>_amd64.deb`（预发布版本号中的 `-` 换成 `~`）、`clash-master_<ver>_linux-x86_64.tar.gz`。为其他架构打 deb 时，`dpkg-shlibdeps` 需要该架构的库 |
 | `cargo xtask licenses [--check]` | 用 `cargo metadata` 找出各发布目标打包进程序的依赖（不含 dev 依赖），确认许可证都与 GPL-3.0 兼容（SPDX 表达式中 OR 任选其一），再把它们包里的许可证文件写进 `assets/THIRD-PARTY-LICENSES.txt`，内容相同的只写一次；包里没有许可证正文的，附上 `xtask/licenses/` 中的 SPDX 标准文本。`--check` 只检查文件是否最新，CI 中运行，依赖变化后需要重新生成 |
 | `cargo xtask release-manifest` | 汇总各平台产物的 sha256 和大小，生成 `latest.json` 并用 CI 中的私钥签名 |

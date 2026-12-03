@@ -1239,7 +1239,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "clash-gpui"
+name = "clash-master"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1268,7 +1268,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "clash-gpui-service"
+name = "clash-master-service"
 version = "0.1.0"
 dependencies = [
  "cg-service-ipc",

@@ -6,11 +6,11 @@
 
 | 平台 | 默认位置 | 说明 |
 | --- | --- | --- |
-| Linux | `$XDG_DATA_HOME/clash-gpui`，即 `~/.local/share/clash-gpui` | 运行期 socket 放在 `$XDG_RUNTIME_DIR/clash-gpui/`（见 [02-core.md](02-core.md#71-地址与安全)） |
-| Windows | `%APPDATA%\clash-gpui` | 漫游目录，与 CVR 一致；内核缓存 `cache.db` 体积很小，不影响漫游 |
+| Linux | `$XDG_DATA_HOME/clash-master`，即 `~/.local/share/clash-master` | 运行期 socket 放在 `$XDG_RUNTIME_DIR/clash-master/`（见 [02-core.md](02-core.md#71-地址与安全)） |
+| Windows | `%APPDATA%\clash-master` | 漫游目录，与 CVR 一致；内核缓存 `cache.db` 体积很小，不影响漫游 |
 | 便携模式 | `<exe 所在目录>/data` | 可执行文件旁边存在 `.portable` 标记文件时启用，适用于 Windows zip 包和 Linux tar 包 |
 
-- 环境变量 `CLASH_GPUI_DATA_DIR` 可以覆盖数据目录，供开发和测试使用。开发构建默认使用 `clash-gpui-dev`，避免与正式版互相干扰。
+- 环境变量 `CLASH_MASTER_DATA_DIR` 可以覆盖数据目录，供开发和测试使用。开发构建默认使用 `clash-master-dev`，避免与正式版互相干扰。
 - 首次启动时创建整个目录，Linux 上权限设为 `0700`。所有文件以 `0600` 写入，因为其中可能包含订阅 token、控制器 secret 等敏感信息。
 
 ## 2. 目录布局

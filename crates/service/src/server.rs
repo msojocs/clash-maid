@@ -140,7 +140,7 @@ where
             _ if !authorized => Response::error(
                 ErrorCode::Unauthorized,
                 format!(
-                    "user {user} is not allowed to use the service (an administrator can run `clash-gpui-service allow-user {user}`)"
+                    "user {user} is not allowed to use the service (an administrator can run `clash-master-service allow-user {user}`)"
                 ),
             ),
             Request::Hello { .. } => Response::error(ErrorCode::Internal, "the handshake was already done"),

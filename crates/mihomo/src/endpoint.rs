@@ -9,7 +9,7 @@ use url::Url;
 pub enum Endpoint {
     #[cfg(unix)]
     Unix(PathBuf),
-    /// 完整管道名，例如 `\\.\pipe\clash-gpui-mihomo-1a2b3c4d`
+    /// 完整管道名，例如 `\\.\pipe\clash-master-mihomo-1a2b3c4d`
     #[cfg(windows)]
     Pipe(String),
     /// 仅供调试或连接远程内核

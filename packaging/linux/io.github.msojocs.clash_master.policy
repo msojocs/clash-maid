@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- pkexec 运行软件包中的服务程序时显示的认证说明（docs/07-platform.md §7.2）。不缓存认证，每次都要确认 -->
+<policyconfig>
+  <vendor>Clash Master</vendor>
+  <vendor_url>https://github.com/msojocs/clash-master</vendor_url>
+  <icon_name>io.github.msojocs.clash_master</icon_name>
+
+  <action id="io.github.msojocs.clash-master.service">
+    <description>Manage the TUN service of Clash Master</description>
+    <description xml:lang="zh_CN">管理 Clash Master 的 TUN 服务</description>
+    <message>Clash Master needs to manage the TUN service</message>
+    <message xml:lang="zh_CN">Clash Master 需要管理 TUN 服务</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/clash-master/clash-master-service</annotate>
+  </action>
+</policyconfig>

@@ -281,7 +281,7 @@ mod tests {
     fn windows_arguments_survive_command_line_parsing() {
         assert_eq!(windows(&["install", "--allow", "S-1-5-21-1-2-3-1001"]), "install --allow S-1-5-21-1-2-3-1001");
         assert_eq!(windows(&[""]), r#""""#);
-        assert_eq!(windows(&[r"C:\Program Files\Clash GPUI\cores"]), r#""C:\Program Files\Clash GPUI\cores""#);
+        assert_eq!(windows(&[r"C:\Program Files\Clash Master\cores"]), r#""C:\Program Files\Clash Master\cores""#);
         // 结尾的反斜杠在引号前要加倍
         assert_eq!(windows(&[r"C:\Program Files\"]), r#""C:\Program Files\\""#);
         // 不需要引号时反斜杠照原样
@@ -295,8 +295,8 @@ mod tests {
     fn sudo_command_can_be_pasted_into_a_shell() {
         let args = ["install", "--allow", "1000", "--geo", "/tmp/a b/it's"].map(OsString::from);
         assert_eq!(
-            sudo_command(Path::new("/usr/lib/clash-gpui/clash-gpui-service"), &args),
-            r"sudo /usr/lib/clash-gpui/clash-gpui-service install --allow 1000 --geo '/tmp/a b/it'\''s'"
+            sudo_command(Path::new("/usr/lib/clash-master/clash-master-service"), &args),
+            r"sudo /usr/lib/clash-master/clash-master-service install --allow 1000 --geo '/tmp/a b/it'\''s'"
         );
         assert_eq!(sudo_command(Path::new("/x"), &[OsString::new(), "$HOME;`id`".into()]), "sudo /x '' '$HOME;`id`'");
     }

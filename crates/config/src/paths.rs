@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use crate::fs::create_private_dir;
 
 /// 覆盖数据目录，供开发和测试使用
-pub const DATA_DIR_ENV: &str = "CLASH_GPUI_DATA_DIR";
+pub const DATA_DIR_ENV: &str = "CLASH_MASTER_DATA_DIR";
 /// 可执行文件旁存在这个文件时进入便携模式
 pub const PORTABLE_MARKER: &str = ".portable";
 
 /// 开发构建与正式版分开，避免互相干扰
-const APP_DIR: &str = if cfg!(debug_assertions) { "clash-gpui-dev" } else { "clash-gpui" };
+const APP_DIR: &str = if cfg!(debug_assertions) { "clash-master-dev" } else { "clash-master" };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {

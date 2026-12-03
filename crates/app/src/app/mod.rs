@@ -160,7 +160,7 @@ pub fn init(startup: Startup, cx: &mut App) {
 }
 
 gpui_kit::actions!(
-    clash_gpui,
+    clash_master,
     [GoHome, GoProxies, GoProfiles, GoConnections, GoRules, GoLogs, GoTests, GoSettings, Refresh, Quit, CloseWindow]
 );
 

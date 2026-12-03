@@ -152,14 +152,14 @@ mod tests {
     fn desktop_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("autostart").join("app.desktop");
-        let launcher = Path::new("/home/u/Apps/Clash GPUI.AppImage");
+        let launcher = Path::new("/home/u/Apps/Clash Master.AppImage");
         assert_eq!(status_at(&path, launcher).unwrap(), AutostartStatus::Off);
 
         enable_at(&path, launcher).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("Exec=\"/home/u/Apps/Clash GPUI.AppImage\" --silent\n"), "{text}");
+        assert!(text.contains("Exec=\"/home/u/Apps/Clash Master.AppImage\" --silent\n"), "{text}");
         assert_eq!(status_at(&path, launcher).unwrap(), AutostartStatus::On { current: true });
-        assert_eq!(status_at(&path, Path::new("/opt/clash-gpui")).unwrap(), AutostartStatus::On { current: false });
+        assert_eq!(status_at(&path, Path::new("/opt/clash-master")).unwrap(), AutostartStatus::On { current: false });
 
         std::fs::write(&path, text.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"))
             .unwrap();

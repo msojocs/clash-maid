@@ -1,4 +1,4 @@
-Clash GPUI bundles the following programs and data. Each keeps its own license.
+Clash Master bundles the following programs and data. Each keeps its own license.
 
 mihomo (cores/mihomo, cores/mihomo-alpha)
   https://github.com/MetaCubeX/mihomo
@@ -9,5 +9,5 @@ Geo data (resources/Country.mmdb, resources/ASN.mmdb, resources/GeoIP.dat, resou
   Downloaded unmodified from the releases of that project, which compiles them from several
   upstream lists and IP databases. See that project and its sources for their terms.
 
-Rust crates linked into clash-gpui and clash-gpui-service
+Rust crates linked into clash-master and clash-master-service
   See THIRD-PARTY-LICENSES.txt.

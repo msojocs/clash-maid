@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn exec_quoting() {
-        assert_eq!(exec_arg("/usr/bin/clash-gpui"), "/usr/bin/clash-gpui");
+        assert_eq!(exec_arg("/usr/bin/clash-master"), "/usr/bin/clash-master");
         assert_eq!(exec_arg("/home/u/My Apps/a.AppImage"), r#""/home/u/My Apps/a.AppImage""#);
         // 引号内的 \ 先变成 \\，字符串层面再翻倍
         assert_eq!(exec_arg(r"/a\b$c"), r#""/a\\\\b\\$c""#);
