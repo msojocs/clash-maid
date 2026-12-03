@@ -59,7 +59,7 @@ tests/golden/<case>/
 - **模拟订阅服务器**：用 axum 起一个本地服务，模拟各种响应头、重定向、超大正文、证书错误、超时，验证下载策略回退。
 - **特权服务**：GitHub 的 Linux runner 可以免密 sudo，Windows runner 本身就是管理员，所以可以在 CI 中真正安装服务。覆盖安装、升级、卸载流程，以及信任模型的负面用例：未登记的内核、bundle 中的 `..` 和绝对路径、符号链接、未授权的 uid / SID、另一个用户抢占（`OwnerBusy`）、协议版本不匹配。Linux 上额外验证 TUN 设备确实被创建。
 - **系统代理**：Windows 上对 WinINet 做读写往返测试；Linux 上在 `dbus-run-session` 中对 gsettings 做读写往返测试。测试结束后恢复原设置。
-- **模糊测试**：用 `cargo-fuzz` 测服务端的 CBOR 请求解码和 bundle 校验，作为 CI 的定时任务。
+- **模糊测试**：用 `cargo-fuzz` 测服务端的 CBOR 请求解码和 bundle 校验，作为 CI 的定时任务。目标在 `fuzz/` 中，它是单独的工作区：`request` 把任意字节解码为请求，解码成功的再编码、解码一次，结果应当不变；`bundle` 检查通过校验的路径都是普通的相对路径，不区分大小写时也不重复，并且没有一个文件同时是另一个文件的上级目录。本地运行 `cargo +nightly fuzz run request -- -dict=fuzz/request.dict`（用 musl 版的 cargo-fuzz 时加上 `--target x86_64-unknown-linux-gnu`）。
 
 ### 2.4 UI 测试
 
@@ -88,7 +88,7 @@ tests/golden/<case>/
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build、release 和 nightly；两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。fuzz 尚未实现。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build、release 和 nightly，`fuzz.yml` 是 fuzz；前两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。
 
 **发布步骤**
 

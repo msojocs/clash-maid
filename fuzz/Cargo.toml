@@ -1,0 +1,33 @@
+# 模糊测试（docs/08-roadmap.md §2.3）：`cargo +nightly fuzz run <目标>`，需要 cargo-fuzz。
+# 单独的工作区，不影响主程序的依赖和锁文件
+[package]
+name = "clash-master-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+cg-service-ipc = { path = "../crates/service-ipc" }
+libfuzzer-sys = "0.4"
+
+# 服务收到的消息
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+# bundle 的路径校验
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+test = false
+doc = false
+bench = false

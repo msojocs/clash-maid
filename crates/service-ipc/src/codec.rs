@@ -42,6 +42,21 @@ impl IpcError {
     }
 }
 
+/// 编码一条消息，不含长度前缀
+pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, IpcError> {
+    let mut buf = Vec::new();
+    ciborium::into_writer(message, &mut buf).map_err(|e| IpcError::Encode(e.to_string()))?;
+    if buf.len() > MAX_FRAME {
+        return Err(IpcError::Encode(format!("{} bytes exceeds the frame limit", buf.len())));
+    }
+    Ok(buf)
+}
+
+/// 解码一帧。服务收到的消息都经过这里，fuzz/ 中的模糊测试也从这里进入
+pub fn decode<T: DeserializeOwned>(frame: &[u8]) -> Result<T, IpcError> {
+    ciborium::from_reader(frame).map_err(|e| IpcError::Decode(e.to_string()))
+}
+
 /// 一条连接，两端都用它收发消息
 pub struct Connection<S> {
     framed: Framed<S, LengthDelimitedCodec>,
@@ -54,12 +69,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     }
 
     pub async fn send<T: Serialize>(&mut self, message: &T) -> Result<(), IpcError> {
-        let mut buf = Vec::new();
-        ciborium::into_writer(message, &mut buf).map_err(|e| IpcError::Encode(e.to_string()))?;
-        if buf.len() > MAX_FRAME {
-            return Err(IpcError::Encode(format!("{} bytes exceeds the frame limit", buf.len())));
-        }
-        self.framed.send(Bytes::from(buf)).await?;
+        self.framed.send(Bytes::from(encode(message)?)).await?;
         Ok(())
     }
 
@@ -69,7 +79,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
             // 帧超长也在这里：codec 把它报告成 InvalidData
             Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => Err(IpcError::Decode(e.to_string())),
             Some(Err(e)) => Err(e.into()),
-            Some(Ok(frame)) => ciborium::from_reader(&frame[..]).map_err(|e| IpcError::Decode(e.to_string())),
+            Some(Ok(frame)) => decode(&frame),
         }
     }
 

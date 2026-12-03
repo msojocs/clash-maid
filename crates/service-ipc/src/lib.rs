@@ -7,7 +7,7 @@ pub mod client;
 mod codec;
 mod proto;
 
-pub use codec::{Connection, IpcError, MAX_FRAME};
+pub use codec::{Connection, IpcError, MAX_FRAME, decode, encode};
 pub use proto::*;
 
 /// 服务程序的文件名。安装包里它与主程序在同一个目录

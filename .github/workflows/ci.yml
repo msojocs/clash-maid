@@ -42,6 +42,12 @@ jobs:
       - name: Dependency direction
         if: runner.os == 'Linux'
         run: cargo xtask deps
+      # 模糊测试是单独的工作区，fuzz.yml 每周才跑，在这里检查它还能编译
+      - name: Fuzz targets
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo clippy --manifest-path fuzz/Cargo.toml --locked -- -D warnings
       # 安全公告、禁止的依赖和来源（deny.toml）；固定版本并校验 sha256
       - name: cargo deny
         if: runner.os == 'Linux'
