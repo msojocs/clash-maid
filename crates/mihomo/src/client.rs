@@ -25,6 +25,13 @@ const RELOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const SLOW_TIMEOUT: Duration = Duration::from_secs(120);
 /// `/proxies/{name}/delay` 的 timeout 参数按 int16 解析
 const MAX_PROXY_DELAY_TIMEOUT_MS: u128 = i16::MAX as u128;
+/// Windows 命名管道并发建连时服务端尚未准备好下一个实例（ERROR_PIPE_BUSY）的重试参数
+#[cfg(windows)]
+const PIPE_BUSY_LIMIT: Duration = Duration::from_secs(1);
+#[cfg(windows)]
+const PIPE_BUSY_INITIAL_DELAY: Duration = Duration::from_millis(5);
+#[cfg(windows)]
+const PIPE_BUSY_MAX_DELAY: Duration = Duration::from_millis(50);
 
 /// 一次延迟测试的参数
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,7 +165,7 @@ impl MihomoClient {
     }
 
     async fn send(req: RequestBuilder) -> Result<Bytes> {
-        let resp = req.send().await?;
+        let resp = Self::execute(req).await?;
         let status = resp.status();
         let body = resp.bytes().await?;
         if status.is_success() {
@@ -168,6 +175,40 @@ impl MihomoClient {
             .map(|e| e.message)
             .unwrap_or_else(|_| String::from_utf8_lossy(&body).trim().to_owned());
         Err(MihomoError::Api { status: status.as_u16(), message })
+    }
+
+    /// 发送请求；Windows 上并发打开命名管道可能遇到 ERROR_PIPE_BUSY（连接尚未建立、未发出任何字节），退避重试
+    async fn execute(req: RequestBuilder) -> reqwest::Result<reqwest::Response> {
+        #[cfg(windows)]
+        {
+            let mut deadline = None;
+            let mut delay = PIPE_BUSY_INITIAL_DELAY;
+            let mut req = req;
+            loop {
+                let retry = req.try_clone();
+                match req.send().await {
+                    Ok(resp) => return Ok(resp),
+                    Err(err) if is_pipe_busy(&err) => {
+                        let deadline = *deadline.get_or_insert_with(|| tokio::time::Instant::now() + PIPE_BUSY_LIMIT);
+                        let Some(next) = retry else {
+                            return Err(err);
+                        };
+                        let now = tokio::time::Instant::now();
+                        if now >= deadline {
+                            return Err(err);
+                        }
+                        tokio::time::sleep(delay.min(deadline - now)).await;
+                        delay = (delay * 2).min(PIPE_BUSY_MAX_DELAY);
+                        req = next;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            req.send().await
+        }
     }
 
     async fn json<T: DeserializeOwned>(req: RequestBuilder) -> Result<T> {
@@ -369,6 +410,22 @@ impl MihomoClient {
     }
 }
 
+/// 沿错误链查找 Windows 命名管道忙碌错误（`ERROR_PIPE_BUSY = 231`）
+#[cfg(windows)]
+fn is_pipe_busy(err: &reqwest::Error) -> bool {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>()
+            && io.raw_os_error() == Some(ERROR_PIPE_BUSY)
+        {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
 /// 超时（504）和测试失败（503）是正常的测试结果；客户端自己的请求超时也视为超时
 fn delay_result(resp: Result<Bytes>) -> Result<Delay> {
     match resp {
@@ -450,5 +507,64 @@ mod tests {
     fn endpoint_debug_hides_secret() {
         let e = Endpoint::Tcp { base: Url::parse("http://127.0.0.1:9097").unwrap(), secret: Some("hunter2".into()) };
         assert!(!format!("{e:?}").contains("hunter2"));
+    }
+
+    /// 模拟 mihomo（go-winio）单实例命名管道：第一条连接接入后延迟再建下一个实例，
+    /// 并发请求必然撞上 ERROR_PIPE_BUSY，重试后应全部成功
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn retries_windows_pipe_busy_on_concurrent_requests() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let name = format!(r"\\.\pipe\clash-maid-test-pipe-busy-{}", std::process::id());
+        let first = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
+        let server_name = name.clone();
+        let server = tokio::spawn(async move {
+            let mut pipe = first;
+            let mut handlers = Vec::new();
+            for i in 0..2 {
+                pipe.connect().await.unwrap();
+                let mut current = pipe;
+                // 第一条连接处理完前保持句柄不释放，否则命名管道会从内核中消失（返回 NotFound 而非 PIPE_BUSY）
+                let hold = i == 0;
+                handlers.push(tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = current.read(&mut buf).await.unwrap();
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let body = if req.starts_with("GET /rules ") {
+                        r#"{"rules":[{"index":0,"type":"Match","payload":"","proxy":"DIRECT","size":-1}]}"#
+                    } else {
+                        r#"{"providers":{}}"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if hold {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                    }
+                    current.write_all(resp.as_bytes()).await.unwrap();
+                    current.flush().await.unwrap();
+                }));
+                if i == 0 {
+                    // 刻意晚于第二个并发请求再创建下一个实例，稳定触发 ERROR_PIPE_BUSY
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    pipe = ServerOptions::new().create(&server_name).unwrap();
+                } else {
+                    break;
+                }
+            }
+            for h in handlers {
+                h.await.unwrap();
+            }
+        });
+
+        let client = MihomoClient::new(Endpoint::Pipe(name)).unwrap();
+        let (rules, providers) = futures::try_join!(client.rules(), client.rule_providers()).unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(providers.is_empty());
+        server.await.unwrap();
     }
 }

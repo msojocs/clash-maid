@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use cg_mihomo::{Rule, RuleProvider};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -22,9 +23,9 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use super::common::{centered, empty, not_running};
+use super::common::{centered, empty, icon_media, not_running};
 use crate::app::rules::{self, RulesModel, Tab};
-use crate::app::{self};
+use crate::app::{self, notify};
 use crate::fmt;
 
 const TABS: [Tab; 2] = [Tab::Rules, Tab::Providers];
@@ -262,12 +263,42 @@ impl RulesPage {
             )
     }
 
+    fn render_loading(&self, cx: &App) -> AnyElement {
+        let model = self.model.read(cx);
+        if model.fetching() {
+            return centered(Spinner::new()).into_any_element();
+        }
+        let Some(err) = model.error() else {
+            return centered(Spinner::new()).into_any_element();
+        };
+        let refresh = self.model.clone();
+        centered(
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .media(icon_media(Lucide::ListTree))
+                        .title(EmptyTitle::new().child(SharedString::from(notify::error_title(err))))
+                        .description(EmptyDescription::new().child(err.detail.clone())),
+                )
+                .content(
+                    EmptyContent::new().child(
+                        Button::new("retry-rules")
+                            .primary()
+                            .icon(Icon::from(Lucide::RotateCw))
+                            .label(SharedString::from(t!("common.refresh")))
+                            .on_click(move |_, _, cx| refresh.update(cx, |model, cx| model.refresh(cx))),
+                    ),
+                ),
+        )
+        .into_any_element()
+    }
+
     fn render_rules(&self, cx: &App) -> AnyElement {
         let model = self.model.read(cx);
         if !model.rows().is_empty() {
             DataTable::new(&self.table).small().into_any_element()
         } else if !model.loaded() {
-            centered(Spinner::new()).into_any_element()
+            self.render_loading(cx)
         } else if !model.query().trim().is_empty() {
             empty(Lucide::Search, t!("rules.no_match"), None).into_any_element()
         } else {
@@ -280,7 +311,7 @@ impl RulesPage {
         let providers = rules::filter_providers(model.providers(), model.query());
         if providers.is_empty() {
             return if !model.loaded() {
-                centered(Spinner::new()).into_any_element()
+                self.render_loading(cx)
             } else if !model.providers().is_empty() {
                 empty(Lucide::Search, t!("rules.providers_no_match"), None).into_any_element()
             } else {

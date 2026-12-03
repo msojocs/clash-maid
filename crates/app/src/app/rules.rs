@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use cg_core::core::manager::{CoreState, RunState};
-use cg_core::{AppCore, ErrorKind};
+use cg_core::{AppCore, CoreError, ErrorKind};
 use cg_mihomo::{Rule, RuleProvider};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
@@ -35,6 +35,8 @@ pub struct RulesModel {
     /// 每次拉取的编号，只接受最新一次的结果
     fetch_id: u64,
     fetching: bool,
+    /// 最近一次拉取失败的错误；成功或重新拉取时清除
+    error: Option<CoreError>,
     /// 每收到一次结果加一，用来判断回滚是否过期
     generation: u64,
     /// 正在更新的规则集
@@ -60,6 +62,7 @@ impl RulesModel {
                 loaded: false,
                 fetch_id: 0,
                 fetching: false,
+                error: None,
                 generation: 0,
                 updating: HashSet::new(),
                 viewers: 0,
@@ -99,6 +102,10 @@ impl RulesModel {
 
     pub fn fetching(&self) -> bool {
         self.fetching
+    }
+
+    pub fn error(&self) -> Option<&CoreError> {
+        self.error.as_ref()
     }
 
     pub fn updating(&self, provider: &str) -> bool {
@@ -149,6 +156,7 @@ impl RulesModel {
         self.fetch_id += 1;
         let id = self.fetch_id;
         self.fetching = true;
+        self.error = None;
         cx.notify();
         let task = self.core.call(|client| async move { futures::try_join!(client.rules(), client.rule_providers()) });
         cx.spawn(async move |this, cx| {
@@ -159,9 +167,13 @@ impl RulesModel {
                 }
                 this.fetching = false;
                 match result {
-                    Ok((rules, providers)) => this.receive(rules, providers.into_values().collect(), cx),
+                    Ok((rules, providers)) => {
+                        this.error = None;
+                        this.receive(rules, providers.into_values().collect(), cx);
+                    }
                     Err(e) if e.kind == ErrorKind::CoreNotRunning => cx.notify(),
                     Err(e) => {
+                        this.error = Some(e.clone());
                         cx.notify();
                         notify::core_error(&e, cx);
                     }
