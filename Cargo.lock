@@ -1070,7 +1070,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "cg-config"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "cg-core"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "cg-mihomo"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "cg-platform"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "dirs 6.0.0",
  "hex",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "cg-service-ipc"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "bytes",
  "ciborium",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "clash-maid"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1273,7 +1273,7 @@ dependencies = [
 
 [[package]]
 name = "clash-maid-service"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "cg-service-ipc",
  "hex",
@@ -9433,7 +9433,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "anyhow",
  "cg-platform",
