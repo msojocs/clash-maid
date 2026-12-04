@@ -251,9 +251,7 @@ impl CoreUpgrader {
     pub(crate) async fn current_version(&self, channel: CoreChannel) -> Option<String> {
         let service_ready = self.deps.core.state().service == ServiceHealth::Ready;
         let prefer_service = service_ready && self.prefers_service();
-        if prefer_service
-            && let Some(version) = self.service_version(channel).await
-        {
+        if prefer_service && let Some(version) = self.service_version(channel).await {
             return Some(version);
         }
         if let Ok(binary) = self.deps.locator.resolve(channel).await {

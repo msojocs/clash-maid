@@ -75,9 +75,7 @@ pub fn core_status(core: &CoreState, cx: &App) -> (SharedString, Hsla) {
 
 /// 内核处于过渡加载状态（启动、重载、停止，或启动前下载 geo 数据）
 pub fn core_busy(core: &CoreState, cx: &App) -> bool {
-    if !core.is_running()
-        && matches!(crate::app::models(cx).geo.read(cx).progress(), GeoProgress::Downloading { .. })
-    {
+    if !core.is_running() && matches!(crate::app::models(cx).geo.read(cx).progress(), GeoProgress::Downloading { .. }) {
         return true;
     }
     matches!(core, CoreState::Starting { .. } | CoreState::Reloading { .. } | CoreState::Stopping)

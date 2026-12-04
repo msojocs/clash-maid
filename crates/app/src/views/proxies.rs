@@ -782,10 +782,8 @@ impl ProxiesPage {
         let modified = *draft != saved;
         let can_apply = !applying && modified && (draft.is_empty() || draft.len() >= 2);
         let proxies = &app::models(cx).proxies.read(cx).get().proxies;
-        let has_provider_non_entry = draft
-            .iter()
-            .skip(1)
-            .any(|name| proxies.get(name).is_some_and(|p| p.provider_name.is_some()));
+        let has_provider_non_entry =
+            draft.iter().skip(1).any(|name| proxies.get(name).is_some_and(|p| p.provider_name.is_some()));
 
         let status = if saved.len() >= 2 && !modified {
             Tag::success().small().child(SharedString::from(t!("proxies.chain.active"))).into_any_element()

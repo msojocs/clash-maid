@@ -274,11 +274,9 @@ impl MainView {
             Page::Rules => {
                 self.rules.get_or_insert_with(|| cx.new(|cx| RulesPage::new(window, cx))).clone().into_any_element()
             }
-            Page::Tests => self
-                .unlock
-                .get_or_insert_with(|| cx.new(|cx| UnlockPage::new(window, cx)))
-                .clone()
-                .into_any_element(),
+            Page::Tests => {
+                self.unlock.get_or_insert_with(|| cx.new(|cx| UnlockPage::new(window, cx))).clone().into_any_element()
+            }
         }
     }
 

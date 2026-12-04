@@ -16,7 +16,8 @@ use crate::error::{CoreError, ErrorKind, Result};
 use crate::profiles::download::{CoreProxy, describe};
 use crate::runtime::RuntimeConfig;
 
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+const USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 const MAX_BODY_BYTES: usize = 2 << 20;
 const MIN_TIMEOUT_MS: u64 = 10_000;
 
@@ -256,7 +257,9 @@ async fn check_service(
     timeout: Duration,
 ) -> UnlockStatus {
     match service {
-        UnlockService::BilibiliMainland => check_bilibili(&clients.follow, &endpoints.bilibili_mainland, "CN", timeout).await,
+        UnlockService::BilibiliMainland => {
+            check_bilibili(&clients.follow, &endpoints.bilibili_mainland, "CN", timeout).await
+        }
         UnlockService::BilibiliHkMoTw => {
             check_bilibili(&clients.follow, &endpoints.bilibili_hkmotw, "HK/MO/TW", timeout).await
         }
@@ -420,12 +423,7 @@ async fn check_antigravity(
     UnlockStatus::Supported { region }
 }
 
-async fn check_bahamut(
-    client: &reqwest::Client,
-    device_url: &str,
-    token_url: &str,
-    timeout: Duration,
-) -> UnlockStatus {
+async fn check_bahamut(client: &reqwest::Client, device_url: &str, token_url: &str, timeout: Duration) -> UnlockStatus {
     let headers = &[(&REFERER, "https://ani.gamer.com.tw/")];
     let device_reply = match fetch(client, device_url, headers, timeout).await {
         Ok(r) => r,
@@ -463,10 +461,7 @@ async fn check_bahamut(
 
 /// ChatGPT Web 与 Claude：先从 Cloudflare trace 取地区，再探测主站重定向与风控状态
 async fn check_cf_ai(clients: &Clients, trace_url: &str, web_url: &str, timeout: Duration) -> UnlockStatus {
-    let region = fetch(&clients.follow, trace_url, &[], timeout)
-        .await
-        .ok()
-        .and_then(|r| parse_cf_trace_loc(&r.body));
+    let region = fetch(&clients.follow, trace_url, &[], timeout).await.ok().and_then(|r| parse_cf_trace_loc(&r.body));
 
     let reply = match fetch(&clients.no_redirect, web_url, &[], timeout).await {
         Ok(r) => r,

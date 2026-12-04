@@ -86,7 +86,11 @@ impl Drop for CheckDir {
 }
 
 /// 在独立的临时目录中准备待校验的 bundle（不修改正式配置和运行中的 provider 缓存）
-pub fn prepare_check(layout: &Layout, user: &UserId, bundle: &RuntimeBundle) -> Result<(CheckDir, PathBuf), WriteError> {
+pub fn prepare_check(
+    layout: &Layout,
+    user: &UserId,
+    bundle: &RuntimeBundle,
+) -> Result<(CheckDir, PathBuf), WriteError> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
     bundle::validate(bundle).map_err(WriteError::Invalid)?;

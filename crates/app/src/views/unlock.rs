@@ -70,10 +70,8 @@ pub struct UnlockPage {
 impl UnlockPage {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
-        let subscriptions = vec![
-            cx.observe(&models.unlock, |_, _, cx| cx.notify()),
-            cx.observe(&models.run, |_, _, cx| cx.notify()),
-        ];
+        let subscriptions =
+            vec![cx.observe(&models.unlock, |_, _, cx| cx.notify()), cx.observe(&models.run, |_, _, cx| cx.notify())];
         Self { _subscriptions: subscriptions }
     }
 
@@ -134,17 +132,15 @@ impl Render for UnlockPage {
         let run = app::models(cx).run.read(cx).get().clone();
         let running = run.core.is_running();
         let columns = auto_columns(CARD_MIN_WIDTH, MAX_COLUMNS, window, cx);
-        let cards = UnlockService::ALL.into_iter().enumerate().map(|(ix, service)| render_card(ix, service, running, cx));
+        let cards =
+            UnlockService::ALL.into_iter().enumerate().map(|(ix, service)| render_card(ix, service, running, cx));
         let body = div()
             .id("unlock-services")
             .size_full()
             .p_4()
             .overflow_y_scrollbar()
             .child(div().grid().grid_cols(columns).gap_3().children(cards));
-        v_flex()
-            .size_full()
-            .child(self.render_header(&run.core, cx))
-            .child(div().flex_1().min_h_0().child(body))
+        v_flex().size_full().child(self.render_header(&run.core, cx)).child(div().flex_1().min_h_0().child(body))
     }
 }
 

@@ -361,11 +361,7 @@ fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatu
     let usage = item.extra.as_ref().filter(|u| u.total > 0 || u.expire > 0);
 
     let state: AnyElement = if running {
-        h_flex()
-            .gap_2()
-            .child(spinner().xsmall())
-            .child(SharedString::from(t!("home.updating")))
-            .into_any_element()
+        h_flex().gap_2().child(spinner().xsmall()).child(SharedString::from(t!("home.updating"))).into_any_element()
     } else if let Some(error) = error {
         div()
             .min_w_0()
@@ -1090,11 +1086,10 @@ struct SiteDialog {
 impl SiteDialog {
     fn new(original: Option<TestSite>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (name, url) = original.as_ref().map(|s| (s.name.clone(), s.url.clone())).unwrap_or_default();
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("home.sites.name_placeholder")).default_value(name)
-        });
-        let url = cx
-            .new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.url_placeholder")).default_value(url));
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.name_placeholder")).default_value(name));
+        let url =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.url_placeholder")).default_value(url));
         Self { name, url, original, error: None }
     }
 

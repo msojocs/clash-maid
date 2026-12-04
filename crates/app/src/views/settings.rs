@@ -1570,12 +1570,8 @@ fn dns_page(cx: &App) -> SettingPage {
 }
 
 fn confirm_enable_dns_override(window: &mut Window, cx: &mut App) {
-    let has_profile_dns = app::models(cx)
-        .runtime
-        .read(cx)
-        .get()
-        .as_deref()
-        .is_some_and(|r| r.exists_keys.contains("dns"));
+    let has_profile_dns =
+        app::models(cx).runtime.read(cx).get().as_deref().is_some_and(|r| r.exists_keys.contains("dns"));
     let description = if has_profile_dns { t!("dns.confirm_profile_desc") } else { t!("dns.confirm_desc") };
     window.open_alert_dialog(cx, move |dialog, _, _| {
         dialog

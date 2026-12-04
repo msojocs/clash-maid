@@ -648,11 +648,10 @@ pub(crate) mod tests {
         assert_eq!(e.kind, ErrorKind::CoreNotFound);
     }
 
-    async fn spawn_mock_service(
-        dir: &std::path::Path,
-        support_check: bool,
-    ) -> (String, tokio::task::JoinHandle<()>) {
-        use cg_service_ipc::{Connection, CoreInfo, ErrorCode, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus};
+    async fn spawn_mock_service(dir: &std::path::Path, support_check: bool) -> (String, tokio::task::JoinHandle<()>) {
+        use cg_service_ipc::{
+            Connection, CoreInfo, ErrorCode, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus,
+        };
 
         async fn serve_conn<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(stream: S, support_check: bool) {
             let mut conn = Connection::new(stream);
