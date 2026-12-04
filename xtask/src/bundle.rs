@@ -612,7 +612,16 @@ fn dmg(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Res
     let tree = Tree { root: stage.clone() };
     tree.put(&format!("{app_dir}/Contents/Info.plist"), info_plist(VERSION), 0o644)?;
     tree.copy(&format!("{app_dir}/Contents/MacOS/clash-maid"), &inputs.app, 0o755)?;
-    install_files(&tree, &format!("{app_dir}/Contents/MacOS"), inputs, InstallKind::Dmg)?;
+    tree.copy(&format!("{app_dir}/Contents/MacOS/clash-maid-service"), &inputs.service, 0o755)?;
+    for (name, path) in &inputs.cores {
+        tree.copy(&format!("{app_dir}/Contents/MacOS/cores/{name}"), path, 0o755)?;
+    }
+    // `Contents/MacOS/` 下只能放已签名的可执行文件，纯文本标记放进 `Contents/Resources/`
+    tree.put(
+        &format!("{app_dir}/Contents/Resources/{INSTALL_KIND_FILE}"),
+        format!("{}\n", InstallKind::Dmg.as_str()),
+        0o644,
+    )?;
     tree.put(&format!("{app_dir}/Contents/Resources/clash-maid.icns"), icon::icns(icon::APP_COLOR), 0o644)?;
     tree.copy(&format!("{app_dir}/Contents/Resources/LICENSE"), &root.join("LICENSE"), 0o644)?;
     tree.copy(&format!("{app_dir}/Contents/Resources/NOTICE"), &root.join(NOTICE), 0o644)?;

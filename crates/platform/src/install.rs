@@ -85,12 +85,26 @@ impl Install {
         {
             return Self { kind: InstallKind::AppImage, dir, exe: exe.to_path_buf(), launcher: image.into() };
         }
-        let kind = fs::read_to_string(dir.join(INSTALL_KIND_FILE))
-            .ok()
-            .and_then(|s| InstallKind::parse(&s))
+        let kind = read_install_kind(&dir)
+            .or_else(|| macos_resources_dir(exe_dir).and_then(|res| read_install_kind(&res)))
             .unwrap_or(InstallKind::Unknown);
         Self { kind, dir, exe: exe.to_path_buf(), launcher: exe.to_path_buf() }
     }
+}
+
+fn read_install_kind(dir: &Path) -> Option<InstallKind> {
+    fs::read_to_string(dir.join(INSTALL_KIND_FILE)).ok().and_then(|s| InstallKind::parse(&s))
+}
+
+/// macOS `.app` 包把纯文本的 `install-kind` 放在 `Contents/Resources/`，避免 `codesign` 拒绝未签名的非代码文件
+fn macos_resources_dir(exe_dir: &Path) -> Option<PathBuf> {
+    if exe_dir.file_name().is_some_and(|n| n == "MacOS")
+        && let Some(contents) = exe_dir.parent()
+        && contents.file_name().is_some_and(|n| n == "Contents")
+    {
+        return Some(contents.join("Resources"));
+    }
+    None
 }
 
 /// Linux 软件包（以及 AppImage 内部）的布局是 `<prefix>/bin/clash-maid` 加 `<prefix>/lib/clash-maid/`；
@@ -156,6 +170,23 @@ mod tests {
         // 没有标记
         fs::remove_file(tmp.path().join(INSTALL_KIND_FILE)).unwrap();
         assert_eq!(Install::detect_from(&exe, None, None).kind, InstallKind::Unknown);
+    }
+
+    #[test]
+    fn macos_app_bundle_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let contents = tmp.path().join("Clash Maid.app").join("Contents");
+        let macos = contents.join("MacOS");
+        let resources = contents.join("Resources");
+        fs::create_dir_all(&macos).unwrap();
+        fs::create_dir_all(&resources).unwrap();
+        fs::write(resources.join(INSTALL_KIND_FILE), "dmg\n").unwrap();
+        let exe = macos.join("clash-maid");
+
+        let install = Install::detect_from(&exe, None, None);
+        assert_eq!(install.kind, InstallKind::Dmg);
+        assert_eq!(install.dir, macos);
+        assert_eq!(install.launcher, exe);
     }
 
     #[test]
