@@ -744,9 +744,69 @@ impl SeqEditor {
         drop_target(row, section, ix, cx)
     }
 
-    fn render_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // 多行的表单把按钮竖着排在右边
-        let multiline = !matches!(self.form, Form::Rule(_));
+    fn render_form(&self, cx: &mut Context<Self>) -> AnyElement {
+        if matches!(self.form, Form::Group(_)) {
+            let theme = cx.theme();
+            let buttons = match self.editing {
+                Some((section, _)) => h_flex()
+                    .gap_2()
+                    .flex_none()
+                    .child(
+                        Button::new("seq-cancel-edit")
+                            .small()
+                            .label(SharedString::from(t!("common.cancel")))
+                            .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
+                    )
+                    .child(
+                        Button::new("seq-update")
+                            .small()
+                            .primary()
+                            .icon(Icon::from(Lucide::Check))
+                            .label(SharedString::from(t!("seq.update")))
+                            .on_click(cx.listener(move |this, _, window, cx| this.submit(section, window, cx))),
+                    ),
+                None => h_flex()
+                    .gap_2()
+                    .flex_none()
+                    .child(
+                        Button::new("seq-add-prepend")
+                            .small()
+                            .icon(Icon::from(Lucide::ArrowUpToLine))
+                            .label(SharedString::from(t!("seq.add_prepend")))
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Prepend, window, cx))),
+                    )
+                    .child(
+                        Button::new("seq-add-append")
+                            .small()
+                            .icon(Icon::from(Lucide::ArrowDownToLine))
+                            .label(SharedString::from(t!("seq.add_append")))
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Append, window, cx))),
+                    ),
+            };
+            return v_flex()
+                .gap_3()
+                .p_3()
+                .bg(theme.muted.opacity(0.35))
+                .border_1()
+                .border_color(theme.border)
+                .rounded(theme.radius)
+                .child(self.form.element())
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .items_center()
+                        .child(div().flex_1().min_w_0().when_some(self.form_error.clone(), |this, error| {
+                            this.text_sm().text_color(theme.danger).child(error)
+                        }))
+                        .child(buttons),
+                )
+                .into_any_element();
+        }
+        // 节点表单是多行编辑器，按钮竖着排在右边
+        let multiline = matches!(self.form, Form::Proxy(_));
         let buttons = if multiline { v_flex().items_stretch() } else { h_flex() };
         let buttons = match self.editing {
             Some((section, _)) => buttons
@@ -794,6 +854,7 @@ impl SeqEditor {
             .when_some(self.form_error.clone(), |this, error| {
                 this.child(div().text_sm().text_color(cx.theme().danger).child(error))
             })
+            .into_any_element()
     }
 }
 
@@ -914,7 +975,12 @@ mod tests {
             "regex",
             "hidden",
             "members",
+            "members_label",
             "providers",
+            "advanced",
+            "advanced_hint",
+            "advanced_hint_auto",
+            "configured",
             "search",
             "no_members",
             "added_groups",

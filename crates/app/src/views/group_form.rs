@@ -11,7 +11,8 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState, ComboboxTriggerContext};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectGroup, SelectState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IndexPath, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme as _, Icon, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -29,6 +30,8 @@ const STRATEGIES: &[&str] = &["consistent-hashing", "round-robin", "sticky-sessi
 pub const INCLUDE_ALL: &[&str] = &["include-all", "include-all-proxies", "include-all-providers"];
 const ROW_HEIGHT: f32 = 32.;
 const MEMBERS_HEIGHT: f32 = 64.;
+/// 卡片内边距、基本行、成员区、高级选项折叠栏和底部操作栏的大致高度
+const BASE_HEIGHT: f32 = 220.;
 
 type Targets = SearchableVec<SelectGroup<SharedString>>;
 type Choices = SelectState<SearchableVec<&'static str>>;
@@ -59,6 +62,8 @@ pub struct GroupForm {
     tolerance: Entity<InputState>,
     strategy: Entity<Choices>,
     lazy: bool,
+    /// 是否展开高级选项（过滤、图标、隐藏、测速等）
+    advanced: bool,
     /// 修改已有组时的原内容
     base: Mapping,
     _subscriptions: Vec<Subscription>,
@@ -132,6 +137,7 @@ impl GroupForm {
             tolerance,
             strategy,
             lazy: true,
+            advanced: false,
             base: Mapping::new(),
             _subscriptions: subscriptions,
         };
@@ -150,8 +156,24 @@ impl GroupForm {
 
     /// 表单的大致高度，列表相应变矮
     pub fn height(&self, cx: &App) -> f32 {
-        let rows = ROW_HEIGHT * 2. + MEMBERS_HEIGHT + 16.;
-        if Self::auto(self.group_type(cx)) { rows + ROW_HEIGHT + 8. } else { rows }
+        if !self.advanced {
+            return BASE_HEIGHT;
+        }
+        let extra = ROW_HEIGHT * 2. + 18.;
+        if Self::auto(self.group_type(cx)) { BASE_HEIGHT + extra + ROW_HEIGHT + 8. } else { BASE_HEIGHT + extra }
+    }
+
+    /// 高级选项中是否有非默认配置
+    fn has_advanced(&self, cx: &App) -> bool {
+        let filled = |state: &Entity<InputState>| !state.read(cx).value().trim().is_empty();
+        let kind = self.group_type(cx);
+        let auto = Self::auto(kind)
+            && (filled(&self.url)
+                || filled(&self.interval)
+                || (kind == "url-test" && filled(&self.tolerance))
+                || (kind == "load-balance" && self.strategy.read(cx).selected_value().copied() != Some(STRATEGIES[0]))
+                || !self.lazy);
+        self.hidden || filled(&self.icon) || filled(&self.filter) || filled(&self.exclude_filter) || auto
     }
 
     /// 前置和后置中的组变化后更新成员的选项
@@ -304,6 +326,7 @@ impl GroupForm {
         self.members = members;
         self.providers = providers;
         self.base = map.clone();
+        self.advanced = self.has_advanced(cx);
         self.refresh_pickers(window, cx);
         true
     }
@@ -317,6 +340,7 @@ impl GroupForm {
         }
         self.hidden = false;
         self.lazy = true;
+        self.advanced = false;
         self.members.clear();
         self.providers.clear();
         self.base = Mapping::new();
@@ -366,6 +390,7 @@ impl GroupForm {
             .flex_wrap()
             .content_start()
             .gap_1()
+            .bg(theme.background)
             .border_1()
             .border_color(theme.border)
             .rounded(theme.radius)
@@ -384,7 +409,12 @@ impl GroupForm {
 impl Render for GroupForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.group_type(cx);
-        let muted = cx.theme().muted_foreground;
+        let auto = Self::auto(kind);
+        let has_advanced = self.has_advanced(cx);
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let fg = theme.foreground;
         let key = |key: &'static str| div().text_xs().text_color(muted).child(key);
         let trigger = |label: SharedString| {
             move |trigger: &ComboboxTriggerContext<'_, Targets>, _: &mut Window, _: &mut App| {
@@ -396,63 +426,121 @@ impl Render for GroupForm {
                     .when(n > 0, |this| this.child(format!("({n})")))
             }
         };
-        let first = h_flex()
+
+        // 第一块：基本标识（类型 + 组名）
+        let basic = h_flex()
             .gap_2()
-            .child(Select::new(&self.kind).id("group-kind").small().w(px(150.)))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.name).small()))
-            .child(Input::new(&self.icon).small().prefix(key("icon")).w(px(240.)))
-            .child(
-                Checkbox::new("group-hidden")
-                    .label(SharedString::from(t!("seq.group.hidden")))
-                    .checked(self.hidden)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.hidden = *checked;
-                        cx.notify();
-                    })),
-            );
-        let second = h_flex()
+            .child(div().w(px(150.)).flex_none().child(Select::new(&self.kind).id("group-kind").small()))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.name).small()));
+
+        // 第二块：成员（标题 + 选择器紧贴成员列表）
+        let total = self.members.len() + self.providers.len();
+        let members_title: SharedString = if total > 0 {
+            format!("{} · {total}", t!("seq.group.members_label")).into()
+        } else {
+            t!("seq.group.members_label").into()
+        };
+        let members_header = h_flex()
+            .items_center()
+            .justify_between()
             .gap_2()
+            .child(div().text_xs().font_semibold().text_color(muted).child(members_title))
             .child(
-                Combobox::new(&self.member_picker)
-                    .small()
-                    .w(px(170.))
-                    .menu_width(px(280.))
-                    .search_placeholder(SharedString::from(t!("seq.group.search")))
-                    .render_trigger(trigger(t!("seq.group.members").into())),
-            )
-            .child(
-                Combobox::new(&self.provider_picker)
-                    .small()
-                    .w(px(170.))
-                    .menu_width(px(240.))
-                    .search_placeholder(SharedString::from(t!("seq.group.search")))
-                    .render_trigger(trigger("proxy-provider".into())),
-            )
-            .child(div().flex_1().min_w_0().child(Input::new(&self.filter).small().prefix(key("filter"))))
-            .child(
-                div().flex_1().min_w_0().child(Input::new(&self.exclude_filter).small().prefix(key("exclude-filter"))),
-            );
-        let health = Self::auto(kind).then(|| {
-            h_flex()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(Input::new(&self.url).small().prefix(key("url"))))
-                .child(Input::new(&self.interval).small().prefix(key("interval")).suffix(key("s")).w(px(150.)))
-                .when(kind == "url-test", |this| {
-                    this.child(
-                        Input::new(&self.tolerance).small().prefix(key("tolerance")).suffix(key("ms")).w(px(150.)),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div().w(px(160.)).flex_none().child(
+                            Combobox::new(&self.member_picker)
+                                .small()
+                                .menu_width(px(280.))
+                                .search_placeholder(SharedString::from(t!("seq.group.search")))
+                                .render_trigger(trigger(t!("seq.group.members").into())),
+                        ),
                     )
-                })
-                .when(kind == "load-balance", |this| {
-                    this.child(Select::new(&self.strategy).id("group-strategy").small().w(px(180.)))
-                })
-                .child(Checkbox::new("group-lazy").label("lazy").checked(self.lazy).on_click(cx.listener(
-                    |this, checked: &bool, _, cx| {
-                        this.lazy = *checked;
-                        cx.notify();
-                    },
-                )))
+                    .child(
+                        div().w(px(160.)).flex_none().child(
+                            Combobox::new(&self.provider_picker)
+                                .small()
+                                .menu_width(px(240.))
+                                .search_placeholder(SharedString::from(t!("seq.group.search")))
+                                .render_trigger(trigger("proxy-provider".into())),
+                        ),
+                    ),
+            );
+        let members = v_flex().gap_1().child(members_header).child(self.render_members(cx));
+
+        // 第三块：可折叠的高级选项（过滤、图标、隐藏、健康检查 / 负载均衡）
+        let chevron = if self.advanced { Lucide::ChevronDown } else { Lucide::ChevronRight };
+        let hint_key = if auto { "seq.group.advanced_hint_auto" } else { "seq.group.advanced_hint" };
+        let advanced_toggle = h_flex()
+            .id("group-advanced-toggle")
+            .gap_1()
+            .items_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }))
+            .child(Icon::from(chevron).xsmall().text_color(muted))
+            .child(div().text_xs().font_medium().text_color(fg).child(SharedString::from(t!("seq.group.advanced"))))
+            .child(div().text_xs().text_color(muted).child(SharedString::from(format!("· {}", t!(hint_key)))))
+            .when(has_advanced && !self.advanced, |this| {
+                this.child(Tag::secondary().xsmall().child(SharedString::from(t!("seq.group.configured"))))
+            });
+
+        let advanced_body = self.advanced.then(|| {
+            let filters = h_flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(Input::new(&self.filter).small().prefix(key("filter"))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&self.exclude_filter).small().prefix(key("exclude-filter"))),
+                );
+            let appearance = h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1().min_w_0().child(Input::new(&self.icon).small().prefix(key("icon"))))
+                .child(
+                    Checkbox::new("group-hidden")
+                        .label(SharedString::from(t!("seq.group.hidden")))
+                        .checked(self.hidden)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.hidden = *checked;
+                            cx.notify();
+                        })),
+                );
+            let health = auto.then(|| {
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.url).small().prefix(key("url"))))
+                    .child(Input::new(&self.interval).small().prefix(key("interval")).suffix(key("s")).w(px(140.)))
+                    .when(kind == "url-test", |this| {
+                        this.child(
+                            Input::new(&self.tolerance).small().prefix(key("tolerance")).suffix(key("ms")).w(px(150.)),
+                        )
+                    })
+                    .when(kind == "load-balance", |this| {
+                        this.child(
+                            div()
+                                .w(px(170.))
+                                .flex_none()
+                                .child(Select::new(&self.strategy).id("group-strategy").small()),
+                        )
+                    })
+                    .child(Checkbox::new("group-lazy").label("lazy").checked(self.lazy).on_click(cx.listener(
+                        |this, checked: &bool, _, cx| {
+                            this.lazy = *checked;
+                            cx.notify();
+                        },
+                    )))
+            });
+            v_flex().gap_2().pt_2().border_t_1().border_color(border).child(filters).child(appearance).children(health)
         });
-        v_flex().gap_2().child(first).child(second).child(self.render_members(cx)).children(health)
+
+        v_flex().gap_2().child(basic).child(members).child(advanced_toggle).children(advanced_body)
     }
 }
 

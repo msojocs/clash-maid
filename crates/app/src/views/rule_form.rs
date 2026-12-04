@@ -153,14 +153,15 @@ impl Render for RuleForm {
         };
         h_flex()
             .gap_2()
-            .child(Select::new(&self.kind).id("rule-kind").small().w(px(200.)))
+            .child(div().w(px(200.)).flex_none().child(Select::new(&self.kind).id("rule-kind").small()))
             .child(div().flex_1().min_w_0().child(payload))
             .child(
-                Select::new(&self.target)
-                    .id("rule-target")
-                    .small()
-                    .w(px(200.))
-                    .placeholder(SharedString::from(t!("seq.target_placeholder"))),
+                div().w(px(200.)).flex_none().child(
+                    Select::new(&self.target)
+                        .id("rule-target")
+                        .small()
+                        .placeholder(SharedString::from(t!("seq.target_placeholder"))),
+                ),
             )
             .when(kind.no_resolve, |this| {
                 this.child(Checkbox::new("no-resolve").label(NO_RESOLVE).checked(self.no_resolve).on_click(

@@ -972,9 +972,24 @@ seq:
     members:
       en: Proxies and groups
       zh-CN: 节点和组
+    members_label:
+      en: Members
+      zh-CN: 成员
     providers:
       en: Proxy providers
       zh-CN: 代理集合
+    advanced:
+      en: Advanced options
+      zh-CN: 高级选项
+    advanced_hint:
+      en: Filter, icon, hidden
+      zh-CN: 过滤、图标、隐藏
+    advanced_hint_auto:
+      en: Health check, filter, icon, hidden
+      zh-CN: 测速、过滤、图标、隐藏
+    configured:
+      en: Configured
+      zh-CN: 已配置
     search:
       en: Search
       zh-CN: 搜索
