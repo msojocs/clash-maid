@@ -3,6 +3,7 @@
 //!
 //! 写文件在单独的线程中进行，队列满时丢弃，不会阻塞调用方。
 
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -12,10 +13,11 @@ use std::time::{Duration, SystemTime};
 
 use cg_config::fs::with_suffix;
 use cg_config::settings::{LogLevel, LoggingSettings};
+use tracing::field::{Field, Visit};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
@@ -213,9 +215,13 @@ pub fn init(logs_dir: &Path, settings: &LoggingSettings) {
         Err(e) => (None, Some(e)),
     };
     let file = sink.clone().map(|sink| {
-        fmt::layer().with_timer(LocalTime).with_ansi(false).with_thread_names(true).with_writer(SinkWriter(sink))
+        DropGpuiTeardownNoise(
+            fmt::layer().with_timer(LocalTime).with_ansi(false).with_thread_names(true).with_writer(SinkWriter(sink)),
+        )
     });
-    let stderr = fmt::layer().with_timer(LocalTime).with_ansi(io::stderr().is_terminal()).with_writer(io::stderr);
+    let stderr = DropGpuiTeardownNoise(
+        fmt::layer().with_timer(LocalTime).with_ansi(io::stderr().is_terminal()).with_writer(io::stderr),
+    );
     if tracing_subscriber::registry().with(filter).with(file).with(stderr).try_init().is_err() {
         return;
     }
@@ -245,6 +251,122 @@ fn filter(level: LogLevel) -> EnvFilter {
         spec.push_str(&format!(",{target}={}", level.as_str()));
     }
     EnvFilter::new(spec)
+}
+
+/// 过滤上游 gpui-pre 在 Windows 上销毁窗口时的已知无害错误：
+/// - `DirectManipulationHandler::drop` 在 `DestroyWindow` 之后调用 `Deactivate` 报 `0x80070578`；
+/// - `WindowsWindow::drop` 未清理 `active_status_change` 回调，导致 `WM_ACTIVATE` 在窗口移除后报 `window not found`。
+///
+/// `tracing-log` 的 `dispatch_record` 直接走 `dispatch.event`，不会调用 `event_enabled`，
+/// 所以通过包装输出层在 `on_event` 处精确拦截。
+struct DropGpuiTeardownNoise<L>(L);
+
+impl<S, L> Layer<S> for DropGpuiTeardownNoise<L>
+where
+    S: tracing::Subscriber,
+    L: Layer<S>,
+{
+    fn on_register_dispatch(&self, collector: &tracing::Dispatch) {
+        self.0.on_register_dispatch(collector);
+    }
+
+    fn on_layer(&mut self, subscriber: &mut S) {
+        self.0.on_layer(subscriber);
+    }
+
+    fn enabled(&self, metadata: &tracing::Metadata<'_>, ctx: Context<'_, S>) -> bool {
+        self.0.enabled(metadata, ctx)
+    }
+
+    fn on_new_span(&self, attrs: &tracing::span::Attributes<'_>, id: &tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_new_span(attrs, id, ctx);
+    }
+
+    fn on_record(&self, span: &tracing::span::Id, values: &tracing::span::Record<'_>, ctx: Context<'_, S>) {
+        self.0.on_record(span, values, ctx);
+    }
+
+    fn on_follows_from(&self, span: &tracing::span::Id, follows: &tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_follows_from(span, follows, ctx);
+    }
+
+    fn event_enabled(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) -> bool {
+        !is_gpui_teardown_noise_event(event) && self.0.event_enabled(event, ctx)
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, ctx: Context<'_, S>) {
+        if !is_gpui_teardown_noise_event(event) {
+            self.0.on_event(event, ctx);
+        }
+    }
+
+    fn on_enter(&self, id: &tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_enter(id, ctx);
+    }
+
+    fn on_exit(&self, id: &tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_exit(id, ctx);
+    }
+
+    fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_close(id, ctx);
+    }
+
+    fn on_id_change(&self, old: &tracing::span::Id, new: &tracing::span::Id, ctx: Context<'_, S>) {
+        self.0.on_id_change(old, new, ctx);
+    }
+
+    fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
+        self.0.max_level_hint()
+    }
+}
+
+#[derive(Default)]
+struct LogEventVisitor {
+    file: Option<String>,
+    message: String,
+}
+
+impl Visit for LogEventVisitor {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "log.file" {
+            self.file = Some(value.to_owned());
+        } else if field.name() == "message" {
+            self.message.push_str(value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            let _ = write!(self.message, "{value:?}");
+        }
+    }
+}
+
+fn is_gpui_teardown_noise_event(event: &tracing::Event<'_>) -> bool {
+    if *event.metadata().level() != tracing::Level::ERROR || event.metadata().target() != "log" {
+        return false;
+    }
+    let mut visitor = LogEventVisitor::default();
+    event.record(&mut visitor);
+    is_gpui_teardown_noise(visitor.file.as_deref(), &visitor.message)
+}
+
+fn is_gpui_teardown_noise(file: Option<&str>, message: &str) -> bool {
+    let Some(file) = file else { return false };
+    let is_gpui_windows = file.contains("gpui-pre-windows") || file.contains("gpui_windows");
+    let is_gpui = file.contains("gpui-pre") || file.contains("gpui");
+    if is_gpui_windows && file.ends_with("direct_manipulation.rs") && message.contains("0x80070578") {
+        return true;
+    }
+    if is_gpui
+        && file.ends_with("window.rs")
+        && message.starts_with("handling active status change for window ")
+        && message.ends_with(": window not found")
+    {
+        return true;
+    }
+    false
 }
 
 /// 删除超过 `keep_days` 天没有修改的旧日志：滚动出来的 `*.log.<n>` 和其他 `*.log`。
@@ -356,5 +478,23 @@ mod tests {
         assert!(debug.iter().any(|d| d == "warn") && debug.iter().any(|d| d == "cg_core=debug"), "{debug:?}");
         let error = directives(LogLevel::Error);
         assert!(error.iter().any(|d| d == "error") && error.iter().any(|d| d == "clash_maid=error"), "{error:?}");
+    }
+
+    #[test]
+    fn filters_known_gpui_teardown_noise() {
+        assert!(is_gpui_teardown_noise(
+            Some(r"D:\.cargo\gpui-pre-windows-0.3.15\src\direct_manipulation.rs"),
+            "无效的窗口句柄。 (0x80070578)",
+        ));
+        assert!(is_gpui_teardown_noise(
+            Some(r"D:\.cargo\gpui-pre-0.3.15\src\window.rs"),
+            "handling active status change for window WindowId(1v11): window not found",
+        ));
+        assert!(!is_gpui_teardown_noise(
+            Some(r"D:\.cargo\gpui-pre-windows-0.3.15\src\window.rs"),
+            "failed to get window placement: 无效的窗口句柄。 (0x80070578)",
+        ));
+        assert!(!is_gpui_teardown_noise(Some("crates/app/src/app/window.rs"), "无效的窗口句柄。 (0x80070578)"));
+        assert!(!is_gpui_teardown_noise(None, "无效的窗口句柄。 (0x80070578)"));
     }
 }

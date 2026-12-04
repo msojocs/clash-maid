@@ -38,17 +38,22 @@ pub fn is_active(cx: &mut App) -> bool {
     handle(cx).is_some_and(|handle| handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false))
 }
 
+/// 把窗口提到前台。`cx.activate` 在 Windows 上是空实现，需要同时调用 `window.activate_window()`
+fn activate(handle: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+            cx.activate(true);
+        }
+    });
+}
+
 /// 打开主窗口，已经打开时提到前面
 pub fn show(cx: &mut App) {
     if let Some(handle) = handle(cx) {
         // 在窗口自己的事件中调用时窗口正在更新，update 会失败，误以为窗口已经关闭就会再打开一个：
         // 按窗口列表判断它是否还在，更新结束后再提到前面
         if cx.windows().contains(&handle) {
-            cx.defer(move |cx| {
-                if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
-                    cx.activate(true);
-                }
-            });
+            activate(handle, cx);
             return;
         }
         cx.global_mut::<AppGlobal>().window = None;
@@ -90,14 +95,21 @@ fn hide(window: &mut Window, cx: &mut App) -> bool {
     }
 }
 
-/// 用户点了关闭按钮；返回 true 时关闭窗口
+/// 用户点了关闭按钮。
+/// 关闭到托盘时由 GPUI 自己走 `remove_window()` 并返回 false，阻止 Windows `DefWindowProcW(WM_CLOSE)`
+/// 在 GPUI 清理之前直接销毁 HWND（否则会触发一连串 0x80070578 / 0x80040102 无效句柄错误）
 fn should_close(window: &mut Window, cx: &mut App) -> bool {
     match models::settings(cx).general.close_behavior {
         CloseBehavior::Quit => {
             super::quit(cx);
             false
         }
-        CloseBehavior::ToTray => hide(window, cx),
+        CloseBehavior::ToTray => {
+            if hide(window, cx) {
+                window.remove_window();
+            }
+            false
+        }
     }
 }
 
@@ -171,7 +183,7 @@ fn open(cx: &mut App) {
     match opened {
         Ok((handle, view)) => {
             cx.global_mut::<AppGlobal>().window = Some(MainWindow { handle, view });
-            cx.activate(true);
+            activate(handle, cx);
             super::update::show_pending(cx);
         }
         Err(e) => tracing::error!("cannot open the main window: {e:#}"),
@@ -180,9 +192,7 @@ fn open(cx: &mut App) {
 
 /// Linux 上客户端绘制的关闭按钮不经过 `on_window_should_close`
 pub fn on_close_button(window: &mut Window, cx: &mut App) {
-    if should_close(window, cx) {
-        window.remove_window();
-    }
+    should_close(window, cx);
 }
 
 pub fn watch_closed(cx: &mut App) {
