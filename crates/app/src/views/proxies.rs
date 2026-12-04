@@ -702,58 +702,67 @@ impl ProxiesPage {
             .when(group.group.fixed.as_deref().is_some_and(|f| !f.is_empty()), |this| {
                 let group_name = name.clone();
                 this.child(Tag::info().small().child(SharedString::from(t!("proxies.fixed")))).child(
-                    Button::new(("unfix", gi))
-                        .xsmall()
-                        .ghost()
-                        .cursor_pointer()
-                        .label(SharedString::from(t!("proxies.unfix")))
-                        .on_click(move |_, _, cx| unfix(&group_name, cx)),
+                    div().id(("group-unfix-wrap", gi)).on_click(|_, _, cx| cx.stop_propagation()).child(
+                        Button::new(("unfix", gi))
+                            .xsmall()
+                            .ghost()
+                            .cursor_pointer()
+                            .label(SharedString::from(t!("proxies.unfix")))
+                            .on_click(move |_, _, cx| unfix(&group_name, cx)),
+                    ),
                 )
             })
             .child(div().flex_1())
             .child(div().flex_shrink_0().text_xs().text_color(theme.muted_foreground).child(SharedString::from(count)))
             .child(
-                Button::new(("sort", gi))
-                    .xsmall()
-                    .ghost()
-                    .cursor_pointer()
-                    .icon(Icon::from(sort_icon(sort)))
-                    .selected(sort != SortMode::Default)
-                    .tooltip(SharedString::from(t!(format!("proxies.sort_{}", sort.as_str()))))
-                    .on_click(listener(|this, name, _, cx| this.cycle_sort(name, cx))),
+                // 组头操作按钮不向上冒泡，避免误触发折叠/展开
+                h_flex()
+                    .id(("group-actions", gi))
+                    .gap_2()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Button::new(("sort", gi))
+                            .xsmall()
+                            .ghost()
+                            .cursor_pointer()
+                            .icon(Icon::from(sort_icon(sort)))
+                            .selected(sort != SortMode::Default)
+                            .tooltip(SharedString::from(t!(format!("proxies.sort_{}", sort.as_str()))))
+                            .on_click(listener(|this, name, _, cx| this.cycle_sort(name, cx))),
+                    )
+                    .child(
+                        Button::new(("filter", gi))
+                            .xsmall()
+                            .ghost()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::ListFilter))
+                            .selected(filtering)
+                            .tooltip(SharedString::from(t!("proxies.filter")))
+                            .on_click(listener(Self::toggle_filter)),
+                    )
+                    .child(
+                        Button::new(("locate", gi))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::LocateFixed))
+                            .tooltip(SharedString::from(t!("proxies.locate")))
+                            .disabled(group.group.now.is_none())
+                            .when(group.group.now.is_some(), |this| this.cursor_pointer())
+                            .on_click(listener(Self::locate)),
+                    )
+                    .child({
+                        let group_name = name.clone();
+                        Button::new(("test-group", gi))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::Zap))
+                            .tooltip(SharedString::from(t!("proxies.test_group")))
+                            .loading(testing)
+                            .disabled(testing)
+                            .when(!testing, |this| this.cursor_pointer())
+                            .on_click(cx.listener(move |this, _, _, cx| this.test_group(group_name.clone(), cx)))
+                    }),
             )
-            .child(
-                Button::new(("filter", gi))
-                    .xsmall()
-                    .ghost()
-                    .cursor_pointer()
-                    .icon(Icon::from(Lucide::ListFilter))
-                    .selected(filtering)
-                    .tooltip(SharedString::from(t!("proxies.filter")))
-                    .on_click(listener(Self::toggle_filter)),
-            )
-            .child(
-                Button::new(("locate", gi))
-                    .xsmall()
-                    .ghost()
-                    .icon(Icon::from(Lucide::LocateFixed))
-                    .tooltip(SharedString::from(t!("proxies.locate")))
-                    .disabled(group.group.now.is_none())
-                    .when(group.group.now.is_some(), |this| this.cursor_pointer())
-                    .on_click(listener(Self::locate)),
-            )
-            .child({
-                let group_name = name.clone();
-                Button::new(("test-group", gi))
-                    .xsmall()
-                    .ghost()
-                    .icon(Icon::from(Lucide::Zap))
-                    .tooltip(SharedString::from(t!("proxies.test_group")))
-                    .loading(testing)
-                    .disabled(testing)
-                    .when(!testing, |this| this.cursor_pointer())
-                    .on_click(cx.listener(move |this, _, _, cx| this.test_group(group_name.clone(), cx)))
-            })
             .on_click(listener(|this, name, _, cx| this.toggle_group(name, cx)))
     }
 
