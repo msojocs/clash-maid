@@ -21,14 +21,17 @@ const MAX_BODY_BYTES: usize = 2 << 20;
 const MIN_TIMEOUT_MS: u64 = 10_000;
 
 const AI_BLOCKED_REGIONS: &[&str] = &["CN", "HK", "MO", "RU", "BY", "KP", "IR", "SY", "CU", "AF", "VE"];
+/// Antigravity 官方支持香港（HK），不支持中国大陆及受制裁地区
+const ANTIGRAVITY_BLOCKED_REGIONS: &[&str] = &["CN", "RU", "BY", "IR", "KP", "SY", "CU"];
 const TIKTOK_BLOCKED_REGIONS: &[&str] = &["CN", "HK", "MO", "IN", "RU"];
 const YOUTUBE_BLOCKED_REGIONS: &[&str] = &["CN", "RU", "KP", "IR", "SY"];
 
-/// 支持检测的流媒体与 AI 服务（顺序与 Clash Verge Rev 解锁测试页一致）
+/// 支持检测的流媒体与 AI 服务（顺序参考 Clash Verge Rev 解锁测试页，另含 Antigravity）
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum UnlockService {
     BilibiliMainland,
     BilibiliHkMoTw,
+    Antigravity,
     BahamutAnime,
     ChatGptWeb,
     Claude,
@@ -43,9 +46,10 @@ pub enum UnlockService {
 }
 
 impl UnlockService {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::BilibiliMainland,
         Self::BilibiliHkMoTw,
+        Self::Antigravity,
         Self::BahamutAnime,
         Self::ChatGptWeb,
         Self::Claude,
@@ -64,6 +68,7 @@ impl UnlockService {
         match self {
             Self::BilibiliMainland => "bilibili_mainland",
             Self::BilibiliHkMoTw => "bilibili_hkmotw",
+            Self::Antigravity => "antigravity",
             Self::BahamutAnime => "bahamut_anime",
             Self::ChatGptWeb => "chatgpt_web",
             Self::Claude => "claude",
@@ -141,6 +146,8 @@ struct Clients {
 struct Endpoints {
     bilibili_mainland: String,
     bilibili_hkmotw: String,
+    antigravity_web: String,
+    antigravity_api: String,
     bahamut_device: String,
     bahamut_token: String,
     chatgpt_trace: String,
@@ -163,6 +170,8 @@ impl Default for Endpoints {
         Self {
             bilibili_mainland: "https://api.bilibili.com/pgc/player/web/playurl?avid=82846771&qn=0&type=&otype=json&ep_id=307247&fourk=1&fnver=0&fnval=16&session=0&module=bangumi".into(),
             bilibili_hkmotw: "https://api.bilibili.com/pgc/player/web/playurl?avid=18281381&cid=29892777&qn=0&type=&otype=json&ep_id=183799&fourk=1&fnver=0&fnval=16&session=0&module=bangumi".into(),
+            antigravity_web: "https://antigravity.google/".into(),
+            antigravity_api: "https://cloudcode-pa.googleapis.com/".into(),
             bahamut_device: "https://ani.gamer.com.tw/ajax/getdeviceid.php".into(),
             bahamut_token: "https://ani.gamer.com.tw/ajax/token.php?adID=89422&sn=37783".into(),
             chatgpt_trace: "https://chatgpt.com/cdn-cgi/trace".into(),
@@ -250,6 +259,16 @@ async fn check_service(
         UnlockService::BilibiliMainland => check_bilibili(&clients.follow, &endpoints.bilibili_mainland, "CN", timeout).await,
         UnlockService::BilibiliHkMoTw => {
             check_bilibili(&clients.follow, &endpoints.bilibili_hkmotw, "HK/MO/TW", timeout).await
+        }
+        UnlockService::Antigravity => {
+            check_antigravity(
+                clients,
+                &endpoints.antigravity_web,
+                &endpoints.antigravity_api,
+                &endpoints.gemini,
+                timeout,
+            )
+            .await
         }
         UnlockService::BahamutAnime => {
             check_bahamut(&clients.follow, &endpoints.bahamut_device, &endpoints.bahamut_token, timeout).await
@@ -345,6 +364,60 @@ async fn check_bilibili(client: &reqwest::Client, url: &str, region: &str, timeo
         Some(code) => UnlockStatus::Failed(format!("code {code}")),
         None => UnlockStatus::Failed("missing code".into()),
     }
+}
+
+/// Antigravity：结合官网与 Cloud Code API 可达性（检测 403 / UNSUPPORTED_LOCATION）
+/// 以及 Google 视角下的出口地区（不支持中国大陆及受制裁地区，支持香港）综合判定
+async fn check_antigravity(
+    clients: &Clients,
+    web_url: &str,
+    api_url: &str,
+    google_region_url: &str,
+    timeout: Duration,
+) -> UnlockStatus {
+    let headers = &[(&ACCEPT_LANGUAGE, "en-US,en;q=0.9"), (&COOKIE, "CONSENT=YES+cb; SOCS=CAI")];
+    let web = match fetch(&clients.follow, web_url, headers, timeout).await {
+        Ok(r) => r,
+        Err(status) => return status,
+    };
+    let web_url_lower = web.final_url.as_str().to_ascii_lowercase();
+    let web_body_lower = web.body.to_ascii_lowercase();
+    let web_blocked = matches!(web.status, StatusCode::FORBIDDEN | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS)
+        || web_url_lower.contains("unavailable")
+        || web_url_lower.contains("unsupported")
+        || web_body_lower.contains("unsupported_location")
+        || web_body_lower.contains("not available in your");
+    if !web_blocked && !web.status.is_success() {
+        return UnlockStatus::Failed(format!("HTTP {}", web.status));
+    }
+
+    let api = match fetch(&clients.no_redirect, api_url, &[], timeout).await {
+        Ok(r) => r,
+        Err(status) => return status,
+    };
+    let api_body_lower = api.body.to_ascii_lowercase();
+    let api_blocked = matches!(api.status, StatusCode::FORBIDDEN | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS)
+        || api_body_lower.contains("unsupported_location")
+        || api_body_lower.contains("not available in your");
+    if !api_blocked && api.status.is_server_error() {
+        return UnlockStatus::Failed(format!("HTTP {}", api.status));
+    }
+
+    // 优先从官网响应取地区，否则通过 Google 域获取 Google 侧识别的出口国家码
+    let mut region = extract_google_region(&web.body);
+    if region.is_none()
+        && let Ok(probe) = fetch(&clients.follow, google_region_url, headers, timeout).await
+    {
+        region = extract_google_region(&probe.body);
+    }
+
+    if web_blocked || api_blocked {
+        return UnlockStatus::Unsupported { region };
+    }
+    if region.as_deref().is_some_and(|r| ANTIGRAVITY_BLOCKED_REGIONS.contains(&r)) {
+        return UnlockStatus::Unsupported { region };
+    }
+    UnlockStatus::Supported { region }
 }
 
 async fn check_bahamut(
@@ -460,8 +533,7 @@ async fn check_gemini(client: &reqwest::Client, url: &str, timeout: Duration) ->
         Ok(r) => r,
         Err(status) => return status,
     };
-    let region = extract_gemini_region(&reply.body)
-        .or_else(|| extract_json_country(&reply.body, &["GL", "countryCode"]));
+    let region = extract_google_region(&reply.body);
     let final_url = reply.final_url.as_str().to_ascii_lowercase();
     let body_lower = reply.body.to_ascii_lowercase();
 
@@ -724,6 +796,13 @@ fn netflix_region(reply: &PageReply) -> Option<String> {
     if reply.status == StatusCode::OK { Some("US".into()) } else { None }
 }
 
+/// 提取 Google 页面中的地区标记并统一转为两位国家码（优先 `,2,1,200,"XXX"`，其次 JSON `GL` / `countryCode`）
+fn extract_google_region(body: &str) -> Option<String> {
+    extract_gemini_region(body)
+        .or_else(|| extract_json_country(body, &["GL", "countryCode"]))
+        .map(|code| normalize_country_code(&code))
+}
+
 /// Gemini 页面中的地区标记 `",2,1,200,\"USA\""` 或两位代码
 fn extract_gemini_region(body: &str) -> Option<String> {
     let marker = ",2,1,200,\"";
@@ -735,6 +814,64 @@ fn extract_gemini_region(body: &str) -> Option<String> {
         Some(code.to_ascii_uppercase())
     } else {
         None
+    }
+}
+
+/// 常见 ISO 3166-1 alpha-3 国家码转为 alpha-2，便于统一展示和黑名单匹配
+fn normalize_country_code(code: &str) -> String {
+    let upper = code.to_ascii_uppercase();
+    match upper.as_str() {
+        "AFG" => "AF".into(),
+        "ARG" => "AR".into(),
+        "AUS" => "AU".into(),
+        "AUT" => "AT".into(),
+        "BEL" => "BE".into(),
+        "BLR" => "BY".into(),
+        "BRA" => "BR".into(),
+        "CAN" => "CA".into(),
+        "CHE" => "CH".into(),
+        "CHL" => "CL".into(),
+        "CHN" => "CN".into(),
+        "CUB" => "CU".into(),
+        "DEU" => "DE".into(),
+        "DNK" => "DK".into(),
+        "ESP" => "ES".into(),
+        "FIN" => "FI".into(),
+        "FRA" => "FR".into(),
+        "GBR" => "GB".into(),
+        "HKG" => "HK".into(),
+        "IDN" => "ID".into(),
+        "IND" => "IN".into(),
+        "IRL" => "IE".into(),
+        "IRN" => "IR".into(),
+        "ISR" => "IL".into(),
+        "ITA" => "IT".into(),
+        "JPN" => "JP".into(),
+        "KOR" => "KR".into(),
+        "MAC" => "MO".into(),
+        "MEX" => "MX".into(),
+        "MYS" => "MY".into(),
+        "NLD" => "NL".into(),
+        "NOR" => "NO".into(),
+        "NZL" => "NZ".into(),
+        "PHL" => "PH".into(),
+        "POL" => "PL".into(),
+        "PRK" => "KP".into(),
+        "PRT" => "PT".into(),
+        "RUS" => "RU".into(),
+        "SAU" => "SA".into(),
+        "SGP" => "SG".into(),
+        "SWE" => "SE".into(),
+        "SYR" => "SY".into(),
+        "THA" => "TH".into(),
+        "TUR" => "TR".into(),
+        "TWN" => "TW".into(),
+        "UKR" => "UA".into(),
+        "USA" => "US".into(),
+        "VEN" => "VE".into(),
+        "VNM" => "VN".into(),
+        "ZAF" => "ZA".into(),
+        _ => upper,
     }
 }
 
@@ -762,6 +899,8 @@ mod tests {
         Endpoints {
             bilibili_mainland: format!("{base}/bili-cn"),
             bilibili_hkmotw: format!("{base}/bili-hk"),
+            antigravity_web: format!("{base}/antigravity-web"),
+            antigravity_api: format!("{base}/antigravity-api"),
             bahamut_device: format!("{base}/bahamut-device"),
             bahamut_token: format!("{base}/bahamut-token?adID=1"),
             chatgpt_trace: format!("{base}/chatgpt-trace"),
@@ -790,6 +929,9 @@ mod tests {
         assert_eq!(extract_spotify_region("/tw-zh/").as_deref(), Some("TW"));
         assert_eq!(extract_spotify_region("/us/").as_deref(), Some("US"));
         assert_eq!(extract_gemini_region(r#"[null,2,1,200,"USA"]"#).as_deref(), Some("USA"));
+        assert_eq!(extract_google_region(r#"[null,2,1,200,"USA"]"#).as_deref(), Some("US"));
+        assert_eq!(extract_google_region(r#"[null,2,1,200,"HKG"]"#).as_deref(), Some("HK"));
+        assert_eq!(extract_google_region(r#"[null,2,1,200,"CHN"]"#).as_deref(), Some("CN"));
     }
 
     #[tokio::test]
@@ -800,6 +942,10 @@ mod tests {
                 response("200 OK", &[], br#"{"code":0}"#)
             } else if path.ends_with("/bili-hk") {
                 response("200 OK", &[], br#"{"code":-10403}"#)
+            } else if path.ends_with("/antigravity-web") {
+                response("200 OK", &[], b"<html>Google Antigravity</html>")
+            } else if path.ends_with("/antigravity-api") {
+                response("404 Not Found", &[], b"")
             } else if path.ends_with("/bahamut-device") {
                 response("200 OK", &[], br#"{"deviceid":"abc123"}"#)
             } else if path.contains("/bahamut-token") && path.contains("device=abc123") {
@@ -849,6 +995,10 @@ mod tests {
             UnlockStatus::Unsupported { region: None }
         );
         assert_eq!(
+            check_service(&clients, UnlockService::Antigravity, &endpoints, timeout).await,
+            UnlockStatus::Supported { region: Some("US".into()) }
+        );
+        assert_eq!(
             check_service(&clients, UnlockService::BahamutAnime, &endpoints, timeout).await,
             UnlockStatus::Supported { region: Some("TW".into()) }
         );
@@ -891,6 +1041,66 @@ mod tests {
         assert_eq!(
             check_service(&clients, UnlockService::YouTubePremium, &endpoints, timeout).await,
             UnlockStatus::Supported { region: Some("US".into()) }
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_region_and_block_cases() {
+        let (addr, _) = serve(|head| {
+            let path = head.split_whitespace().nth(1).unwrap_or_default();
+            if path.ends_with("/web-ok") {
+                response("200 OK", &[], b"<html>Antigravity</html>")
+            } else if path.ends_with("/api-ok") {
+                response("404 Not Found", &[], b"")
+            } else if path.ends_with("/api-blocked") {
+                response("403 Forbidden", &[], br#"{"error":"UNSUPPORTED_LOCATION"}"#)
+            } else if path.ends_with("/region-hk") {
+                response("200 OK", &[], br#"[null,2,1,200,"HKG"]"#)
+            } else if path.ends_with("/region-cn") {
+                response("200 OK", &[], br#"[null,2,1,200,"CHN"]"#)
+            } else {
+                response("404 Not Found", &[], b"")
+            }
+        })
+        .await;
+
+        let clients = build_clients(&proxy_at(addr)).unwrap();
+        let timeout = Duration::from_secs(5);
+        // 香港支持
+        assert_eq!(
+            check_antigravity(
+                &clients,
+                "http://unlock.test/web-ok",
+                "http://unlock.test/api-ok",
+                "http://unlock.test/region-hk",
+                timeout,
+            )
+            .await,
+            UnlockStatus::Supported { region: Some("HK".into()) }
+        );
+        // 中国大陆不支持
+        assert_eq!(
+            check_antigravity(
+                &clients,
+                "http://unlock.test/web-ok",
+                "http://unlock.test/api-ok",
+                "http://unlock.test/region-cn",
+                timeout,
+            )
+            .await,
+            UnlockStatus::Unsupported { region: Some("CN".into()) }
+        );
+        // API 返回 403 / UNSUPPORTED_LOCATION 时不支持
+        assert_eq!(
+            check_antigravity(
+                &clients,
+                "http://unlock.test/web-ok",
+                "http://unlock.test/api-blocked",
+                "http://unlock.test/region-hk",
+                timeout,
+            )
+            .await,
+            UnlockStatus::Unsupported { region: Some("HK".into()) }
         );
     }
 

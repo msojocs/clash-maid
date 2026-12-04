@@ -41,6 +41,7 @@ fn service_name(service: UnlockService) -> SharedString {
     match service {
         UnlockService::BilibiliMainland => t!("tests.service.bilibili_mainland").into(),
         UnlockService::BilibiliHkMoTw => t!("tests.service.bilibili_hkmotw").into(),
+        UnlockService::Antigravity => "Antigravity".into(),
         UnlockService::BahamutAnime => "Bahamut Anime".into(),
         UnlockService::ChatGptWeb => "ChatGPT Web".into(),
         UnlockService::Claude => "Claude".into(),
