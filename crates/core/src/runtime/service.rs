@@ -10,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, TcpListener, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use cg_config::enhance::{DnsOverrideState, LocalController, ScriptTrial};
+use cg_config::enhance::{LocalController, ScriptTrial};
 use cg_config::settings::parse_listen;
 use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
@@ -62,8 +62,6 @@ struct Inner {
     /// 最近一次刷新开始时的请求数和结果
     last: Mutex<Option<(u64, Result<ApplyReport>)>>,
     current: watch::Sender<Option<Arc<RuntimeConfig>>>,
-    /// 已经提示过的 DNS 覆写确认（uid, 指纹）
-    dns_prompted: Mutex<Option<(Uid, String)>>,
 }
 
 impl RuntimeService {
@@ -75,7 +73,6 @@ impl RuntimeService {
             requested: AtomicU64::new(0),
             last: Mutex::new(None),
             current: watch::Sender::new(None),
-            dns_prompted: Mutex::new(None),
         });
         rt.spawn(follow_tun_capability(Arc::downgrade(&inner), state));
         Self { inner }
@@ -280,24 +277,6 @@ impl Inner {
         };
         if config.tun_forced_off && !previous.is_some_and(|p| p.tun_forced_off) {
             emit(CoreEvent::TunUnavailable);
-        }
-        {
-            let mut prompted = self.dns_prompted.lock();
-            match (&config.profile_uid, &config.dns_override) {
-                (Some(uid), DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed }) => {
-                    let key = (uid.clone(), fingerprint.clone());
-                    if prompted.as_ref() != Some(&key) {
-                        *prompted = Some(key);
-                        emit(CoreEvent::DnsOverrideNeedsConfirmation {
-                            uid: uid.clone(),
-                            fingerprint: fingerprint.clone(),
-                            previously_confirmed: *previously_confirmed,
-                        });
-                    }
-                }
-                // 用户确认或关闭覆写之后，再次需要确认时重新提示
-                _ => *prompted = None,
-            }
         }
         if report.strategy != ApplyStrategy::Noop {
             emit(CoreEvent::ConfigApplied(report.clone()));
@@ -575,7 +554,7 @@ pub(crate) mod tests {
         assert_eq!(e.kind, ErrorKind::ProfileInvalid);
         assert!(f.service.current().is_none());
 
-        // 找不到内核时跳过校验；订阅定义了自己的 DNS，提示确认
+        // 找不到内核时跳过校验；开启 DNS 覆写后直接生效，不发确认事件
         let (profiles, uid) = local_profile(&f, "dns: { nameserver-policy: { 'geosite:cn': 223.5.5.5 } }\n");
         let candidate = Candidate { profiles: Some(Arc::new(profiles.clone())), ..Default::default() };
         let store = f.profiles.clone();
@@ -587,17 +566,9 @@ pub(crate) mod tests {
         assert!(!changed.is_noop());
         assert_eq!(report.strategy, ApplyStrategy::Deferred);
         assert_eq!(f.service.current().unwrap().profile_uid.as_ref(), Some(&uid));
+        assert_eq!(f.service.current().unwrap().dns_override, cg_config::enhance::DnsOverrideState::Applied);
         let events = drain(&mut f.events);
-        assert!(
-            matches!(
-                events.as_slice(),
-                [
-                    CoreEvent::DnsOverrideNeedsConfirmation { previously_confirmed: false, .. },
-                    CoreEvent::ConfigApplied(_)
-                ]
-            ),
-            "{events:?}"
-        );
+        assert!(matches!(events.as_slice(), [CoreEvent::ConfigApplied(_)]), "{events:?}");
         f.service.refresh().await.unwrap();
         assert!(matches!(drain(&mut f.events).as_slice(), [CoreEvent::ConfigApplied(_)]));
         let before = f.service.current().unwrap().fingerprint.clone();

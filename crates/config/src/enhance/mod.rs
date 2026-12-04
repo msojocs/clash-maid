@@ -21,7 +21,7 @@ pub use script::{ScriptError, ScriptLimits, ScriptRun, check_pac, run_script};
 pub use trial::{Delta, KeyChange, ScriptTrial, Shape, try_script};
 
 use crate::base::CONTROLLER_KEYS;
-use crate::dns::{self, DnsConfig};
+use crate::dns::DnsConfig;
 use crate::profile::Uid;
 use crate::settings::AppSettings;
 use crate::yaml;
@@ -95,17 +95,11 @@ pub struct ChainLog {
     pub message: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DnsOverrideState {
     /// 设置中没有开启覆写
     Disabled,
     Applied,
-    /// 订阅自己定义了有风险的 DNS 字段，需要用户确认指纹后才覆写。
-    /// `previously_confirmed` 表示用户确认过旧的指纹，订阅更新后指纹变了。
-    NeedsConfirmation {
-        fingerprint: String,
-        previously_confirmed: bool,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,11 +149,12 @@ impl Pipeline {
         let mut logs = ChainLogs::default();
 
         // 1. 载入
-        let (profile_uid, profile_name, mut config) = match profile {
-            Some(p) => (Some(p.uid), p.name, p.config),
-            None => (None, String::new(), Mapping::new()),
+        let (profile_name, mut config) = match profile {
+            Some(p) => (p.name, p.config),
+            None => (String::new(), Mapping::new()),
         };
-        let dns_override = dns_override_state(settings, profile_uid.as_ref(), &config);
+        let dns_override =
+            if settings.dns.enable_override { DnsOverrideState::Applied } else { DnsOverrideState::Disabled };
 
         // 2. 序列增强
         for (item, target) in [
@@ -273,18 +268,6 @@ struct ChainLogs(BTreeMap<Uid, Vec<ChainLog>>);
 impl ChainLogs {
     fn push(&mut self, uid: &Uid, level: ChainLogLevel, message: String) {
         self.0.entry(uid.clone()).or_default().push(ChainLog { level, message });
-    }
-}
-
-fn dns_override_state(settings: &AppSettings, uid: Option<&Uid>, profile: &Mapping) -> DnsOverrideState {
-    if !settings.dns.enable_override {
-        return DnsOverrideState::Disabled;
-    }
-    let Some(uid) = uid else { return DnsOverrideState::Applied };
-    let Some(fingerprint) = dns::fingerprint(uid, profile) else { return DnsOverrideState::Applied };
-    match settings.dns.confirmed.get(uid.as_str()) {
-        Some(confirmed) if *confirmed == fingerprint => DnsOverrideState::Applied,
-        confirmed => DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed: confirmed.is_some() },
     }
 }
 
@@ -506,24 +489,15 @@ mod tests {
         let risky = "dns: { nameserver-policy: { 'geosite:cn': 223.5.5.5 } }";
 
         let s = settings();
-        assert_eq!(enhance(input(risky, &base, &s, &dns, &controller)).dns_override, DnsOverrideState::Disabled);
+        let out = enhance(input(risky, &base, &s, &dns, &controller));
+        assert_eq!(out.dns_override, DnsOverrideState::Disabled);
+        assert!(out.config["dns"].get("nameserver-policy").is_some(), "not overridden");
 
         let mut s = settings();
         s.dns.enable_override = true;
         let out = enhance(input("dns: { enable: true }", &base, &s, &dns, &controller));
         assert_eq!(out.dns_override, DnsOverrideState::Applied);
 
-        let out = enhance(input(risky, &base, &s, &dns, &controller));
-        let DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed: false } = out.dns_override else {
-            panic!("{:?}", out.dns_override)
-        };
-        assert!(out.config["dns"].get("nameserver-policy").is_some(), "not overridden");
-
-        s.dns.confirmed.insert("R1".into(), "stale".into());
-        let out = enhance(input(risky, &base, &s, &dns, &controller));
-        assert!(matches!(out.dns_override, DnsOverrideState::NeedsConfirmation { previously_confirmed: true, .. }));
-
-        s.dns.confirmed.insert("R1".into(), fingerprint);
         let out = enhance(input(risky, &base, &s, &dns, &controller));
         assert_eq!(out.dns_override, DnsOverrideState::Applied);
         assert_eq!(out.config["dns"]["enhanced-mode"], Value::from("fake-ip"));

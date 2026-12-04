@@ -35,7 +35,6 @@ use cg_core::settings::Timing;
 use cg_core::{AppCore, CoreTask, ErrorKind};
 use cg_mihomo::TunnelMode;
 use cg_platform::install::Install;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::{App, ClipboardItem, Global, KeyBinding, SharedString, Task};
 use rust_i18n::t;
 use tokio::sync::{broadcast, mpsc};
@@ -512,9 +511,6 @@ fn on_event(event: CoreEvent, cx: &mut App) {
                 alert.show(cx);
             }
         }
-        CoreEvent::DnsOverrideNeedsConfirmation { uid, fingerprint, previously_confirmed } => {
-            confirm_dns_override(uid, fingerprint, previously_confirmed, cx);
-        }
         CoreEvent::Notice(notice) if notice.key == cg_core::sysproxy::CONTENDED_NOTICE => {
             Alert::new("sysproxy-guard", Level::Warning, t!("notify.guard_paused_body"))
                 .title(t!(notice.key))
@@ -559,33 +555,6 @@ fn on_scheduled_update(uid: Uid, result: cg_core::Result<()>, cx: &mut App) {
             }
         }
     }
-}
-
-/// 订阅自带 DNS 设置时，覆写前要用户确认（docs/04-config.md §7）
-fn confirm_dns_override(uid: Uid, fingerprint: String, previously_confirmed: bool, cx: &mut App) {
-    let Some(handle) = window::handle(cx) else {
-        notify::warning(t!("dns.confirm_title"), cx);
-        return;
-    };
-    let _ = handle.update(cx, move |_, window, cx| {
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let uid = uid.clone();
-            let fingerprint = fingerprint.clone();
-            let description =
-                if previously_confirmed { t!("dns.confirm_changed_desc") } else { t!("dns.confirm_desc") };
-            dialog
-                .title(t!("dns.confirm_title").into_owned())
-                .description(description.into_owned())
-                .show_cancel(true)
-                .on_ok(move |_, _, cx| {
-                    let (uid, fingerprint) = (uid.to_string(), fingerprint.clone());
-                    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {
-                        s.dns.confirmed.insert(uid.clone(), fingerprint.clone());
-                    });
-                    true
-                })
-        });
-    });
 }
 
 fn listen_instances(mut rx: mpsc::UnboundedReceiver<Vec<String>>, cx: &mut App) {

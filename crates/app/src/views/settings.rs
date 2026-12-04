@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use cg_config::base::LINUX_ONLY_PORTS;
-use cg_config::enhance::DnsOverrideState;
 use cg_config::settings::{
     CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, GeneralSettings, LogLevel,
     Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, UpdateChannel, generate_secret, parse_listen,
@@ -1535,59 +1534,53 @@ fn current_update(cx: &App) -> Option<&CoreUpdate> {
 
 /// DNS 覆写（docs/04-config.md §7）
 fn dns_page(cx: &App) -> SettingPage {
-    let enabled = models::settings(cx).dns.enable_override;
     let config = app::models(cx).dns.read(cx).get().clone();
-    let runtime = app::models(cx).runtime.read(cx).get().clone();
-    let status = match runtime.as_deref().map(|r| &r.dns_override) {
-        _ if !enabled => t!("settings.dns.status_disabled"),
-        Some(DnsOverrideState::Applied) => t!("settings.dns.status_applied"),
-        Some(DnsOverrideState::NeedsConfirmation { previously_confirmed: false, .. }) => {
-            t!("settings.dns.status_pending")
-        }
-        Some(DnsOverrideState::NeedsConfirmation { previously_confirmed: true, .. }) => {
-            t!("settings.dns.status_changed")
-        }
-        // 运行配置还没按新的设置重新生成
-        Some(DnsOverrideState::Disabled) | None => t!("settings.dns.status_unknown"),
-    };
-    let confirm = SettingField::render(|options, _, cx| {
-        let Some(pending) = pending_dns_confirmation(cx) else { return div().into_any_element() };
+    let toggle = SettingField::render(|options, _, cx| {
+        let enabled = models::settings(cx).dns.enable_override;
         let disabled = options.is_disabled();
-        Button::new("confirm-dns")
-            .small()
-            .outline()
-            .label(SharedString::from(t!("settings.dns.confirm")))
+        Switch::new("dns-override")
+            .checked(enabled)
+            .with_size(options.size())
             .disabled(disabled)
             .when(!disabled, |this| this.cursor_pointer())
-            .on_click(move |_, _, cx| {
-                let (uid, fingerprint) = pending.clone();
-                models::update_settings(cx, Timing::Immediate, move |s| {
-                    s.dns.confirmed.insert(uid.clone(), fingerprint.clone());
-                });
+            .on_click(|checked, window, cx| {
+                if *checked {
+                    confirm_enable_dns_override(window, cx);
+                } else {
+                    models::update_settings(cx, Timing::Immediate, |s| s.dns.enable_override = false);
+                }
             })
-            .into_any_element()
     });
     SettingPage::new(t!("settings.dns.title").into_owned()).icon(Icon::from(Lucide::Network)).group(
         SettingGroup::new().items([
-            SettingItem::new(
-                t!("settings.dns.override").into_owned(),
-                switch(|s| s.dns.enable_override, |s, v| s.dns.enable_override = v),
-            )
-            .description(t!("settings.dns.override_desc").into_owned()),
+            SettingItem::new(t!("settings.dns.override").into_owned(), toggle)
+                .description(t!("settings.dns.override_desc").into_owned()),
             SettingItem::new(t!("settings.dns.config").into_owned(), edit_button("edit-dns", dns_dialog::open))
                 .description(dns_summary(&config)),
-            SettingItem::new(t!("settings.dns.status").into_owned(), confirm)
-                .description(status.into_owned())
-                .disabled(!enabled),
         ]),
     )
 }
 
-/// 当前订阅等待确认的 uid 和指纹
-fn pending_dns_confirmation(cx: &App) -> Option<(String, String)> {
-    let runtime = app::models(cx).runtime.read(cx).get().clone()?;
-    let DnsOverrideState::NeedsConfirmation { fingerprint, .. } = &runtime.dns_override else { return None };
-    Some((runtime.profile_uid.as_ref()?.to_string(), fingerprint.clone()))
+fn confirm_enable_dns_override(window: &mut Window, cx: &mut App) {
+    let has_profile_dns = app::models(cx)
+        .runtime
+        .read(cx)
+        .get()
+        .as_deref()
+        .is_some_and(|r| r.exists_keys.contains("dns"));
+    let description = if has_profile_dns { t!("dns.confirm_profile_desc") } else { t!("dns.confirm_desc") };
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(t!("dns.confirm_title").into_owned())
+            .description(description.clone().into_owned())
+            .show_cancel(true)
+            .cancel_text(t!("dns.confirm_cancel").into_owned())
+            .ok_text(t!("dns.confirm_ok").into_owned())
+            .on_ok(|_, _, cx| {
+                models::update_settings(cx, Timing::Immediate, |s| s.dns.enable_override = true);
+                true
+            })
+    });
 }
 
 /// 描述里显示模式和前几个 nameserver

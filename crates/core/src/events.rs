@@ -22,12 +22,6 @@ pub enum CoreEvent {
     CoreRecovered,
     /// 设置开启了 TUN，但没有权限，本次运行时配置关掉了 TUN
     TunUnavailable,
-    /// 当前订阅定义了自己的 DNS，覆写前需要用户确认
-    DnsOverrideNeedsConfirmation {
-        uid: Uid,
-        fingerprint: String,
-        previously_confirmed: bool,
-    },
     ProfileTaskStarted {
         uid: Uid,
     },

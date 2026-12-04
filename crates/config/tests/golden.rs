@@ -68,9 +68,6 @@ fn run_case(dir: &Path) -> (String, String) {
     let dns_override = match &out.dns_override {
         DnsOverrideState::Disabled => json!("disabled"),
         DnsOverrideState::Applied => json!("applied"),
-        DnsOverrideState::NeedsConfirmation { fingerprint, previously_confirmed } => json!({
-            "needs-confirmation": { "fingerprint": fingerprint, "previously-confirmed": previously_confirmed }
-        }),
     };
     let meta = json!({
         "dns-override": dns_override,

@@ -12,7 +12,6 @@ use serde::de::DeserializeOwned;
 use serde_yaml_ng::{Mapping, Value};
 
 use crate::base::{CONTROLLER_KEYS, LINUX_ONLY_PORTS};
-use crate::dns::fingerprint;
 use crate::profile::{GLOBAL_MERGE, SEQ_TEMPLATE, default_file_name};
 use crate::settings::{
     CoreChannel, HomeCard, HotkeySettings, LogLevel, Page, PortSwitches, TestSite, Theme, TrayClickAction,
@@ -518,18 +517,27 @@ fn plan_settings(
     }
 
     // DNS
-    v.set(&mut s.dns.enable_override, v.bool("enable_dns_settings"));
+    let enable_dns = v.bool("enable_dns_settings");
+    let mut has_entries = false;
+    let mut any_enabled = false;
     if let Some(entries) = v.get("profile_dns_settings").and_then(Value::as_mapping) {
-        for (uid, entry) in entries {
-            let enabled = entry.as_mapping().and_then(|e| e.get("enabled")).and_then(Value::as_bool);
-            let Some(uid) = uid.as_str().filter(|_| enabled == Some(true)) else { continue };
-            let profile = source.files.get(uid).and_then(|text| parse_mapping(text).ok());
-            if let Some(fp) = profile.and_then(|p| fingerprint(uid, &p)) {
-                s.dns.confirmed.insert(uid.to_owned(), fp);
-                v.count();
+        for (_, entry) in entries {
+            let Some(enabled) = entry.as_mapping().and_then(|e| e.get("enabled")).and_then(Value::as_bool) else {
+                continue;
+            };
+            has_entries = true;
+            if enabled {
+                any_enabled = true;
             }
         }
     }
+    // CVR v2.5+ 按订阅记录在 profile_dns_settings 中；关闭时旧字段 enable_dns_settings 可能仍为 true
+    let enable_override = match enable_dns {
+        Some(true) if has_entries && !any_enabled => Some(false),
+        None if any_enabled => Some(true),
+        other => other,
+    };
+    v.set(&mut s.dns.enable_override, enable_override);
 
     // 延迟测试
     v.set(&mut s.latency.test_url, v.str("default_latency_test").map(|u| u.trim().to_owned()));
@@ -1409,14 +1417,37 @@ tun:
         let plan = run(&source);
         let s = plan.settings.unwrap();
         assert!(s.dns.enable_override);
-        assert_eq!(s.dns.confirmed.len(), 1);
-        assert_eq!(s.dns.confirmed.get("Rsample00001"), fingerprint("Rsample00001", &yaml(profile)).as_ref());
         let dns = plan.dns.unwrap();
         assert_eq!(dns.dns.get("enable"), Some(&Value::Bool(false)));
         assert!(!dns.dns.contains_key("nameserver"), "dns is replaced");
         assert!(dns.hosts.is_empty());
         assert!(plan.report.notes.contains(&Note::HostsInvalid));
         assert!(plan.report.dns);
+    }
+
+    #[test]
+    fn dns_override_disabled_when_all_profiles_disabled() {
+        let profile = "proxies: []\ndns:\n  proxy-server-nameserver: [223.5.5.5]\n";
+        let source = Source {
+            verge: yaml("enable_dns_settings: true\nprofile_dns_settings:\n  Rsample00001: { enabled: false }\n"),
+            files: HashMap::from([("Rsample00001".into(), profile.to_owned())]),
+            ..Default::default()
+        };
+        let s = run(&source).settings.unwrap();
+        assert!(!s.dns.enable_override);
+
+        // 旧版 CVR 没有 profile_dns_settings 时，沿用 enable_dns_settings
+        let legacy = Source { verge: yaml("enable_dns_settings: true\n"), ..Default::default() };
+        assert!(run(&legacy).settings.unwrap().dns.enable_override);
+
+        // 只写了 profile_dns_settings 且有启用的订阅时，也打开总开关
+        let per_profile_only = Source {
+            verge: yaml("profile_dns_settings:\n  Rsample00001: { enabled: true }\n"),
+            files: HashMap::from([("Rsample00001".into(), profile.to_owned())]),
+            ..Default::default()
+        };
+        let s = run(&per_profile_only).settings.unwrap();
+        assert!(s.dns.enable_override);
     }
 
     fn profiles_source(items: &str, files: &[(&str, &str)]) -> Source {

@@ -459,14 +459,11 @@ impl Default for ExternalController {
 pub struct DnsSettings {
     /// 用 dns.yaml 覆写订阅的 DNS
     pub enable_override: bool,
-    /// 订阅 uid → 用户确认覆写时的指纹（docs/04-config.md §7）
-    pub confirmed: BTreeMap<String, String>,
 }
 
 effects_table! {
     DnsSettings {
         enable_override => [RUNTIME_CONFIG],
-        confirmed => [RUNTIME_CONFIG],
     }
 }
 

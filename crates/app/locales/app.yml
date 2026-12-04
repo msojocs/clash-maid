@@ -354,14 +354,20 @@ service:
 
 dns:
   confirm_title:
-    en: Override the profile's DNS?
-    zh-CN: 覆写订阅的 DNS 设置？
+    en: Enable DNS override?
+    zh-CN: 是否开启 DNS 覆写？
+  confirm_profile_desc:
+    en: The current profile contains custom DNS settings. Enabling DNS override may replace them and cause nodes to fail to connect or some websites to become unreachable. Enable anyway?
+    zh-CN: 当前订阅包含自定义 DNS 配置。开启 DNS 覆写可能覆盖这些配置，导致节点无法连接或部分网站无法访问。是否仍要开启？
   confirm_desc:
-    en: The current profile has its own DNS settings. Allow the DNS override in settings to replace them?
-    zh-CN: 当前订阅带有自己的 DNS 设置。是否允许用设置中的 DNS 覆写它？
-  confirm_changed_desc:
-    en: The DNS settings of the current profile changed since you last allowed the override. Allow it again?
-    zh-CN: 当前订阅的 DNS 设置在上次确认之后发生了变化。是否仍然覆写？
+    en: Enabling DNS override replaces the profile's DNS settings with the configuration here, which may cause nodes to fail to connect or some websites to become unreachable. Enable anyway?
+    zh-CN: 开启 DNS 覆写会用这里的 DNS 配置覆盖订阅自带的 DNS 设置，可能导致节点无法连接或部分网站无法访问。是否仍要开启？
+  confirm_cancel:
+    en: Keep off
+    zh-CN: 保持关闭
+  confirm_ok:
+    en: Enable anyway
+    zh-CN: 仍然开启
   title:
     en: DNS Override
     zh-CN: DNS 覆写
@@ -2035,27 +2041,6 @@ settings:
     config_empty:
       en: Not set, the profile's settings are used
       zh-CN: 未设置，沿用订阅
-    status:
-      en: Current profile
-      zh-CN: 当前订阅
-    status_disabled:
-      en: Override is off
-      zh-CN: 没有开启覆写
-    status_applied:
-      en: Overridden
-      zh-CN: 已覆写
-    status_pending:
-      en: The profile has its own DNS settings, which are kept until you confirm the override
-      zh-CN: 订阅带有自己的 DNS 设置，确认之后才会覆写
-    status_changed:
-      en: The profile's DNS settings changed since your last confirmation, so they are kept until you confirm again
-      zh-CN: 订阅的 DNS 设置在上次确认后发生了变化，再次确认之后才会覆写
-    status_unknown:
-      en: The runtime config has not been generated yet
-      zh-CN: 运行配置还未生成
-    confirm:
-      en: Override
-      zh-CN: 确认覆写
   appearance:
     title:
       en: Appearance

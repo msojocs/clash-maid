@@ -271,17 +271,15 @@ function main(config, profileName) {
 
 ## 7. DNS 覆写
 
-- `dns.yaml` 包含两个键：`dns`（mihomo 的 dns 配置）和 `hosts`。设置页的“DNS”中有覆写开关、配置摘要，以及当前订阅的覆写状态。
+- `dns.yaml` 包含两个键：`dns`（mihomo 的 dns 配置）和 `hosts`。设置页的“DNS”中有覆写开关和配置摘要。
 - 编辑对话框有表单和 YAML 两种视图，切换时互相带上尚未保存的修改：
   - 表单分为常规（开关、`enhanced-mode`、`fake-ip-range`、`listen` 等）、服务器列表、fallback-filter、域名（`fake-ip-filter`、`nameserver-policy`、`hosts`）四组。开关是“沿用订阅 / true / false”的下拉框；列表每行一项；`nameserver-policy` 和 `hosts` 每行一条“键 = 值, 值”，只有一个值时写成字符串。
   - 表单中留空的字段不写入，沿用订阅自己的设置；表单之外的键原样保留。
   - 有表单表示不了的值（例如列表中有非字符串、下拉框中没有的取值）时，只能用 YAML 编辑，打开时直接进入 YAML 视图。YAML 中只能有 `dns` 和 `hosts` 两个映射。
   - 保存时，覆写生效的情况下会重新生成并校验运行配置，失败则不保存，对话框保持打开并显示内核的错误。“恢复默认”填入默认配置，保存后才生效。
-- 是否覆写有一个总开关（`dns.enable_override`），但还需要**按订阅确认**：
-  - 如果订阅自己定义了 `nameserver-policy`、`proxy-server-nameserver` 或 `proxy-server-nameserver-policy`，覆写可能会把它们清掉，导致订阅失效。
-  - 因此遇到这类订阅时，先弹窗请用户确认，并记录指纹 `sha256(uid ‖ 0x00 ‖ 规范化 JSON(这三个字段))`。弹窗中取消后，也可以在设置页的当前订阅状态处确认。
-  - 订阅更新后如果这些字段变了，指纹就对不上，该订阅的覆写自动失效，直到用户再次确认，同时给出提示。
-  - 以上逻辑与 CVR 的 `DnsOverrideState` 一致。
+- 覆写开关（`dns.enable_override`，默认关闭）没有中间状态：
+  - 在设置页打开开关时先弹窗提示风险，选择“仍然开启”则固定开启，选择“保持关闭”则维持关闭。
+  - 开启后直接对所有订阅生效，关闭则沿用订阅自身配置，不再发系统通知或按订阅二次确认。
 - 合并语义：`dns` 浅合并，`hosts` 整体替换。开启 IPv6 且使用 fake-ip 时，自动补全 `fake-ip-range6`。
 
 ## 8. 迁移
@@ -307,7 +305,7 @@ function main(config, profileName) {
 | `verge.yaml` | 按映射表转换成 `AppSettings`，没有对应设置的键列入报告；`hotkeys` 中的 `"func,key"` 转换为本应用的动作名和按键写法，无法识别的条目列入报告。系统代理、TUN、开机自启的开关不导入，需要用户自己打开 |
 | `verge.yaml` 的 `theme_setting` | `primary_color` 作为强调色（去掉透明度），`font_family` 取 CSS 字体列表中第一个不是通用字体族的字体。文字颜色（`primary_text`、`secondary_text`）和状态颜色（`info_color`、`error_color`、`warning_color`、`success_color`）生成 `themes/clash-verge-rev.json`（再次导入时覆盖）并在设置中选上：浅色主题“Clash Verge Rev Light”带全部颜色；CVR 的文字颜色是配浅色背景的，深色主题“Clash Verge Rev Dark”只带状态颜色，没有状态颜色时不生成。只认 `#rgb`、`#rrggbb` 这类十六进制颜色；`secondary_color`、`css_injection`、背景图等没有对应设置，和写法认不出的值一起以 `theme_setting.<键>` 列入报告。主题文件没写成时不换主题 |
 | `config.yaml` | 去掉控制面字段（`external-controller*`、`secret`）和 `dns`、`hosts` 后合并进 `clash-base.yaml`；`tun` 只取参数，不取开关。外部控制器的地址和 secret 写入设置，CORS 来源只取 http(s) 网页来源并与本应用的取并集。CVR 默认的 secret `set-your-secret` 不导入 |
-| `dns_config.yaml` | `dns`、`hosts` 写入 `dns.yaml`；`hosts` 不是映射时跳过并提示。`verge.yaml` 的 `profile_dns_settings` 转换为按订阅的确认指纹 |
+| `dns_config.yaml` | `dns`、`hosts` 写入 `dns.yaml`；`hosts` 不是映射时跳过并提示 |
 | WebDAV 与自动备份 | 暂不导入（M5），已配置时在报告中提示。CVR 用其目录下 `.encryption_key` 中的 32 字节密钥，以 AES-256-GCM 加密 `webdav_url`、`webdav_username`、`webdav_password`；以后导入时解密，把密码存入 keyring |
 | `icons/` | 复制，已有的同名文件不覆盖，单个文件不超过 4 MiB |
 
