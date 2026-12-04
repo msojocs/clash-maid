@@ -51,6 +51,7 @@
 
   <!-- cargo xtask bundle 检查这里有工作区当前的版本 -->
   <releases>
+    <release version="0.1.0-beta.3" date="2026-12-04" type="development"/>
     <release version="0.1.0-beta.2" date="2026-12-04" type="development"/>
     <release version="0.1.0-beta.1" date="2026-12-03" type="development"/>
   </releases>
