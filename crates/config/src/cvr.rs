@@ -754,6 +754,7 @@ fn home_cards(cards: &Mapping) -> Option<Vec<HomeCard>> {
         (HomeCard::Profile, &["profile"][..]),
         (HomeCard::CurrentProxy, &["proxy"]),
         (HomeCard::Network, &["network"]),
+        (HomeCard::TestSites, &["test"]),
         (HomeCard::Traffic, &["traffic"]),
         (HomeCard::IpInfo, &["ip"]),
         (HomeCard::System, &["systeminfo", "clashinfo"]),
@@ -1161,7 +1162,7 @@ verge_mixed_port: 7897
 web_ui_list: []
 default_latency_timeout: 3000
 proxy_layout_column: 9
-home_cards: { profile: true, proxy: false, clashinfo: true }
+home_cards: { profile: true, proxy: false, test: true, clashinfo: true }
 test_list:
   - { uid: x, name: Example, url: "https://example.com", icon: "<svg/>" }
   - { name: "", url: "https://empty.example" }
@@ -1201,7 +1202,7 @@ pause_render_traffic_stats_on_blur: true
         assert_eq!(s.core.web_ui_list, AppSettings::default().core.web_ui_list, "empty list keeps ours");
         assert_eq!(s.latency.timeout_ms, 3000);
         assert_eq!(s.ui.proxy_columns, 0);
-        assert_eq!(s.ui.home_cards, [HomeCard::Profile, HomeCard::System]);
+        assert_eq!(s.ui.home_cards, [HomeCard::Profile, HomeCard::TestSites, HomeCard::System]);
         assert_eq!(s.ui.test_sites, [TestSite { name: "Example".into(), url: "https://example.com".into() }]);
         assert_eq!(s.tray.click_action, TrayClickAction::ShowMenu);
         assert_eq!(s.tray.proxy_groups, TrayProxyGroups::Hidden);

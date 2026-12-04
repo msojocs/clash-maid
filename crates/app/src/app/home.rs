@@ -2,16 +2,17 @@
 //! 速率每推送一次取一个点（约每秒一次），首页没有打开时也在取，回到首页时曲线是连续的。
 //! 内核没有运行时没有推送，曲线停在原处。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use cg_core::ipinfo::IpInfo;
-use cg_core::proxies::{GroupView, ProxyView};
+use cg_core::proxies::{DelayState, GroupView, ProxyView};
 use cg_core::{AppCore, CoreError};
 use cg_mihomo::Traffic;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
 
+use crate::app::notify;
 use crate::models::Live;
 
 /// 曲线上的点数，每秒一个
@@ -86,6 +87,8 @@ pub struct HomeModel {
     ip: IpLookup,
     /// IP 信息卡片不显示 IP，记在 state.yaml
     ip_hidden: bool,
+    /// 网站测试卡片最近一次测速结果，按 URL 保存
+    site_results: HashMap<String, DelayState>,
     _sampler: Subscription,
 }
 
@@ -97,6 +100,7 @@ impl HomeModel {
             group: None,
             ip: IpLookup::default(),
             ip_hidden: core.app_state().borrow().hide_ip,
+            site_results: HashMap::new(),
             // 内核每秒推送一次速率，每次推送取一个点
             _sampler: cx.observe(traffic, |this, traffic, cx| {
                 let traffic = *traffic.read(cx).get();
@@ -163,6 +167,41 @@ impl HomeModel {
         self.ip_hidden = hidden;
         self.core.update_state(move |state| state.hide_ip = hidden).detach();
         cx.notify();
+    }
+
+    pub fn site_result(&self, url: &str) -> Option<&DelayState> {
+        self.site_results.get(url)
+    }
+
+    pub fn is_testing_sites(&self) -> bool {
+        self.site_results.values().any(|r| *r == DelayState::Testing)
+    }
+
+    /// 正在测试的网址不重复发起
+    pub fn test_site(&mut self, url: String, cx: &mut Context<Self>) {
+        if self.site_results.get(&url) == Some(&DelayState::Testing) {
+            return;
+        }
+        self.site_results.insert(url.clone(), DelayState::Testing);
+        cx.notify();
+        let task = self.core.test_site(url.clone());
+        cx.spawn(async move |this, cx| {
+            let result = match task.await {
+                Ok(result) => result,
+                Err(e) => DelayState::Failed(format!("{}: {}", notify::error_title(&e), e.detail)),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.site_results.insert(url, result);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn test_all_sites(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
+        for url in urls {
+            self.test_site(url, cx);
+        }
     }
 }
 

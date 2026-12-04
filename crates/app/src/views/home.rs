@@ -2,11 +2,12 @@
 //! 曲线的数据和 IP 信息在 [`HomeModel`] 里，切换页面后保留；内存和连接数只在流量卡片显示时订阅，
 //! IP 信息只在它的卡片显示时查询。
 
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cg_config::profile::{ProfileItem, ProfileKind};
-use cg_config::settings::{HomeCard, Page};
+use cg_config::settings::{HomeCard, Page, TestSite, UiSettings};
 use cg_config::{AppSettings, Profiles};
 use cg_core::CoreError;
 use cg_core::core::manager::{CoreState, RunMode, RunState};
@@ -18,6 +19,9 @@ use cg_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::form::{Field, Form};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -26,16 +30,19 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, px,
 };
 use rust_i18n::t;
+use url::Url;
 
-use super::common::{core_status, empty};
+use super::common::{core_status, delay_badge, empty, opens_dialog};
 use super::proxies::render_delay;
 use crate::app::home::{IpLookup, Sample};
 use crate::app::{self, notify, window};
@@ -44,12 +51,14 @@ use crate::{fmt, models};
 const MODES: [TunnelMode; 3] = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
 
 const CHART_HEIGHT: f32 = 160.;
+const SITE_DIALOG_WIDTH: f32 = 440.;
 
 fn card_key(card: HomeCard) -> &'static str {
     match card {
         HomeCard::Profile => "profile",
         HomeCard::CurrentProxy => "current_proxy",
         HomeCard::Network => "network",
+        HomeCard::TestSites => "test_sites",
         HomeCard::Traffic => "traffic",
         HomeCard::IpInfo => "ip_info",
         HomeCard::System => "system",
@@ -65,6 +74,7 @@ fn card_icon(card: HomeCard) -> Lucide {
         HomeCard::Profile => Lucide::FileText,
         HomeCard::CurrentProxy => Lucide::Globe,
         HomeCard::Network => Lucide::Network,
+        HomeCard::TestSites => Lucide::Gauge,
         HomeCard::Traffic => Lucide::Activity,
         HomeCard::IpInfo => Lucide::MapPin,
         HomeCard::System => Lucide::Monitor,
@@ -214,6 +224,7 @@ impl HomePage {
             HomeCard::Profile => profile_card(cx),
             HomeCard::CurrentProxy => proxy_card(cx),
             HomeCard::Network => (None, network_card(cx)),
+            HomeCard::TestSites => test_sites_card(cx),
             HomeCard::Traffic => (None, self.traffic_card(cx)),
             HomeCard::IpInfo => ip_card(cx),
             HomeCard::System => system_card(cx),
@@ -865,4 +876,286 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     ];
 
     (Some(action.into_any_element()), info_rows(rows, cx).into_any_element())
+}
+
+// ---------------------------------------------------------------------------
+// 网站测试卡片（ui.test_sites，对应 CVR 的 test_list）
+
+fn test_site(url: String, cx: &mut App) {
+    let models = app::models(cx).clone();
+    if models.run.read(cx).get().core.is_running() {
+        models.home.update(cx, |home, cx| home.test_site(url, cx));
+    }
+}
+
+fn test_all_sites(cx: &mut App) {
+    let models = app::models(cx).clone();
+    if models.run.read(cx).get().core.is_running() {
+        let urls: Vec<String> = models::settings(cx).ui.test_sites.iter().map(|s| s.url.clone()).collect();
+        models.home.update(cx, |home, cx| home.test_all_sites(urls, cx));
+    }
+}
+
+fn save_sites(sites: Vec<TestSite>, cx: &mut App) {
+    models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| s.ui.test_sites = sites.clone());
+}
+
+fn remove_site(site: &TestSite, cx: &mut App) {
+    let mut sites = models::settings(cx).ui.test_sites.clone();
+    if let Some(ix) = sites.iter().position(|s| s == site) {
+        sites.remove(ix);
+        save_sites(sites, cx);
+    }
+}
+
+/// 补上省略的 `https://`，只接受带主机名的 http(s) 地址。返回地址和主机名
+fn parse_site_url(text: &str) -> Option<(String, String)> {
+    let text = text.trim();
+    let text = if text.contains("://") { text.to_owned() } else { format!("https://{text}") };
+    let url = Url::parse(&text).ok()?;
+    let host = url.host_str().filter(|h| !h.is_empty())?.to_owned();
+    matches!(url.scheme(), "http" | "https").then_some((text, host))
+}
+
+fn site_host(url: &str) -> String {
+    Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| url.to_owned())
+}
+
+fn test_sites_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
+    let models = app::models(cx);
+    let running = models.run.read(cx).get().core.is_running();
+    let testing = models.home.read(cx).is_testing_sites();
+    let sites = models::settings(cx).ui.test_sites.clone();
+    let is_default = sites == UiSettings::default().test_sites;
+
+    let actions = h_flex()
+        .gap_1()
+        .when(!is_default, |this| {
+            this.child(
+                Button::new("home-restore-sites")
+                    .xsmall()
+                    .ghost()
+                    .cursor_pointer()
+                    .icon(Icon::from(Lucide::Undo2))
+                    .tooltip(SharedString::from(t!("home.sites.restore_defaults")))
+                    .on_click(|_, _, cx| save_sites(UiSettings::default().test_sites, cx)),
+            )
+        })
+        .child(
+            Button::new("home-add-site")
+                .xsmall()
+                .ghost()
+                .cursor_pointer()
+                .icon(Icon::from(Lucide::Plus))
+                .tooltip(SharedString::from(t!("home.sites.add")))
+                .on_click(|_, window, cx| open_site_dialog(None, window, cx)),
+        )
+        .child(
+            Button::new("home-test-all-sites")
+                .xsmall()
+                .ghost()
+                .icon(Icon::from(Lucide::Zap))
+                .tooltip(SharedString::from(t!("home.sites.test_all")))
+                .loading(testing)
+                .disabled(!running || sites.is_empty() || testing)
+                .when(running && !sites.is_empty() && !testing, |this| this.cursor_pointer())
+                .on_click(|_, _, cx| test_all_sites(cx)),
+        )
+        .into_any_element();
+
+    let body = if sites.is_empty() {
+        v_flex()
+            .gap_2()
+            .items_start()
+            .child(hint(t!("home.sites.empty"), cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("home-empty-restore-sites")
+                            .small()
+                            .ghost()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::Undo2))
+                            .label(SharedString::from(t!("home.sites.restore_defaults")))
+                            .on_click(|_, _, cx| save_sites(UiSettings::default().test_sites, cx)),
+                    )
+                    .child(
+                        Button::new("home-empty-add-site")
+                            .small()
+                            .primary()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::Plus))
+                            .label(SharedString::from(t!("home.sites.add")))
+                            .on_click(|_, window, cx| open_site_dialog(None, window, cx)),
+                    ),
+            )
+            .into_any_element()
+    } else {
+        let items = sites.iter().enumerate().map(|(ix, site)| render_site_item(ix, site, running, cx));
+        div().grid().grid_cols(2).gap_2().children(items).into_any_element()
+    };
+
+    (Some(actions), body)
+}
+
+fn render_site_item(ix: usize, site: &TestSite, running: bool, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let result = app::models(cx).home.read(cx).site_result(&site.url);
+    let url = site.url.clone();
+    let badge_url = url.clone();
+    let menu_site = site.clone();
+    h_flex()
+        .id(("home-site", ix))
+        .px_2p5()
+        .py_2()
+        .gap_2()
+        .min_w_0()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .when(running, |this| {
+            this.cursor_pointer()
+                .hover(|style| style.bg(theme.list_hover))
+                .on_click(move |_, _, cx| test_site(url.clone(), cx))
+        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().font_medium().truncate().child(site.name.clone()))
+                .child(div().text_xs().truncate().text_color(theme.muted_foreground).child(site_host(&site.url))),
+        )
+        .child(delay_badge(("home-site-delay", ix), result, cx, move |cx| test_site(badge_url.clone(), cx)).text_xs())
+        .child(
+            div().id(("home-site-menu-wrap", ix)).on_click(|_, _, cx| cx.stop_propagation()).child(
+                Button::new(("home-site-menu", ix))
+                    .xsmall()
+                    .ghost()
+                    .cursor_pointer()
+                    .icon(Icon::from(Lucide::EllipsisVertical))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let (edit, remove) = (menu_site.clone(), menu_site.clone());
+                        menu.item(
+                            PopupMenuItem::new(SharedString::from(t!("common.edit")))
+                                .icon(Icon::from(Lucide::SquarePen))
+                                .on_click(opens_dialog(move |window, cx| {
+                                    open_site_dialog(Some(edit.clone()), window, cx)
+                                })),
+                        )
+                        .item(
+                            PopupMenuItem::new(SharedString::from(t!("common.delete")))
+                                .icon(Icon::from(Lucide::Trash))
+                                .on_click(move |_, _, cx| remove_site(&remove, cx)),
+                        )
+                    }),
+            ),
+        )
+}
+
+fn open_site_dialog(original: Option<TestSite>, window: &mut Window, cx: &mut App) {
+    let title = SharedString::from(if original.is_some() { t!("home.sites.edit") } else { t!("home.sites.add") });
+    let view = cx.new(|cx| SiteDialog::new(original, window, cx));
+    let initial_focus = Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if initial_focus.replace(false) {
+            view.read(cx).name.focus_handle(cx).focus(window, cx);
+        }
+        let view_ok = view.clone();
+        dialog
+            .title(title.clone())
+            .w(px(SITE_DIALOG_WIDTH))
+            .overlay_closable(false)
+            .on_ok(move |_, _, cx| view_ok.update(cx, |view, cx| view.save(cx)))
+            .child(view.clone())
+    });
+}
+
+struct SiteDialog {
+    name: Entity<InputState>,
+    url: Entity<InputState>,
+    original: Option<TestSite>,
+    error: Option<SharedString>,
+}
+
+impl SiteDialog {
+    fn new(original: Option<TestSite>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (name, url) = original.as_ref().map(|s| (s.name.clone(), s.url.clone())).unwrap_or_default();
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("home.sites.name_placeholder")).default_value(name)
+        });
+        let url = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.url_placeholder")).default_value(url));
+        Self { name, url, original, error: None }
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((url, host)) = parse_site_url(&self.url.read(cx).value()) else {
+            self.error = Some(t!("home.sites.invalid_url").into());
+            cx.notify();
+            return false;
+        };
+        let name = self.name.read(cx).value().trim().to_owned();
+        let site = TestSite { name: if name.is_empty() { host } else { name }, url };
+        let mut sites = models::settings(cx).ui.test_sites.clone();
+        match self.original.as_ref().and_then(|o| sites.iter().position(|s| s == o)) {
+            Some(ix) => sites[ix] = site,
+            None => sites.push(site),
+        }
+        save_sites(sites, cx);
+        true
+    }
+}
+
+impl Render for SiteDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .gap_3()
+            .child(
+                Form::vertical()
+                    .child(Field::new().label(SharedString::from(t!("home.sites.name"))).child(Input::new(&self.name)))
+                    .child(Field::new().label(SharedString::from(t!("home.sites.url"))).child(Input::new(&self.url))),
+            )
+            .when_some(self.error.clone(), |this, error| {
+                this.child(div().text_sm().text_color(theme.danger).child(error))
+            })
+            .child(
+                DialogFooter::new()
+                    .child(
+                        Button::new("cancel")
+                            .cursor_pointer()
+                            .label(SharedString::from(t!("common.cancel")))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("save")
+                            .primary()
+                            .cursor_pointer()
+                            .label(SharedString::from(t!("common.save")))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.save(cx) {
+                                    window.close_dialog(cx);
+                                }
+                            })),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_urls() {
+        let parsed = |text| parse_site_url(text).map(|(url, host)| format!("{url} {host}"));
+        assert_eq!(parsed(" github.com "), Some("https://github.com github.com".into()));
+        assert_eq!(parsed("http://127.0.0.1:8080/x"), Some("http://127.0.0.1:8080/x 127.0.0.1".into()));
+        for bad in ["", "   ", "ftp://example.com", "https://", "a b"] {
+            assert_eq!(parsed(bad), None, "{bad:?}");
+        }
+        assert_eq!(site_host("https://www.wikipedia.org/wiki"), "www.wikipedia.org");
+        assert_eq!(site_host("not a url"), "not a url");
+    }
 }

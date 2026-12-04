@@ -1269,6 +1269,9 @@ home:
     network:
       en: Network
       zh-CN: 网络
+    test_sites:
+      en: Website Tests
+      zh-CN: 网站测试
     traffic:
       en: Traffic
       zh-CN: 流量
@@ -1357,6 +1360,37 @@ home:
     source:
       en: "From %{source}, %{ago}"
       zh-CN: "来自 %{source}，%{ago}"
+  sites:
+    add:
+      en: Add Site
+      zh-CN: 添加网站
+    edit:
+      en: Edit Site
+      zh-CN: 编辑网站
+    test_all:
+      en: Test All
+      zh-CN: 全部测试
+    restore_defaults:
+      en: Restore Defaults
+      zh-CN: 恢复默认
+    empty:
+      en: No sites configured. Add one or restore the default list.
+      zh-CN: 还没有配置网站，可以添加或恢复默认列表。
+    name:
+      en: Name
+      zh-CN: 名称
+    name_placeholder:
+      en: Defaults to the host name
+      zh-CN: 留空时使用主机名
+    url:
+      en: URL
+      zh-CN: 网址
+    url_placeholder:
+      en: https://example.com
+      zh-CN: https://example.com
+    invalid_url:
+      en: Enter an http or https URL with a host name
+      zh-CN: 请输入带主机名的 http 或 https 网址
 
 tests:
   unlock_title:
