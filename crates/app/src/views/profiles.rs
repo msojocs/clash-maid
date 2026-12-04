@@ -16,7 +16,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -30,7 +29,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use super::common::opens_dialog;
+use super::common::{opens_dialog, spinner};
 use super::seq_editor::DragPreview;
 use super::{profile_editor, profile_info, seq_editor};
 use crate::app::{self, notify};
@@ -43,10 +42,18 @@ struct DraggedProfile {
     name: SharedString,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportKind {
+    Url,
+    Files,
+}
+
 pub struct ProfilesPage {
     url: Entity<InputState>,
-    /// 正在进行的导入（链接或文件），完成前导入按钮显示加载状态
-    importing: Option<Task<()>>,
+    /// 正在进行的导入（链接或文件），完成前对应按钮显示加载状态
+    importing: Option<(ImportKind, Task<()>)>,
+    /// 正在进行的“更新全部”任务；单独更新某一个订阅时不计入
+    updating_all: Option<Task<()>>,
     creating: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -65,7 +72,7 @@ impl ProfilesPage {
                 }
             }),
         ];
-        Self { url, importing: None, creating: false, _subscriptions: subscriptions }
+        Self { url, importing: None, updating_all: None, creating: false, _subscriptions: subscriptions }
     }
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,13 +89,16 @@ impl ProfilesPage {
         }
         self.url.update(cx, |input, cx| input.clean(window, cx));
         let task = app::import_url(url, None, cx);
-        self.importing = Some(cx.spawn(async move |this, cx| {
-            task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.importing = None;
-                cx.notify();
-            });
-        }));
+        self.importing = Some((
+            ImportKind::Url,
+            cx.spawn(async move |this, cx| {
+                task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.importing = None;
+                    cx.notify();
+                });
+            }),
+        ));
         cx.notify();
     }
 
@@ -129,13 +139,16 @@ impl ProfilesPage {
             return;
         }
         let tasks: Vec<Task<()>> = paths.into_iter().map(|path| app::import_file(path, cx)).collect();
-        self.importing = Some(cx.spawn(async move |this, cx| {
-            futures::future::join_all(tasks).await;
-            let _ = this.update(cx, |this, cx| {
-                this.importing = None;
-                cx.notify();
-            });
-        }));
+        self.importing = Some((
+            ImportKind::Files,
+            cx.spawn(async move |this, cx| {
+                futures::future::join_all(tasks).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.importing = None;
+                    cx.notify();
+                });
+            }),
+        ));
         cx.notify();
     }
 
@@ -160,8 +173,25 @@ impl ProfilesPage {
         .detach();
     }
 
+    fn update_all(&mut self, cx: &mut Context<Self>) {
+        if self.updating_all.is_some() {
+            return;
+        }
+        let task = app::update_all_profiles(cx);
+        self.updating_all = Some(cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.updating_all = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let importing = self.importing.is_some();
+        let importing_kind = self.importing.as_ref().map(|(kind, _)| *kind);
+        let importing = importing_kind.is_some();
+        let updating_all = self.updating_all.is_some();
         h_flex()
             .px_4()
             .py_3()
@@ -191,7 +221,7 @@ impl ProfilesPage {
                     .primary()
                     .icon(Icon::from(Lucide::Download))
                     .label(SharedString::from(t!("profiles.import")))
-                    .loading(importing)
+                    .loading(importing_kind == Some(ImportKind::Url))
                     .disabled(importing)
                     .when(!importing, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
@@ -202,6 +232,7 @@ impl ProfilesPage {
                     .ghost()
                     .icon(Icon::from(Lucide::FileUp))
                     .label(SharedString::from(t!("profiles.import_file")))
+                    .loading(importing_kind == Some(ImportKind::Files))
                     .disabled(importing)
                     .when(!importing, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
@@ -221,10 +252,13 @@ impl ProfilesPage {
                 Button::new("update-all")
                     .small()
                     .ghost()
-                    .cursor_pointer()
                     .icon(Icon::from(Lucide::RefreshCw))
+                    .loading_icon(Icon::from(Lucide::RefreshCw))
                     .label(SharedString::from(t!("profiles.update_all")))
-                    .on_click(|_, _, cx| app::update_all_profiles(cx)),
+                    .loading(updating_all)
+                    .disabled(updating_all)
+                    .when(!updating_all, |this| this.cursor_pointer())
+                    .on_click(cx.listener(|this, _, _, cx| this.update_all(cx))),
             )
     }
 }
@@ -352,7 +386,7 @@ fn render_card(
     });
 
     let state: AnyElement = if running {
-        Spinner::new().xsmall().into_any_element()
+        spinner().xsmall().into_any_element()
     } else if let Some(error) = error {
         let detail = format!("{}: {}", notify::error_title(error), error.detail);
         div()
@@ -390,7 +424,9 @@ fn render_card(
                     .xsmall()
                     .ghost()
                     .icon(Icon::from(Lucide::RefreshCw))
+                    .loading_icon(Icon::from(Lucide::RefreshCw))
                     .tooltip(SharedString::from(t!("profiles.update")))
+                    .loading(running)
                     .disabled(running)
                     .when(!running, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| app::update_profile(uid.clone(), cx)),

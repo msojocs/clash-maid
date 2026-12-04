@@ -25,7 +25,6 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
@@ -42,7 +41,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use url::Url;
 
-use super::common::{core_status, delay_badge, empty, opens_dialog};
+use super::common::{core_indicator, core_status, delay_badge, empty, opens_dialog, spinner};
 use super::proxies::render_delay;
 use crate::app::home::{IpLookup, Sample};
 use crate::app::{self, notify, window};
@@ -364,7 +363,7 @@ fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatu
     let state: AnyElement = if running {
         h_flex()
             .gap_2()
-            .child(Spinner::new().xsmall())
+            .child(spinner().xsmall())
             .child(SharedString::from(t!("home.updating")))
             .into_any_element()
     } else if let Some(error) = error {
@@ -431,7 +430,9 @@ fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatu
                             .xsmall()
                             .ghost()
                             .icon(Icon::from(Lucide::RefreshCw))
+                            .loading_icon(Icon::from(Lucide::RefreshCw))
                             .label(SharedString::from(t!("profiles.update")))
+                            .loading(running)
                             .disabled(running)
                             .when(!running, |this| this.cursor_pointer())
                             .on_click(move |_, _, cx| app::update_profile(uid.clone(), cx)),
@@ -458,8 +459,8 @@ fn proxy_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     let settings = models::settings(cx);
     let url = test_url(None, Some(&group.group), &settings.latency);
     let delays = models.delays.read(cx).get();
-    let testing = group.members.iter().any(|m| delays.is_testing(m.name(), &url));
     let name = group.name().to_owned();
+    let testing = models.home.read(cx).is_testing_group(&name);
     let now = group.group.now.clone();
     let member = now.as_deref().and_then(|n| group.member(n));
     let chain = view.chain(&name);
@@ -474,7 +475,10 @@ fn proxy_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             .loading(testing)
             .disabled(testing)
             .when(!testing, |this| this.cursor_pointer())
-            .on_click(move |_, _, cx| app::core(cx).proxies().test_group(&name, None).detach())
+            .on_click(move |_, _, cx| {
+                let home = app::models(cx).home.clone();
+                home.update(cx, |home, cx| home.test_group(name.clone(), cx));
+            })
             .into_any_element()
     };
 
@@ -709,6 +713,7 @@ fn ip_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
                 .xsmall()
                 .ghost()
                 .icon(Icon::from(Lucide::RefreshCw))
+                .loading_icon(Icon::from(Lucide::RefreshCw))
                 .tooltip(SharedString::from(t!("common.refresh")))
                 .loading(lookup.is_loading())
                 .disabled(lookup.is_loading())
@@ -727,7 +732,7 @@ fn ip_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             .gap_2()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(Spinner::new().xsmall())
+            .child(spinner().xsmall())
             .child(SharedString::from(t!("home.ip.looking_up")))
             .into_any_element(),
     };
@@ -828,15 +833,19 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
         _ => None,
     };
     let running = run.core.is_running();
+    let reloading = matches!(run.core, CoreState::Reloading { .. });
     let busy = matches!(run.core, CoreState::Starting { .. } | CoreState::Stopping);
 
     let action = if running {
         Button::new("restart-core")
             .xsmall()
             .ghost()
-            .cursor_pointer()
             .icon(Icon::from(Lucide::RotateCw))
+            .loading_icon(Icon::from(Lucide::RotateCw))
             .tooltip(SharedString::from(t!("command.restart_core")))
+            .loading(reloading)
+            .disabled(reloading)
+            .when(!reloading, |this| this.cursor_pointer())
             .on_click(|_, _, cx| app::run(crate::command::Command::RestartCore, cx))
     } else {
         Button::new("start-core")
@@ -854,7 +863,7 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     let rows: [(SharedString, AnyElement); 6] = [
         (
             t!("home.core_state").into(),
-            h_flex().gap_2().child(div().size_2().rounded_full().bg(color)).child(state).into_any_element(),
+            h_flex().gap_2().child(core_indicator(&run.core, color, cx)).child(state).into_any_element(),
         ),
         (
             t!("settings.core.version").into(),
@@ -924,7 +933,7 @@ fn site_host(url: &str) -> String {
 fn test_sites_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     let models = app::models(cx);
     let running = models.run.read(cx).get().core.is_running();
-    let testing = models.home.read(cx).is_testing_sites();
+    let testing = models.home.read(cx).is_testing_all_sites();
     let sites = models::settings(cx).ui.test_sites.clone();
     let is_default = sites == UiSettings::default().test_sites;
 

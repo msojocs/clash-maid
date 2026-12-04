@@ -44,6 +44,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use serde_yaml_ng::Value;
 
+use super::common::spinner;
 use super::dns_dialog;
 use super::text_dialog::{Preset, TextDialog};
 use crate::app::hotkeys::{self, Hotkeys, Unavailable};
@@ -923,6 +924,7 @@ fn service_status_field() -> SettingField<SharedString> {
             .small()
             .ghost()
             .icon(Icon::from(Lucide::RefreshCw))
+            .loading_icon(Icon::from(Lucide::RefreshCw))
             .tooltip(SharedString::from(t!("settings.tun.check_service")))
             .loading(checking)
             .disabled(disabled)
@@ -1133,6 +1135,7 @@ fn core_page(cx: &App) -> SettingPage {
         Button::new("restart-core")
             .small()
             .icon(Icon::from(Lucide::RotateCw))
+            .loading_icon(Icon::from(Lucide::RotateCw))
             .label(SharedString::from(t!("settings.core.restart_button")))
             .loading(busy)
             .disabled(busy)
@@ -1417,6 +1420,7 @@ fn upgrade_item(cx: &App) -> SettingItem {
             let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
             return h_flex()
                 .gap_2()
+                .child(spinner().xsmall())
                 .child(div().w_32().child(Progress::new("core-upgrade-progress").xsmall().value(percent)))
                 .child(
                     Button::new("cancel-core-upgrade")
@@ -1439,6 +1443,7 @@ fn upgrade_item(cx: &App) -> SettingItem {
         } else {
             Button::new("check-core-update")
                 .icon(Icon::from(Lucide::RefreshCw))
+                .loading_icon(Icon::from(Lucide::RefreshCw))
                 .label(SharedString::from(t!("settings.core.upgrade_check")))
         };
         button
@@ -1483,6 +1488,7 @@ fn geo_item(cx: &App) -> SettingItem {
             let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
             return h_flex()
                 .gap_2()
+                .child(spinner().xsmall())
                 .child(div().w_32().child(Progress::new("geo-progress").xsmall().value(percent)))
                 .when(geo.cancellable(), |this| {
                     this.child(
@@ -1498,6 +1504,7 @@ fn geo_item(cx: &App) -> SettingItem {
                 .into_any_element();
         }
         let busy = geo.busy();
+        let importing = matches!(geo.progress(), GeoProgress::Importing);
         let import = model.clone();
         h_flex()
             .gap_2()
@@ -1507,6 +1514,7 @@ fn geo_item(cx: &App) -> SettingItem {
                     .outline()
                     .icon(Icon::from(Lucide::FileUp))
                     .label(SharedString::from(t!("settings.core.geo_import")))
+                    .loading(importing)
                     .disabled(busy)
                     .when(!busy, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| import.update(cx, |geo, cx| geo.pick_files(cx))),
@@ -1516,7 +1524,7 @@ fn geo_item(cx: &App) -> SettingItem {
                     .small()
                     .icon(Icon::from(Lucide::Download))
                     .label(SharedString::from(t!("settings.core.geo_update")))
-                    .loading(busy)
+                    .loading(busy && !importing)
                     .disabled(busy)
                     .when(!busy, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| model.update(cx, |geo, cx| geo.update_all(cx))),
@@ -2114,6 +2122,7 @@ fn version_item(cx: &App) -> SettingItem {
         } else {
             Button::new("check-app-update")
                 .icon(Icon::from(Lucide::RefreshCw))
+                .loading_icon(Icon::from(Lucide::RefreshCw))
                 .label(SharedString::from(t!("settings.about.update_check")))
         };
         h_flex()

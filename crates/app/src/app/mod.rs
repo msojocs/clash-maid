@@ -89,6 +89,12 @@ pub struct Startup {
 pub fn init(startup: Startup, cx: &mut App) {
     let Startup { core, install, args, first_run, instances } = startup;
     gpui_kit::init(cx);
+    // 保证所有加载转圈动画持续旋转：Windows 关闭系统“动画效果”时 gpui-base 默认会冻结 Spinner 动画
+    gpui_kit::base::set_reduce_motion_preference(gpui_kit::base::ReduceMotionPreference::Allow, cx);
+    // 按钮 loading 内置的 Spinner 默认用 8 辐对称的 loader.svg，换成圆弧 loader-circle.svg 旋转反馈更清晰
+    gpui_kit::component::set_icon_resolver(cx, |path, _| {
+        (path == "icons/loader.svg").then(|| "icons/loader-circle.svg".into())
+    });
     cx.set_app_identity(cg_platform::APP_ID, cg_platform::APP_NAME);
 
     let models = Models::new(&core, cx);
@@ -250,7 +256,7 @@ fn run_now(command: Command, shortcut: bool, cx: &mut App) {
             Some(uid) => update_profile(uid, cx),
             None => notify::warning(t!("profiles.no_current"), cx),
         },
-        Command::UpdateAllProfiles => update_all_profiles(cx),
+        Command::UpdateAllProfiles => update_all_profiles(cx).detach(),
         Command::CloseAllConnections => {
             let task = core.call(|client| async move { client.close_all_connections().await });
             spawn_result(cx, async move { task.await.map(|()| Some(t!("toast.connections_closed").into_owned())) });
@@ -347,7 +353,7 @@ pub fn update_profile_via(uid: Uid, strategy: Option<Strategy>, cx: &mut App) {
     spawn_result(cx, async move { task.await.map(|_| Some(t!("profiles.updated", name = name).into_owned())) });
 }
 
-pub fn update_all_profiles(cx: &mut App) {
+pub fn update_all_profiles(cx: &mut App) -> Task<()> {
     let task = core(cx).profiles().update_all();
     cx.spawn(async move |cx| {
         let result = task.await;
@@ -366,7 +372,6 @@ pub fn update_all_profiles(cx: &mut App) {
             Err(e) => notify::core_error(&e, cx),
         });
     })
-    .detach();
 }
 
 /// 导入订阅链接，返回的任务在导入结束（无论成败）时完成

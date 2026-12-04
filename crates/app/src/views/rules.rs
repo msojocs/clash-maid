@@ -9,7 +9,6 @@ use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::tag::Tag;
@@ -23,7 +22,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
-use super::common::{centered, empty, icon_media, not_running};
+use super::common::{centered, empty, icon_media, not_running, spinner};
 use crate::app::rules::{self, RulesModel, Tab};
 use crate::app::{self, notify};
 use crate::fmt;
@@ -218,7 +217,7 @@ impl RulesPage {
             Button::new(t.key()).cursor_pointer().label(SharedString::from(label)).selected(tab == t)
         });
         let updatable = model.providers().iter().any(rules::updatable);
-        let updating = model.providers().iter().any(|p| model.updating(&p.name));
+        let updating = model.updating_all();
         let fetching = model.fetching();
         let (tabs, update_all, refresh) = (self.model.clone(), self.model.clone(), self.model.clone());
         h_flex()
@@ -246,6 +245,7 @@ impl RulesPage {
                         .small()
                         .ghost()
                         .icon(Icon::from(Lucide::RefreshCw))
+                        .loading_icon(Icon::from(Lucide::RefreshCw))
                         .label(SharedString::from(t!("providers.update_all")))
                         .loading(updating)
                         .disabled(!running || updating)
@@ -258,6 +258,7 @@ impl RulesPage {
                     .small()
                     .ghost()
                     .icon(Icon::from(Lucide::RotateCw))
+                    .loading_icon(Icon::from(Lucide::RotateCw))
                     .tooltip(SharedString::from(t!("common.refresh")))
                     .loading(fetching)
                     .disabled(!running || fetching)
@@ -269,10 +270,10 @@ impl RulesPage {
     fn render_loading(&self, cx: &App) -> AnyElement {
         let model = self.model.read(cx);
         if model.fetching() {
-            return centered(Spinner::new()).into_any_element();
+            return centered(spinner()).into_any_element();
         }
         let Some(err) = model.error() else {
-            return centered(Spinner::new()).into_any_element();
+            return centered(spinner()).into_any_element();
         };
         let refresh = self.model.clone();
         centered(
@@ -367,6 +368,7 @@ impl RulesPage {
                 .xsmall()
                 .ghost()
                 .icon(Icon::from(Lucide::RefreshCw))
+                .loading_icon(Icon::from(Lucide::RefreshCw))
                 .tooltip(SharedString::from(t!("providers.update")))
                 .loading(updating)
                 .disabled(!running || updating)

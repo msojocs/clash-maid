@@ -2,7 +2,7 @@
 //! 速率每推送一次取一个点（约每秒一次），首页没有打开时也在取，回到首页时曲线是连续的。
 //! 内核没有运行时没有推送，曲线停在原处。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -89,6 +89,10 @@ pub struct HomeModel {
     ip_hidden: bool,
     /// 网站测试卡片最近一次测速结果，按 URL 保存
     site_results: HashMap<String, DelayState>,
+    /// 由“测试全部网站”发起、尚未完成的 URL；单独点击某个网站时不计入
+    all_sites_pending: HashSet<String>,
+    /// 首页当前节点卡片正在执行“测速本组”的组名
+    testing_groups: HashMap<String, Task<()>>,
     _sampler: Subscription,
 }
 
@@ -101,6 +105,8 @@ impl HomeModel {
             ip: IpLookup::default(),
             ip_hidden: core.app_state().borrow().hide_ip,
             site_results: HashMap::new(),
+            all_sites_pending: HashSet::new(),
+            testing_groups: HashMap::new(),
             // 内核每秒推送一次速率，每次推送取一个点
             _sampler: cx.observe(traffic, |this, traffic, cx| {
                 let traffic = *traffic.read(cx).get();
@@ -169,12 +175,36 @@ impl HomeModel {
         cx.notify();
     }
 
+    pub fn is_testing_group(&self, name: &str) -> bool {
+        self.testing_groups.contains_key(name)
+    }
+
+    pub fn test_group(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.testing_groups.contains_key(&name) {
+            return;
+        }
+        let task = self.core.proxies().test_group(&name, None);
+        let key = name.clone();
+        self.testing_groups.insert(
+            name,
+            cx.spawn(async move |this, cx| {
+                let _ = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.testing_groups.remove(&key);
+                    cx.notify();
+                });
+            }),
+        );
+        cx.notify();
+    }
+
     pub fn site_result(&self, url: &str) -> Option<&DelayState> {
         self.site_results.get(url)
     }
 
-    pub fn is_testing_sites(&self) -> bool {
-        self.site_results.values().any(|r| *r == DelayState::Testing)
+    /// “测试全部网站”正在进行；单独测试某个网站时返回 false
+    pub fn is_testing_all_sites(&self) -> bool {
+        !self.all_sites_pending.is_empty()
     }
 
     /// 正在测试的网址不重复发起
@@ -191,6 +221,7 @@ impl HomeModel {
                 Err(e) => DelayState::Failed(format!("{}: {}", notify::error_title(&e), e.detail)),
             };
             let _ = this.update(cx, |this, cx| {
+                this.all_sites_pending.remove(&url);
                 this.site_results.insert(url, result);
                 cx.notify();
             });
@@ -200,8 +231,10 @@ impl HomeModel {
 
     pub fn test_all_sites(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
         for url in urls {
+            self.all_sites_pending.insert(url.clone());
             self.test_site(url, cx);
         }
+        cx.notify();
     }
 }
 

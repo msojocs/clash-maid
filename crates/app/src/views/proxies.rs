@@ -60,6 +60,10 @@ pub struct ProxiesPage {
     scroll: VirtualListScrollHandle,
     /// 正在进行的“全部测速”；drop 时取消
     testing_all: Option<Task<()>>,
+    /// 正在执行“测速本组”的组名；单独测某一个节点时不计入
+    testing_groups: HashMap<String, Task<()>>,
+    /// 正在手动刷新代理列表
+    refreshing: Option<Task<()>>,
     /// 有值时主体显示代理集而不是代理组
     providers: Option<(Entity<ProvidersPanel>, Subscription)>,
     /// 链式代理编辑面板是否展开
@@ -159,6 +163,8 @@ impl ProxiesPage {
             dirty: true,
             scroll: VirtualListScrollHandle::new(),
             testing_all: None,
+            testing_groups: HashMap::new(),
+            refreshing: None,
             providers: None,
             chain_open: false,
             chain_draft: Vec::new(),
@@ -253,6 +259,40 @@ impl ProxiesPage {
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing.is_some() {
+            return;
+        }
+        let task = app::core(cx).proxies().refresh();
+        self.refreshing = Some(cx.spawn(async move |this, cx| {
+            let _ = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.refreshing = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn test_group(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.testing_groups.contains_key(&name) {
+            return;
+        }
+        let task = app::core(cx).proxies().test_group(&name, None);
+        let key = name.clone();
+        self.testing_groups.insert(
+            name,
+            cx.spawn(async move |this, cx| {
+                let _ = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.testing_groups.remove(&key);
+                    cx.notify();
+                });
+            }),
+        );
         cx.notify();
     }
 
@@ -476,13 +516,14 @@ impl ProxiesPage {
                     .gap_2()
                     .map(|this| match &self.providers {
                         Some((panel, _)) => {
-                            let updating = panel.read(cx).updating();
+                            let updating = panel.read(cx).updating_all();
                             let panel = panel.clone();
                             this.child(
                                 Button::new("update-providers")
                                     .small()
                                     .ghost()
                                     .icon(Icon::from(Lucide::RefreshCw))
+                                    .loading_icon(Icon::from(Lucide::RefreshCw))
                                     .label(SharedString::from(t!("providers.update_all")))
                                     .loading(updating)
                                     .disabled(!running || updating)
@@ -529,16 +570,19 @@ impl ProxiesPage {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_providers(cx))),
                         )
                     })
-                    .child(
+                    .child({
+                        let refreshing = self.refreshing.is_some();
                         Button::new("refresh")
                             .small()
                             .ghost()
                             .icon(Icon::from(Lucide::RefreshCw))
+                            .loading_icon(Icon::from(Lucide::RefreshCw))
                             .tooltip(SharedString::from(t!("common.refresh")))
-                            .disabled(!running)
-                            .when(running, |this| this.cursor_pointer())
-                            .on_click(|_, _, cx| app::core(cx).proxies().refresh().detach()),
-                    ),
+                            .loading(refreshing)
+                            .disabled(!running || refreshing)
+                            .when(running && !refreshing, |this| this.cursor_pointer())
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                    }),
             )
     }
 
@@ -622,10 +666,8 @@ impl ProxiesPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let settings = models::settings(cx);
-        let url = test_url(None, Some(&group.group), &settings.latency);
-        let delays = app::models(cx).delays.read(cx).get();
-        let testing = group.members.iter().any(|m| delays.is_testing(m.name(), &url));
         let name = group.name().to_owned();
+        let testing = self.testing_groups.contains_key(&name);
         let collapsed = self.collapsed.contains(&name);
         let tools = self.tools.get(&name);
         let sort = tools.map(|t| t.sort).unwrap_or_default();
@@ -710,7 +752,7 @@ impl ProxiesPage {
                     .loading(testing)
                     .disabled(testing)
                     .when(!testing, |this| this.cursor_pointer())
-                    .on_click(move |_, _, cx| app::core(cx).proxies().test_group(&group_name, None).detach())
+                    .on_click(cx.listener(move |this, _, _, cx| this.test_group(group_name.clone(), cx)))
             })
             .on_click(listener(|this, name, _, cx| this.toggle_group(name, cx)))
     }

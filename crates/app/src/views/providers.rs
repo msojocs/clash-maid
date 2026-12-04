@@ -1,7 +1,7 @@
 //! 代理页的代理集视图：来源、节点数、订阅用量，立即更新与健康检查（docs/05-profiles.md §5）。
 //! 代理集由 mihomo 按 `interval` 自行更新，这里只展示并提供手动入口。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use cg_mihomo::ProxyProvider;
@@ -25,6 +25,8 @@ use crate::fmt;
 pub struct ProvidersPanel {
     /// 代理集名 → 正在进行的操作；同一个代理集同时只做一件事
     busy: HashMap<String, Op>,
+    /// 由“更新全部”发起、尚未完成的代理集；单独更新某一项时不计入
+    updating_all_pending: HashSet<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -37,19 +39,27 @@ enum Op {
 impl ProvidersPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let proxies = app::models(cx).proxies.clone();
-        Self { busy: HashMap::new(), _subscriptions: vec![cx.observe(&proxies, |_, _, cx| cx.notify())] }
+        Self {
+            busy: HashMap::new(),
+            updating_all_pending: HashSet::new(),
+            _subscriptions: vec![cx.observe(&proxies, |_, _, cx| cx.notify())],
+        }
     }
 
-    /// 有代理集正在更新
-    pub fn updating(&self) -> bool {
-        self.busy.values().any(|op| *op == Op::Update)
+    /// “更新全部”正在进行；单独更新单个代理集时返回 false
+    pub fn updating_all(&self) -> bool {
+        !self.updating_all_pending.is_empty()
     }
 
     pub fn update_all(&mut self, cx: &mut Context<Self>) {
         let view = app::models(cx).proxies.read(cx).get().clone();
         for provider in view.providers.iter().filter(|p| updatable(p)) {
+            if self.busy.get(&provider.name) != Some(&Op::Check) {
+                self.updating_all_pending.insert(provider.name.clone());
+            }
             self.run(&provider.name, Op::Update, cx);
         }
+        cx.notify();
     }
 
     fn run(&mut self, name: &str, op: Op, cx: &mut Context<Self>) {
@@ -67,6 +77,7 @@ impl ProvidersPanel {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy.remove(&name);
+                this.updating_all_pending.remove(&name);
                 cx.notify();
                 if let Err(e) = result {
                     notify::core_error(&e, cx);
@@ -132,6 +143,7 @@ impl ProvidersPanel {
                         .xsmall()
                         .ghost()
                         .icon(Icon::from(Lucide::RefreshCw))
+                        .loading_icon(Icon::from(Lucide::RefreshCw))
                         .tooltip(SharedString::from(t!("providers.update")))
                         .loading(busy == Some(Op::Update))
                         .disabled(busy.is_some())

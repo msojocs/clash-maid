@@ -41,6 +41,8 @@ pub struct RulesModel {
     generation: u64,
     /// 正在更新的规则集
     updating: HashSet<String>,
+    /// 由“更新全部”发起、尚未完成的规则集；单独更新某一项时不计入
+    updating_all_pending: HashSet<String>,
     viewers: usize,
     /// 内核上次是否处于 Running
     running: bool,
@@ -65,6 +67,7 @@ impl RulesModel {
                 error: None,
                 generation: 0,
                 updating: HashSet::new(),
+                updating_all_pending: HashSet::new(),
                 viewers: 0,
                 running,
                 _subscription: cx.observe(run, |this: &mut Self, run, cx| {
@@ -110,6 +113,11 @@ impl RulesModel {
 
     pub fn updating(&self, provider: &str) -> bool {
         self.updating.contains(provider)
+    }
+
+    /// “更新全部”正在进行；单独更新单个规则集时返回 false
+    pub fn updating_all(&self) -> bool {
+        !self.updating_all_pending.is_empty()
     }
 
     pub fn tab(&self) -> Tab {
@@ -237,6 +245,7 @@ impl RulesModel {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.updating.remove(&name);
+                this.updating_all_pending.remove(&name);
                 match result {
                     Ok(()) => this.refresh(cx),
                     Err(e) => {
@@ -252,8 +261,10 @@ impl RulesModel {
     pub fn update_all(&mut self, cx: &mut Context<Self>) {
         let names: Vec<_> = self.providers.iter().filter(|p| updatable(p)).map(|p| p.name.clone()).collect();
         for name in names {
+            self.updating_all_pending.insert(name.clone());
             self.update_provider(&name, cx);
         }
+        cx.notify();
     }
 
     fn rearrange(&mut self, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 //! “测试”页的解锁检测结果（docs/06-ui.md §4）：按服务记下最近一次检测的状态与时间，离开页面再回来还在。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cg_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
 use gpui_kit::{App, AppContext as _, Context, Entity};
@@ -10,6 +10,8 @@ use crate::app::{self, notify};
 #[derive(Default)]
 pub struct UnlockModel {
     results: HashMap<UnlockService, UnlockResult>,
+    /// 由“全部检测”发起、尚未完成的服务；单独检测某一项时不计入
+    all_pending: HashSet<UnlockService>,
 }
 
 impl UnlockModel {
@@ -21,8 +23,9 @@ impl UnlockModel {
         self.results.get(&service)
     }
 
-    pub fn is_testing(&self) -> bool {
-        self.results.values().any(|r| r.status == UnlockStatus::Testing)
+    /// “全部检测”正在进行；单独检测单个项目时返回 false
+    pub fn is_testing_all(&self) -> bool {
+        !self.all_pending.is_empty()
     }
 
     pub fn is_service_testing(&self, service: UnlockService) -> bool {
@@ -46,6 +49,7 @@ impl UnlockModel {
             };
             let _ = this.update(cx, |this, cx| {
                 this.results.insert(service, result);
+                this.all_pending.remove(&service);
                 cx.notify();
             });
         })
@@ -54,7 +58,9 @@ impl UnlockModel {
 
     pub fn check_all(&mut self, cx: &mut Context<Self>) {
         for service in UnlockService::ALL {
+            self.all_pending.insert(service);
             self.check(service, cx);
         }
+        cx.notify();
     }
 }

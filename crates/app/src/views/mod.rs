@@ -24,7 +24,6 @@ use cg_config::settings::Page;
 use cg_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -237,7 +236,7 @@ impl MainView {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().size_2().rounded_full().bg(color))
+                    .child(common::core_indicator(&run.core, color, cx))
                     .child(label)
                     .when_some(run.core_version.clone().filter(|_| running), |this, v| this.child(v)),
             )
@@ -292,7 +291,7 @@ impl MainView {
             .items_center()
             .justify_center()
             .bg(cx.theme().background.opacity(0.85))
-            .child(h_flex().gap_3().child(Spinner::new()).child(SharedString::from(t!("quitting"))))
+            .child(h_flex().gap_3().child(common::spinner()).child(SharedString::from(t!("quitting"))))
     }
 }
 

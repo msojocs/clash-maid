@@ -5,7 +5,6 @@ use cg_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,7 +15,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 use rust_i18n::t;
 
-use super::common::auto_columns;
+use super::common::{auto_columns, spinner};
 use crate::{app, fmt};
 
 const CARD_MIN_WIDTH: f32 = 260.;
@@ -81,7 +80,7 @@ impl UnlockPage {
     fn render_header(&self, core: &CoreState, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let running = core.is_running();
-        let testing = app::models(cx).unlock.read(cx).is_testing();
+        let testing = app::models(cx).unlock.read(cx).is_testing_all();
         let busy = matches!(core, CoreState::Starting { .. } | CoreState::Stopping);
         let note = if running {
             div().text_color(theme.muted_foreground).child(SharedString::from(t!("tests.unlock_desc")))
@@ -120,6 +119,7 @@ impl UnlockPage {
                     .small()
                     .primary()
                     .icon(Icon::from(Lucide::RefreshCw))
+                    .loading_icon(Icon::from(Lucide::RefreshCw))
                     .label(SharedString::from(t!("tests.test_all")))
                     .loading(testing)
                     .disabled(!running || testing)
@@ -184,6 +184,7 @@ fn render_card(ix: usize, service: UnlockService, running: bool, cx: &App) -> im
                             .xsmall()
                             .ghost()
                             .icon(Icon::from(Lucide::RefreshCw))
+                            .loading_icon(Icon::from(Lucide::RefreshCw))
                             .loading(testing)
                             .disabled(!running || testing)
                             .when(running && !testing, |this| this.cursor_pointer())
@@ -215,7 +216,7 @@ fn render_status(ix: usize, result: Option<&UnlockResult>, cx: &App) -> impl Int
                 None,
             ),
             Some(UnlockStatus::Testing) => (
-                Spinner::new().xsmall().into_any_element(),
+                spinner().xsmall().into_any_element(),
                 t!("tests.status.testing").into(),
                 theme.muted_foreground,
                 theme.border,

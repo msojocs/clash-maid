@@ -15,8 +15,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use rust_i18n::t;
 
@@ -29,6 +29,11 @@ const SIDEBAR_WIDTH: (f32, f32) = (255.0, 48.0);
 
 pub fn centered(content: impl IntoElement) -> impl IntoElement {
     v_flex().size_full().items_center().justify_center().child(content)
+}
+
+/// 统一的加载转圈图标：圆弧轮廓配线性匀速旋转，小尺寸下也清晰可辨
+pub fn spinner() -> Spinner {
+    Spinner::new().icon(Icon::from(Lucide::LoaderCircle)).ease(gpui_kit::linear)
 }
 
 pub fn icon_media(icon: Lucide) -> EmptyMedia {
@@ -66,6 +71,25 @@ pub fn core_status(core: &CoreState, cx: &App) -> (SharedString, Hsla) {
         CoreState::Failed { .. } => ("core.failed", theme.danger),
     };
     (t!(key).into(), color)
+}
+
+/// 内核处于过渡加载状态（启动、重载、停止，或启动前下载 geo 数据）
+pub fn core_busy(core: &CoreState, cx: &App) -> bool {
+    if !core.is_running()
+        && matches!(crate::app::models(cx).geo.read(cx).progress(), GeoProgress::Downloading { .. })
+    {
+        return true;
+    }
+    matches!(core, CoreState::Starting { .. } | CoreState::Reloading { .. } | CoreState::Stopping)
+}
+
+/// 内核状态指示器：过渡加载时显示旋转图标，其余状态显示彩色圆点
+pub fn core_indicator(core: &CoreState, color: Hsla, cx: &App) -> AnyElement {
+    if core_busy(core, cx) {
+        spinner().xsmall().color(color).into_any_element()
+    } else {
+        div().size_2().rounded_full().bg(color).into_any_element()
+    }
 }
 
 /// 内核没有运行时的提示和启动按钮
@@ -130,7 +154,7 @@ pub fn delay_badge(
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let content = match delay {
-        Some(DelayState::Testing) => Spinner::new().xsmall().into_any_element(),
+        Some(DelayState::Testing) => spinner().xsmall().into_any_element(),
         Some(state) => {
             div().text_color(delay_color(state, cx)).child(fmt::delay(state).unwrap_or_default()).into_any_element()
         }
