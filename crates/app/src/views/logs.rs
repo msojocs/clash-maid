@@ -45,8 +45,6 @@ impl LogsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
         let model = models.logs.clone();
-        model.update(cx, |model, cx| model.acquire(cx));
-        cx.on_release(|this, cx| this.model.update(cx, |model, _| model.release())).detach();
 
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_uniform_item_height(px(ROW_H)));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("logs.search")));

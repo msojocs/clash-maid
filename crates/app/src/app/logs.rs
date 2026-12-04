@@ -1,5 +1,5 @@
-//! 日志页的数据（docs/06-ui.md §5）：最近 5000 条、显示的级别、暂停状态。放在全局，切换页面后还在；
-//! 只在有页面查看时订阅内核日志。
+//! 日志页的数据（docs/06-ui.md §5）：最近 5000 条、显示的级别、暂停状态。放在全局，内核运行时
+//! 持续在后台订阅并记录，不依赖日志页是否打开，切换页面后保留。
 //!
 //! 每条日志有一个只增不减的序号，页面据此增量更新列表：缓冲满了从前面挤掉，新的接在后面。
 
@@ -23,23 +23,25 @@ pub struct LogsModel {
     held: VecDeque<LogEntry>,
     /// 来不及处理而丢弃的条数，包括暂停期间超出上限的
     dropped: usize,
-    viewers: usize,
     /// 持有日志订阅，drop 时释放
     pump: Option<Task<()>>,
 }
 
 impl LogsModel {
     pub fn new(core: &AppCore, cx: &mut App) -> Entity<Self> {
-        cx.new(|_| Self {
-            core: core.clone(),
-            level: LogLevel::Info,
-            entries: VecDeque::new(),
-            first: 0,
-            paused: false,
-            held: VecDeque::new(),
-            dropped: 0,
-            viewers: 0,
-            pump: None,
+        cx.new(|cx| {
+            let mut this = Self {
+                core: core.clone(),
+                level: LogLevel::Info,
+                entries: VecDeque::new(),
+                first: 0,
+                paused: false,
+                held: VecDeque::new(),
+                dropped: 0,
+                pump: None,
+            };
+            this.subscribe(cx);
+            this
         })
     }
 
@@ -78,9 +80,7 @@ impl LogsModel {
             return;
         }
         self.level = level;
-        if self.pump.is_some() {
-            self.subscribe(cx);
-        }
+        self.subscribe(cx);
         cx.notify();
     }
 
@@ -99,21 +99,6 @@ impl LogsModel {
         self.held.clear();
         self.dropped = 0;
         cx.notify();
-    }
-
-    /// 页面打开时调用，与 [`Self::release`] 成对
-    pub fn acquire(&mut self, cx: &mut Context<Self>) {
-        self.viewers += 1;
-        if self.viewers == 1 {
-            self.subscribe(cx);
-        }
-    }
-
-    pub fn release(&mut self) {
-        self.viewers = self.viewers.saturating_sub(1);
-        if self.viewers == 0 {
-            self.pump = None;
-        }
     }
 
     fn subscribe(&mut self, cx: &mut Context<Self>) {
