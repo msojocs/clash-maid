@@ -90,7 +90,7 @@ impl SitesPage {
         Self { _subscriptions: subscriptions }
     }
 
-    fn render_header(&self, core: &CoreState, count: usize, cx: &App) -> impl IntoElement {
+    fn render_header(&self, core: &CoreState, count: usize, is_default: bool, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let running = core.is_running();
         let testing = app::models(cx).sites.read(cx).is_testing();
@@ -120,6 +120,17 @@ impl SitesPage {
                         .on_click(|_, _, cx| app::start_core(cx)),
                 )
             })
+            .when(count > 0 && !is_default, |this| {
+                this.child(
+                    Button::new("restore-default-sites")
+                        .small()
+                        .ghost()
+                        .cursor_pointer()
+                        .icon(Icon::from(Lucide::Undo2))
+                        .label(SharedString::from(t!("tests.restore_defaults")))
+                        .on_click(|_, _, cx| save_sites(UiSettings::default().test_sites, cx)),
+                )
+            })
             .child(
                 Button::new("add-site")
                     .small()
@@ -146,6 +157,7 @@ impl SitesPage {
 impl Render for SitesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sites = models::settings(cx).ui.test_sites.clone();
+        let is_default = sites == UiSettings::default().test_sites;
         let run = app::models(cx).run.read(cx).get().clone();
         let body = if sites.is_empty() {
             render_empty().into_any_element()
@@ -162,7 +174,7 @@ impl Render for SitesPage {
         };
         v_flex()
             .size_full()
-            .child(self.render_header(&run.core, sites.len(), cx))
+            .child(self.render_header(&run.core, sites.len(), is_default, cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }

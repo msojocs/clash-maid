@@ -539,10 +539,21 @@ impl Default for UiSettings {
             home_cards: HomeCard::ALL.to_vec(),
             menu: Page::ALL.to_vec(),
             test_sites: [
+                // 常用网站（参考 Clash Verge Rev 默认测试列表与解锁检测页）
+                ("Apple", "https://www.apple.com"),
                 ("GitHub", "https://github.com"),
                 ("Google", "https://www.google.com"),
                 ("YouTube", "https://www.youtube.com"),
-                ("Wikipedia", "https://www.wikipedia.org"),
+                ("ChatGPT", "https://chatgpt.com"),
+                ("Claude", "https://claude.ai"),
+                ("Gemini", "https://gemini.google.com"),
+                ("Netflix", "https://www.netflix.com"),
+                ("Disney+", "https://www.disneyplus.com"),
+                ("Prime Video", "https://www.primevideo.com"),
+                ("Spotify", "https://open.spotify.com"),
+                ("TikTok", "https://www.tiktok.com"),
+                ("Bilibili", "https://www.bilibili.com"),
+                ("Bahamut", "https://ani.gamer.com.tw"),
             ]
             .into_iter()
             .map(|(name, url)| TestSite { name: name.into(), url: url.into() })
