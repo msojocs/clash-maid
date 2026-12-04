@@ -244,7 +244,7 @@ impl TableDelegate for ConnectionsTable {
             None => column,
         };
         match col {
-            Col::Close => column.resizable(false).text_center(),
+            Col::Close => column.fixed_right().resizable(false).text_center(),
             col if col.right_aligned() => column.text_right(),
             _ => column,
         }
