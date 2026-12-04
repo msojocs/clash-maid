@@ -1,19 +1,24 @@
-//! 日志页：内核的实时日志，按级别显示、搜索、暂停、清空，跟随最新一条（docs/06-ui.md §4）。
-//! 数据在 [`LogsModel`] 里；页面只记下匹配的日志的序号，随数据增量更新。
+//! 日志页：内核的实时日志，按级别显示、搜索、暂停、清空，以只读文本编辑器呈现，支持自由选择复制
+//! 与跟随最新一条（docs/06-ui.md §4）。数据在 [`LogsModel`] 里，页面只维护匹配日志的文本缓冲。
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::ops::Range;
+use std::rc::Rc;
 
 use cg_core::streams::LogEntry;
 use cg_mihomo::LogLevel;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::input::{
+    Editor, EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent, InputHighlighter, InputState,
+    Position, Rope, RopeExt as _,
+};
 use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement as _, Render, SharedString,
-    StyleRefinement, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, HighlightStyle, Hsla, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Window, div, px,
 };
 use rust_i18n::t;
 
@@ -23,17 +28,130 @@ use crate::app::{self};
 use crate::fmt;
 
 const LEVELS: [LogLevel; 4] = [LogLevel::Debug, LogLevel::Info, LogLevel::Warning, LogLevel::Error];
-/// 单行日志的高度，用来在渲染之前估算滚动范围
-const ROW_H: f32 = 20.0;
+
+/// 日志高亮用到的主题色，随主题切换更新
+#[derive(Clone, Copy)]
+struct LogColors {
+    muted: Hsla,
+    info: Hsla,
+    warning: Hsla,
+    danger: Hsla,
+}
+
+impl LogColors {
+    fn from_app(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self { muted: theme.muted_foreground, info: theme.info, warning: theme.warning, danger: theme.danger }
+    }
+}
+
+/// 为只读日志编辑器高亮时间和日志级别（每行格式：`HH:MM:SS  LEVEL  payload`）
+struct LogHighlighter {
+    text: Rope,
+    colors: Rc<Cell<LogColors>>,
+}
+
+impl LogHighlighter {
+    fn new(colors: Rc<Cell<LogColors>>) -> Self {
+        Self { text: Rope::new(), colors }
+    }
+}
+
+impl InputHighlighter for LogHighlighter {
+    fn language(&self) -> SharedString {
+        "log".into()
+    }
+
+    fn update(
+        &mut self,
+        _edit: Option<InputEdit>,
+        text: &Rope,
+        _folding: bool,
+        _window: &mut Window,
+        _cx: &mut Context<EditorState>,
+    ) {
+        self.text = text.clone();
+    }
+
+    fn styles(
+        &self,
+        range: &Range<usize>,
+        _resolver: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let total = self.text.len();
+        let start = range.start.min(total);
+        let end = range.end.min(total);
+        if start >= end {
+            return Vec::new();
+        }
+        let colors = self.colors.get();
+        let start_line = self.text.offset_to_point(start).row;
+        let end_line = self.text.offset_to_point(end.saturating_sub(1)).row;
+        let mut out = Vec::new();
+        let mut cursor = start;
+        let push =
+            |out: &mut Vec<(Range<usize>, HighlightStyle)>, cursor: &mut usize, to: usize, style: HighlightStyle| {
+                let to = to.min(end);
+                if to > *cursor {
+                    out.push((*cursor..to, style));
+                    *cursor = to;
+                }
+            };
+        let colored = |color: Hsla| HighlightStyle { color: Some(color), ..Default::default() };
+
+        for line_ix in start_line..=end_line {
+            let line_start = self.text.line_start_offset(line_ix);
+            let line = self.text.slice_line(line_ix);
+            let line_len = line.len();
+            let line_end = self.text.line_end_offset(line_ix);
+            if line_len >= 15 {
+                let mut prefix = [0u8; 15];
+                let mut filled = 0;
+                for chunk in line.chunks() {
+                    let take = (15 - filled).min(chunk.len());
+                    prefix[filled..filled + take].copy_from_slice(&chunk.as_bytes()[..take]);
+                    filled += take;
+                    if filled == 15 {
+                        break;
+                    }
+                }
+                let level_color = match &prefix[10..15] {
+                    b"DEBUG" => Some(colors.muted),
+                    b"INFO " => Some(colors.info),
+                    b"WARN " => Some(colors.warning),
+                    b"ERROR" => Some(colors.danger),
+                    _ => None,
+                };
+                if let Some(level_color) = level_color {
+                    let time_end = line_start + 8;
+                    let level_start = line_start + 10;
+                    let level_end = line_start + 15;
+                    push(&mut out, &mut cursor, line_start, HighlightStyle::default());
+                    push(&mut out, &mut cursor, time_end, colored(colors.muted));
+                    push(&mut out, &mut cursor, level_start, HighlightStyle::default());
+                    push(&mut out, &mut cursor, level_end, colored(level_color));
+                }
+            }
+            push(&mut out, &mut cursor, line_end, HighlightStyle::default());
+        }
+        push(&mut out, &mut cursor, end, HighlightStyle::default());
+        out
+    }
+
+    fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
+        Vec::new()
+    }
+}
 
 pub struct LogsPage {
     model: Entity<LogsModel>,
-    scroller: Entity<MessageScrollerState>,
+    editor: Entity<EditorState>,
+    colors: Rc<Cell<LogColors>>,
     search: Entity<InputState>,
     /// 小写的搜索词
     query: String,
-    /// 显示的日志的序号
-    rows: VecDeque<u64>,
+    /// 当前显示在编辑器里的日志：`(序号, 格式化后的单行文本)`
+    rows: VecDeque<(u64, String)>,
     /// 这个序号之前的日志都检查过了
     seen: u64,
     /// 上次同步时的级别
@@ -45,23 +163,35 @@ impl LogsPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let models = app::models(cx).clone();
         let model = models.logs.clone();
-
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx).with_uniform_item_height(px(ROW_H)));
+        let colors = Rc::new(Cell::new(LogColors::from_app(cx)));
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language("log")
+                .line_number(false)
+                .soft_wrap(true)
+                .folding(false)
+                .searchable(true);
+            let colors = colors.clone();
+            state.set_highlighter_factory(Rc::new(move |_| Some(Box::new(LogHighlighter::new(colors.clone())))), cx);
+            state
+        });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("logs.search")));
         let subscriptions = vec![
-            cx.observe(&model, |this, _, cx| this.sync(cx)),
+            cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
-            cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
+            cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&search, window, |this, search, event: &InputEvent, window, cx| {
                 if let InputEvent::Change = event {
                     this.query = search.read(cx).value().to_lowercase();
-                    this.rebuild(cx);
+                    this.rebuild(window, cx);
                 }
             }),
         ];
         let level = model.read(cx).level();
         let mut page = Self {
             model,
-            scroller,
+            editor,
+            colors,
             search,
             query: String::new(),
             rows: VecDeque::new(),
@@ -69,46 +199,115 @@ impl LogsPage {
             level,
             _subscriptions: subscriptions,
         };
-        page.rebuild(cx);
+        page.rebuild(window, cx);
         page
     }
 
-    /// 重新筛选全部日志
-    fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let model = self.model.read(cx);
-        self.level = model.level();
-        self.rows = (model.first()..model.end())
-            .filter(|&seq| model.get(seq).is_some_and(|e| matches(e, self.level, &self.query)))
-            .collect();
-        self.seen = model.end();
-        let count = self.rows.len();
-        self.scroller.update(cx, |scroller, cx| scroller.reset(count, cx));
+    fn is_at_bottom(&self, cx: &App) -> bool {
+        let state = self.editor.read(cx);
+        if !state.selected_range().is_empty() {
+            return false;
+        }
+        match state.visible_row_range() {
+            None => true,
+            Some(visible) => visible.end + 2 >= self.rows.len(),
+        }
+    }
+
+    fn jump_to_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last_line = self.rows.len().saturating_sub(1) as u32;
+        self.editor.update(cx, |state, cx| {
+            state.set_cursor_position(Position::new(last_line, 0), window, cx);
+        });
         cx.notify();
     }
 
-    /// 去掉挤出缓冲的，接上新来的
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    fn joined_text(&self) -> String {
+        let capacity: usize = self.rows.iter().map(|(_, line)| line.len() + 1).sum();
+        let mut text = String::with_capacity(capacity);
+        for (ix, (_, line)) in self.rows.iter().enumerate() {
+            if ix > 0 {
+                text.push('\n');
+            }
+            text.push_str(line);
+        }
+        text
+    }
+
+    /// 重新筛选全部日志
+    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        self.level = model.level();
+        self.rows = (model.first()..model.end())
+            .filter_map(|seq| {
+                let entry = model.get(seq)?;
+                matches(entry, self.level, &self.query).then(|| (seq, format_entry(entry)))
+            })
+            .collect();
+        self.seen = model.end();
+        let text = self.joined_text();
+        let last_line = self.rows.len().saturating_sub(1) as u32;
+        self.editor.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            if !self.rows.is_empty() {
+                state.set_cursor_position(Position::new(last_line, 0), window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// 去掉挤出缓冲的，接上新来的；若用户正在选区或向上翻看则保留选区与滚动位置
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         if model.level() != self.level {
-            return self.rebuild(cx);
+            return self.rebuild(window, cx);
         }
         let first = model.first();
-        let gone = self.rows.iter().take_while(|&&seq| seq < first).count();
-        self.rows.drain(..gone);
-        let before = self.rows.len();
+        let gone = self.rows.iter().take_while(|(seq, _)| *seq < first).count();
+        let mut added = Vec::new();
         for seq in self.seen.max(first)..model.end() {
-            if model.get(seq).is_some_and(|e| matches(e, self.level, &self.query)) {
-                self.rows.push_back(seq);
+            if let Some(entry) = model.get(seq)
+                && matches(entry, self.level, &self.query)
+            {
+                added.push((seq, format_entry(entry)));
             }
         }
         self.seen = model.end();
-        let added = self.rows.len() - before;
-        self.scroller.update(cx, |scroller, cx| {
-            if gone > 0 {
-                scroller.splice(0..gone, 0, cx);
-            }
-            if added > 0 {
-                scroller.append(added, cx);
+        if gone == 0 && added.is_empty() {
+            cx.notify();
+            return;
+        }
+
+        let (follow, selection, reversed, scroll_offset) = {
+            let state = self.editor.read(cx);
+            let selection = state.selected_range();
+            let reversed = state.is_selection_reversed();
+            let scroll_offset = state.scroll_offset();
+            let follow = selection.is_empty()
+                && match state.visible_row_range() {
+                    None => true,
+                    Some(visible) => visible.end + 2 >= self.rows.len(),
+                };
+            (follow, selection, reversed, scroll_offset)
+        };
+
+        let removed_bytes: usize = self.rows.drain(..gone).map(|(_, line)| line.len() + 1).sum();
+        self.rows.extend(added);
+
+        let text = self.joined_text();
+        let last_line = self.rows.len().saturating_sub(1) as u32;
+        self.editor.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            if follow && !self.rows.is_empty() {
+                state.set_cursor_position(Position::new(last_line, 0), window, cx);
+            } else {
+                let new_len = state.text().len();
+                if !selection.is_empty() || selection.start > 0 {
+                    let start = selection.start.saturating_sub(removed_bytes).min(new_len);
+                    let end = selection.end.saturating_sub(removed_bytes).min(new_len);
+                    state.set_selected_range_with_direction(start..end, reversed, cx);
+                }
+                state.set_scroll_offset(scroll_offset, cx);
             }
         });
         cx.notify();
@@ -177,26 +376,36 @@ impl LogsPage {
             )
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = cx.entity();
-        MessageScroller::new("logs", self.scroller.clone(), move |ix, _, cx| {
-            let page = page.read(cx);
-            let entry = page.rows.get(ix).and_then(|&seq| page.model.read(cx).get(seq));
-            match entry {
-                Some(entry) => render_entry(entry, cx).into_any_element(),
-                None => div().into_any_element(),
-            }
-        })
-        .with_row_style(StyleRefinement::default().pb(px(2.)))
-        .with_jump_button_label(SharedString::from(t!("logs.jump_latest")))
+    fn render_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let show_jump = !self.is_at_bottom(cx);
+        div()
+            .relative()
+            .size_full()
+            .child(
+                Editor::new(&self.editor).readonly(true).bordered(false).appearance(false).text_xs().h_full().w_full(),
+            )
+            .when(show_jump, |this| {
+                this.child(
+                    div().absolute().bottom_4().right_4().child(
+                        Button::new("jump-latest")
+                            .small()
+                            .outline()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::ChevronDown))
+                            .label(SharedString::from(t!("logs.jump_latest")))
+                            .on_click(cx.listener(|this, _, window, cx| this.jump_to_bottom(window, cx))),
+                    ),
+                )
+            })
     }
 }
 
 impl Render for LogsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.colors.set(LogColors::from_app(cx));
         let run = app::models(cx).run.read(cx).get().clone();
         let body = if !self.rows.is_empty() {
-            self.render_list(cx).into_any_element()
+            self.render_editor(cx).into_any_element()
         } else if !run.core.is_running() {
             not_running(&run.core).into_any_element()
         } else if self.query.is_empty() {
@@ -213,21 +422,14 @@ fn matches(entry: &LogEntry, level: LogLevel, query: &str) -> bool {
     entry.level >= level && (query.is_empty() || entry.payload.to_lowercase().contains(query))
 }
 
-fn render_entry(entry: &LogEntry, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (label, color): (&str, Hsla) = match entry.level {
-        LogLevel::Debug => ("DEBUG", theme.muted_foreground),
-        LogLevel::Info => ("INFO", theme.info),
-        LogLevel::Warning => ("WARN", theme.warning),
-        LogLevel::Error | LogLevel::Silent => ("ERROR", theme.danger),
+fn format_entry(entry: &LogEntry) -> String {
+    let label = match entry.level {
+        LogLevel::Debug => "DEBUG",
+        LogLevel::Info => "INFO ",
+        LogLevel::Warning => "WARN ",
+        LogLevel::Error | LogLevel::Silent => "ERROR",
     };
     let time = fmt::local_time(entry.time, "%H:%M:%S");
-    h_flex()
-        .items_start()
-        .gap_3()
-        .text_xs()
-        .font_family(theme.mono_font_family.clone())
-        .child(div().flex_none().text_color(theme.muted_foreground).child(time))
-        .child(div().flex_none().w(px(40.)).text_color(color).child(label))
-        .child(div().flex_1().min_w_0().child(entry.payload.clone()))
+    let payload = entry.payload.replace(['\r', '\n'], " ");
+    format!("{time}  {label}  {payload}")
 }
