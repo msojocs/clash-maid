@@ -53,6 +53,7 @@ fn run_case(dir: &Path) -> (String, String) {
             rules: item(dir, "chain/rules.yaml", "r1"),
             proxies: item(dir, "chain/proxies.yaml", "p1"),
             groups: item(dir, "chain/groups.yaml", "g1"),
+            proxy_chain: Vec::new(),
         },
         global: GlobalChain {
             merge: item(dir, "global/Merge.yaml", "Merge"),

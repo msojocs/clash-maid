@@ -138,6 +138,7 @@ impl Loaded {
                 CoreError::new(ErrorKind::ProfileInvalid, format!("profile {} is not valid YAML: {e}", item.name))
             })?;
             profile = Some(LoadedProfile { uid: item.uid.clone(), name: item.name.clone(), config });
+            chain.proxy_chain = item.proxy_chain.clone();
             for (kind, uid) in item.option.chain() {
                 let loaded = read_item(uid, &kind);
                 let slot = match kind {

@@ -462,6 +462,58 @@ proxies:
   locate:
     en: Locate the current node
     zh-CN: 定位当前节点
+  via:
+    en: "via %{proxy}"
+    zh-CN: "经 %{proxy}"
+  chain:
+    title:
+      en: Proxy Chain
+      zh-CN: 链式代理
+    title_count:
+      en: "Proxy Chain (%{n})"
+      zh-CN: "链式代理 (%{n})"
+    desc:
+      en: Click nodes below in order (Entry → Exit)
+      zh-CN: 按顺序点击下方节点加入链条（入口 → 出口）
+    active:
+      en: Active
+      zh-CN: 已生效
+    inactive:
+      en: Off
+      zh-CN: 未启用
+    unsaved:
+      en: Unsaved
+      zh-CN: 未保存
+    entry:
+      en: Entry
+      zh-CN: 入口
+    exit:
+      en: Exit
+      zh-CN: 出口
+    apply:
+      en: Apply
+      zh-CN: 应用
+    reset:
+      en: Reset
+      zh-CN: 重置
+    disable:
+      en: Disable
+      zh-CN: 停用
+    empty_hint:
+      en: Click at least 2 nodes below to build a chain. Traffic flows from the entry node to the exit node.
+      zh-CN: 点击下方至少 2 个节点组成链条，流量将按“入口 → … → 出口”依次转发。
+    need_exit:
+      en: Pick at least one more node as the exit
+      zh-CN: 请再点击至少 1 个节点作为出口
+    provider_warn:
+      en: Nodes from a proxy provider can only be used as the entry node; non-entry nodes must be defined in `proxies`.
+      zh-CN: 注意：代理集（proxy-provider）中的节点只能作为入口节点；非入口节点需在订阅的 proxies 中定义（可通过“编辑节点”添加）。
+    applied:
+      en: Proxy chain applied
+      zh-CN: 链式代理已应用
+    disabled:
+      en: Proxy chain disabled
+      zh-CN: 已停用链式代理
 
 providers:
   title:

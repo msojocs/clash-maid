@@ -42,6 +42,8 @@ pub struct ProfileChain {
     pub rules: Option<ChainItem>,
     pub proxies: Option<ChainItem>,
     pub groups: Option<ChainItem>,
+    /// 链式代理节点顺序：入口 → … → 出口（至少 2 个节点时为后续节点注入 `dialer-proxy`）
+    pub proxy_chain: Vec<String>,
 }
 
 /// 全局 Merge（uid `Merge`）和全局 Script（uid `Script`）
@@ -139,6 +141,7 @@ struct Pipeline {
     warnings: Vec<String>,
     dns_override: DnsOverrideState,
     authority: Authority,
+    proxy_chain: Vec<String>,
     script_limits: ScriptLimits,
 }
 
@@ -194,6 +197,7 @@ impl Pipeline {
         // 8. 记录权威字段
         let authority = Authority::capture(&config, authority::paths(base, dns_paths));
 
+        let proxy_chain = chain.proxy_chain;
         let steps = [(global.merge, false), (global.script, true), (chain.merge, false), (chain.script, true)];
         let steps = steps.into_iter().filter_map(|(item, script)| Some(Step { item: item?, script })).collect();
         let pipeline = Self {
@@ -204,6 +208,7 @@ impl Pipeline {
             warnings: Vec::new(),
             dns_override,
             authority,
+            proxy_chain,
             script_limits,
         };
         (pipeline, steps)
@@ -241,10 +246,13 @@ impl Pipeline {
 
     /// 第 11、12 步
     fn finish(self) -> EnhanceOutput {
-        let Self { mut config, logs, mut exists_keys, mut warnings, dns_override, authority, .. } = self;
+        let Self { mut config, logs, mut exists_keys, mut warnings, dns_override, authority, proxy_chain, .. } = self;
 
         // 11. 强制权威字段
         let discarded_keys = authority.enforce(&mut config);
+
+        // 链式代理：为链中除入口外的每个节点写入上一跳的 `dialer-proxy`
+        apply_proxy_chain(&mut config, &proxy_chain, &mut warnings);
 
         // 12. 规范化
         normalize::normalize(&mut config, &mut warnings);
@@ -416,6 +424,40 @@ fn apply_dns_override(config: &mut Mapping, dns: &DnsConfig) -> Vec<Vec<String>>
     paths
 }
 
+/// 链式代理（入口 → … → 出口）：为除入口外的每个节点写入 `dialer-proxy: 上一跳`。
+/// 只修改链中的节点，绝不动用户自定义或脚本写入的其他节点的 `dialer-proxy`。
+fn apply_proxy_chain(config: &mut Mapping, proxy_chain: &[String], warnings: &mut Vec<String>) {
+    let chain = crate::profile::normalize_proxy_chain(proxy_chain.iter().cloned());
+    if chain.len() < 2 {
+        return;
+    }
+    let Some(Value::Sequence(proxies)) = config.get_mut("proxies") else {
+        warnings.push("proxy chain: no `proxies` list found in config".into());
+        return;
+    };
+    for pair in chain.windows(2) {
+        let (prev, curr) = (&pair[0], &pair[1]);
+        let found = proxies.iter_mut().filter_map(Value::as_mapping_mut).find(|proxy| {
+            proxy.get("name").and_then(|v| match v {
+                Value::String(s) => Some(s.as_str() == curr),
+                Value::Number(n) => Some(n.to_string() == *curr),
+                Value::Bool(b) => Some(b.to_string() == *curr),
+                _ => None,
+            }) == Some(true)
+        });
+        match found {
+            Some(proxy) => {
+                proxy.insert("dialer-proxy".into(), Value::from(prev.as_str()));
+            }
+            None => {
+                warnings.push(format!(
+                    "proxy chain: node `{curr}` was not found in `proxies`, skipped `dialer-proxy: {prev}`"
+                ));
+            }
+        }
+    }
+}
+
 /// 脚本新增或修改了的顶层键
 fn changed_keys(before: &Mapping, after: &Mapping) -> Vec<String> {
     after
@@ -575,5 +617,50 @@ mod tests {
 
         let out = enhance(input("dns: { enhanced-mode: redir-host }", &base, &s, &dns, &controller));
         assert!(!out.config["dns"].as_mapping().unwrap().contains_key("enable"));
+    }
+
+    #[test]
+    fn proxy_chain_sets_dialer_proxy_without_touching_others() {
+        let base = Mapping::new();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let s = settings();
+        let profile = r#"
+proxies:
+  - { name: entry, type: ss, server: 1.1.1.1, port: 443 }
+  - { name: mid, type: vless, server: 2.2.2.2, port: 443 }
+  - { name: exit, type: socks5, server: 3.3.3.3, port: 1080 }
+  - { name: custom, type: http, server: 4.4.4.4, port: 8080, dialer-proxy: entry }
+"#;
+        let mut inp = input(profile, &base, &s, &dns, &controller);
+        inp.chain.proxy_chain = vec!["entry".into(), "mid".into(), "exit".into()];
+        let out = enhance(inp);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let proxies = out.config["proxies"].as_sequence().unwrap();
+        let dialer = |name: &str| {
+            proxies
+                .iter()
+                .find(|p| yaml::name_of(p) == Some(name))
+                .and_then(|p| p.as_mapping())
+                .and_then(|m| yaml::str_of(m, "dialer-proxy"))
+                .map(str::to_owned)
+        };
+        assert_eq!(dialer("entry"), None);
+        assert_eq!(dialer("mid").as_deref(), Some("entry"));
+        assert_eq!(dialer("exit").as_deref(), Some("mid"));
+        assert_eq!(dialer("custom").as_deref(), Some("entry"), "user dialer-proxy is kept");
+
+        // 清除链式代理后，用户原有的 dialer-proxy 保持不变
+        let out_empty = enhance(input(profile, &base, &s, &dns, &controller));
+        let proxies = out_empty.config["proxies"].as_sequence().unwrap();
+        let custom = proxies.iter().find(|p| yaml::name_of(p) == Some("custom")).unwrap();
+        assert_eq!(yaml::str_of(custom.as_mapping().unwrap(), "dialer-proxy"), Some("entry"));
+
+        // 缺失节点只报警告，不影响生成
+        let mut inp_missing = input(profile, &base, &s, &dns, &controller);
+        inp_missing.chain.proxy_chain = vec!["entry".into(), "gone".into()];
+        let out_missing = enhance(inp_missing);
+        assert_eq!(out_missing.warnings.len(), 1);
+        assert!(out_missing.warnings[0].contains("gone"));
     }
 }

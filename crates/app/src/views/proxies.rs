@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cg_core::proxies::{DelayMap, DelayState, GroupView, Member, SortMode, arrange, test_url};
+use cg_config::Uid;
+use cg_core::proxies::{DelayMap, DelayState, GLOBAL, GroupView, Member, SortMode, arrange, test_url};
 use cg_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -61,6 +62,14 @@ pub struct ProxiesPage {
     testing_all: Option<Task<()>>,
     /// 有值时主体显示代理集而不是代理组
     providers: Option<(Entity<ProvidersPanel>, Subscription)>,
+    /// 链式代理编辑面板是否展开
+    chain_open: bool,
+    /// 当前正在编辑的链式代理节点（入口 → … → 出口）
+    chain_draft: Vec<String>,
+    /// `chain_draft` 对应的订阅 uid；切换订阅时自动同步
+    chain_profile: Option<Uid>,
+    /// 正在应用链式代理；drop 时取消
+    applying_chain: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -135,10 +144,14 @@ impl ProxiesPage {
             }),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&models.base, |_, _, cx| cx.notify()),
+            cx.observe(&models.profiles, |this, _, cx| {
+                this.sync_chain_profile(cx);
+                cx.notify();
+            }),
             cx.observe(&models.settings, |this, _, cx| this.invalidate(cx)),
             cx.observe(&models.icons, |_, _, cx| cx.notify()),
         ];
-        Self {
+        let mut page = Self {
             fresh: None,
             collapsed: HashSet::new(),
             tools: HashMap::new(),
@@ -147,8 +160,14 @@ impl ProxiesPage {
             scroll: VirtualListScrollHandle::new(),
             testing_all: None,
             providers: None,
+            chain_open: false,
+            chain_draft: Vec::new(),
+            chain_profile: None,
+            applying_chain: None,
             _subscriptions: subscriptions,
-        }
+        };
+        page.sync_chain_profile(cx);
+        page
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -239,10 +258,115 @@ impl ProxiesPage {
 
     fn toggle_providers(&mut self, cx: &mut Context<Self>) {
         if self.providers.take().is_none() {
+            self.chain_open = false;
             let panel = cx.new(ProvidersPanel::new);
             let subscription = cx.observe(&panel, |_, _, cx| cx.notify());
             self.providers = Some((panel, subscription));
         }
+        cx.notify();
+    }
+
+    fn saved_chain(&self, cx: &App) -> (Option<Uid>, Vec<String>) {
+        let profiles = app::models(cx).profiles.read(cx).get();
+        match profiles.current_item() {
+            Some(item) => (Some(item.uid.clone()), item.proxy_chain.clone()),
+            None => (None, Vec::new()),
+        }
+    }
+
+    /// 切换订阅或外部更新链式代理时同步草稿
+    fn sync_chain_profile(&mut self, cx: &App) {
+        let (uid, saved) = self.saved_chain(cx);
+        if self.chain_profile != uid || !self.chain_open {
+            self.chain_profile = uid;
+            self.chain_draft = saved;
+        }
+    }
+
+    fn toggle_chain(&mut self, cx: &mut Context<Self>) {
+        self.chain_open = !self.chain_open;
+        if self.chain_open {
+            self.providers = None;
+            let (uid, saved) = self.saved_chain(cx);
+            self.chain_profile = uid;
+            self.chain_draft = saved;
+        }
+        cx.notify();
+    }
+
+    fn toggle_chain_node(&mut self, name: String, cx: &mut Context<Self>) {
+        if let Some(pos) = self.chain_draft.iter().position(|n| n == &name) {
+            self.chain_draft.remove(pos);
+        } else {
+            self.chain_draft.push(name);
+        }
+        cx.notify();
+    }
+
+    fn move_chain_node(&mut self, ix: usize, delta: isize, cx: &mut Context<Self>) {
+        let Some(target) = ix.checked_add_signed(delta) else { return };
+        if ix < self.chain_draft.len() && target < self.chain_draft.len() {
+            self.chain_draft.swap(ix, target);
+            cx.notify();
+        }
+    }
+
+    fn remove_chain_node(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.chain_draft.len() {
+            self.chain_draft.remove(ix);
+            cx.notify();
+        }
+    }
+
+    fn reset_chain(&mut self, cx: &mut Context<Self>) {
+        let (uid, saved) = self.saved_chain(cx);
+        self.chain_profile = uid;
+        self.chain_draft = saved;
+        cx.notify();
+    }
+
+    fn apply_chain(&mut self, nodes: Vec<String>, cx: &mut Context<Self>) {
+        if self.applying_chain.is_some() {
+            return;
+        }
+        let Some(uid) = self.saved_chain(cx).0 else { return };
+        let normalized = cg_config::profile::normalize_proxy_chain(nodes);
+        let activating = normalized.len() >= 2;
+        let exit_node = activating.then(|| normalized.last().cloned()).flatten();
+        let target_nodes = if activating { normalized } else { Vec::new() };
+        let task = app::core(cx).profiles().set_proxy_chain(uid, target_nodes.clone());
+        self.applying_chain = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.applying_chain = None;
+                match result {
+                    Ok(report) => {
+                        this.chain_draft = target_nodes.clone();
+                        if activating {
+                            notify::success(t!("proxies.chain.applied"), cx);
+                            if let Some(report) = report {
+                                let chain_warns: Vec<&str> = report
+                                    .warnings
+                                    .iter()
+                                    .map(String::as_str)
+                                    .filter(|w| w.starts_with("proxy chain:"))
+                                    .collect();
+                                if !chain_warns.is_empty() {
+                                    notify::warning(chain_warns.join("\n"), cx);
+                                }
+                            }
+                            if let Some(exit) = exit_node {
+                                select_exit_node(&exit, cx);
+                            }
+                        } else {
+                            notify::success(t!("proxies.chain.disabled"), cx);
+                        }
+                    }
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -317,6 +441,15 @@ impl ProxiesPage {
         let base = models::base(cx);
         let mode = base.mode().to_owned();
         let has_providers = running && !app::models(cx).proxies.read(cx).get().providers.is_empty();
+        let (has_profile, saved_chain_len) = {
+            let (uid, chain) = self.saved_chain(cx);
+            (uid.is_some(), chain.len())
+        };
+        let chain_label: SharedString = if saved_chain_len >= 2 {
+            t!("proxies.chain.title_count", n = saved_chain_len).into()
+        } else {
+            t!("proxies.chain.title").into()
+        };
         let modes = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
         let buttons = modes.iter().map(|m| {
             Button::new(m.as_str())
@@ -371,6 +504,18 @@ impl ProxiesPage {
                                     .on_click(cx.listener(|this, _, _, cx| this.test_all(cx))),
                             )
                         }
+                    })
+                    .when(running && has_profile, |this| {
+                        this.child(
+                            Button::new("proxy-chain")
+                                .small()
+                                .ghost()
+                                .cursor_pointer()
+                                .icon(Icon::from(Lucide::Link))
+                                .label(chain_label)
+                                .selected(self.chain_open || saved_chain_len >= 2)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_chain(cx))),
+                        )
                     })
                     .when(has_providers || self.providers.is_some(), |this| {
                         this.child(
@@ -459,7 +604,7 @@ impl ProxiesPage {
                     .enumerate()
                     .map(|(col, &mi)| {
                         let id = ix * usize::from(MAX_COLUMNS) + col;
-                        render_node(id, group, &group.members[mi], &url, &delays, cx).into_any_element()
+                        self.render_node(id, group, &group.members[mi], &url, &delays, cx).into_any_element()
                     })
                     .collect();
                 frame.px_3().child(div().grid().grid_cols(layout.columns).gap_2().children(cards)).into_any_element()
@@ -577,6 +722,289 @@ impl ProxiesPage {
         }
         auto_columns(NODE_MIN_WIDTH, MAX_COLUMNS, window, cx)
     }
+
+    fn render_chain_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (_, saved) = self.saved_chain(cx);
+        let draft = &self.chain_draft;
+        let applying = self.applying_chain.is_some();
+        let modified = *draft != saved;
+        let can_apply = !applying && modified && (draft.is_empty() || draft.len() >= 2);
+        let proxies = &app::models(cx).proxies.read(cx).get().proxies;
+        let has_provider_non_entry = draft
+            .iter()
+            .skip(1)
+            .any(|name| proxies.get(name).is_some_and(|p| p.provider_name.is_some()));
+
+        let status = if saved.len() >= 2 && !modified {
+            Tag::success().small().child(SharedString::from(t!("proxies.chain.active"))).into_any_element()
+        } else if modified {
+            Tag::warning().small().child(SharedString::from(t!("proxies.chain.unsaved"))).into_any_element()
+        } else {
+            Tag::secondary().small().child(SharedString::from(t!("proxies.chain.inactive"))).into_any_element()
+        };
+
+        let hops = if draft.is_empty() {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("proxies.chain.empty_hint")))
+                .into_any_element()
+        } else {
+            let len = draft.len();
+            let mut row = h_flex().flex_wrap().items_center().gap_2();
+            for (ix, name) in draft.iter().enumerate() {
+                if ix > 0 {
+                    row = row.child(Icon::from(Lucide::ArrowRight).xsmall().text_color(theme.muted_foreground));
+                }
+                let role = chain_role_label(ix, len);
+                let is_exit = len >= 2 && ix + 1 == len;
+                let role_tag = if ix == 0 {
+                    Tag::info().xsmall().child(role)
+                } else if is_exit {
+                    Tag::success().xsmall().child(role)
+                } else {
+                    Tag::secondary().xsmall().child(role)
+                };
+                let chip = h_flex()
+                    .id(("chain-hop", ix))
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .child(role_tag)
+                    .child(div().text_xs().font_medium().child(name.clone()))
+                    .child(
+                        Button::new(("chain-left", ix))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::ChevronLeft))
+                            .disabled(applying || ix == 0)
+                            .when(!applying && ix > 0, |this| this.cursor_pointer())
+                            .on_click(cx.listener(move |this, _, _, cx| this.move_chain_node(ix, -1, cx))),
+                    )
+                    .child(
+                        Button::new(("chain-right", ix))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::ChevronRight))
+                            .disabled(applying || ix + 1 == len)
+                            .when(!applying && ix + 1 < len, |this| this.cursor_pointer())
+                            .on_click(cx.listener(move |this, _, _, cx| this.move_chain_node(ix, 1, cx))),
+                    )
+                    .child(
+                        Button::new(("chain-remove", ix))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::X))
+                            .disabled(applying)
+                            .when(!applying, |this| this.cursor_pointer())
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_chain_node(ix, cx))),
+                    );
+                row = row.child(chip);
+            }
+            if len == 1 {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(t!("proxies.chain.need_exit"))),
+                );
+            }
+            row.into_any_element()
+        };
+
+        v_flex()
+            .px_4()
+            .py_3()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.secondary.opacity(0.25))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(div().text_sm().font_semibold().child(SharedString::from(t!("proxies.chain.title"))))
+                            .child(status)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(SharedString::from(t!("proxies.chain.desc"))),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .when(!saved.is_empty(), |this| {
+                                this.child(
+                                    Button::new("chain-disable")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::from(Lucide::Trash))
+                                        .label(SharedString::from(t!("proxies.chain.disable")))
+                                        .disabled(applying)
+                                        .when(!applying, |this| this.cursor_pointer())
+                                        .on_click(cx.listener(|this, _, _, cx| this.apply_chain(Vec::new(), cx))),
+                                )
+                            })
+                            .when(modified, |this| {
+                                this.child(
+                                    Button::new("chain-reset")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::from(Lucide::RotateCcw))
+                                        .label(SharedString::from(t!("proxies.chain.reset")))
+                                        .disabled(applying)
+                                        .when(!applying, |this| this.cursor_pointer())
+                                        .on_click(cx.listener(|this, _, _, cx| this.reset_chain(cx))),
+                                )
+                            })
+                            .child({
+                                let next = draft.clone();
+                                Button::new("chain-apply")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(Icon::from(Lucide::Check))
+                                    .label(SharedString::from(t!("proxies.chain.apply")))
+                                    .loading(applying)
+                                    .disabled(!can_apply)
+                                    .when(can_apply, |this| this.cursor_pointer())
+                                    .on_click(cx.listener(move |this, _, _, cx| this.apply_chain(next.clone(), cx)))
+                            })
+                            .child(
+                                Button::new("chain-close")
+                                    .xsmall()
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .icon(Icon::from(Lucide::X))
+                                    .tooltip(SharedString::from(t!("common.close")))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_chain(cx))),
+                            ),
+                    ),
+            )
+            .child(hops)
+            .when(has_provider_non_entry, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(SharedString::from(t!("proxies.chain.provider_warn"))),
+                )
+            })
+    }
+
+    fn render_node(
+        &self,
+        id: usize,
+        group: &Arc<GroupView>,
+        member: &Member,
+        url: &str,
+        delays: &DelayMap,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let name = member.name().to_owned();
+        let selected = group.group.now.as_deref() == Some(name.as_str());
+        let chain_pos = self.chain_open.then(|| self.chain_draft.iter().position(|n| n == &name)).flatten();
+        let chainable = self.chain_open
+            && match member {
+                Member::Node(p) => !p.kind.is_builtin(),
+                Member::Group(_) => chain_pos.is_some() || self.chain_draft.is_empty(),
+                Member::Unresolved(_) => false,
+            };
+        let selectable = !self.chain_open && group.group.kind.is_selectable() && !selected;
+
+        let mut info = match member {
+            Member::Group(p) | Member::Node(p) => p.kind.as_str().to_owned(),
+            Member::Unresolved(_) => "?".to_owned(),
+        };
+        if let Some(p) = member.proxy() {
+            if p.udp && !p.kind.is_builtin() {
+                info.push_str(" · UDP");
+            }
+            if let Some(provider) = &p.provider_name {
+                info.push_str(" · ");
+                info.push_str(provider);
+            }
+            if let Some(via) = &p.dialer_proxy {
+                info.push_str(" · ");
+                info.push_str(&t!("proxies.via", proxy = via));
+            }
+        }
+        let delay = member.proxy().and_then(|p| delays.get(p, url));
+        let border = if chain_pos.is_some() {
+            theme.info
+        } else if selected {
+            theme.primary
+        } else {
+            theme.border
+        };
+
+        let card = v_flex()
+            .id(("node", id))
+            .h(px(NODE_H))
+            .px_2()
+            .gap_1()
+            .justify_center()
+            .min_w_0()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(border)
+            .when(chain_pos.is_some(), |this| this.bg(theme.info.opacity(0.08)))
+            .when(chain_pos.is_none() && selected, |this| this.bg(theme.primary.opacity(0.08)))
+            .when(chainable, |this| {
+                let node = name.clone();
+                this.cursor_pointer()
+                    .hover(|style| style.bg(theme.list_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_chain_node(node.clone(), cx)))
+            })
+            .when(selectable, |this| {
+                let (group_name, node) = (group.name().to_owned(), name.clone());
+                this.cursor_pointer()
+                    .hover(|style| style.bg(theme.list_hover))
+                    .on_click(move |_, _, cx| app::select_proxy(group_name.clone(), node.clone(), cx))
+            });
+
+        card.child(
+            h_flex()
+                .gap_1()
+                .min_w_0()
+                .child(div().flex_1().min_w_0().text_sm().truncate().child(name.clone()))
+                .when_some(chain_pos, |this, pos| {
+                    let len = self.chain_draft.len();
+                    let label = chain_role_label(pos, len);
+                    let tag = if pos == 0 {
+                        Tag::info().xsmall().child(label)
+                    } else if len >= 2 && pos + 1 == len {
+                        Tag::success().xsmall().child(label)
+                    } else {
+                        Tag::secondary().xsmall().child(label)
+                    };
+                    this.child(tag)
+                }),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(div().min_w_0().flex_1().truncate().child(info))
+                .when(member.is_testable(), |this| {
+                    this.child(render_delay(id, group.name(), &name, delay.as_ref(), cx))
+                }),
+        )
+    }
 }
 
 impl Render for ProxiesPage {
@@ -605,7 +1033,12 @@ impl Render for ProxiesPage {
             }
         };
 
-        v_flex().size_full().child(self.render_header(running, cx)).child(div().flex_1().min_h_0().child(body))
+        let show_chain = running && self.chain_open && self.providers.is_none() && mode != TunnelMode::Direct;
+        v_flex()
+            .size_full()
+            .child(self.render_header(running, cx))
+            .when(show_chain, |this| this.child(self.render_chain_panel(cx)))
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
 
@@ -617,62 +1050,31 @@ fn sort_icon(sort: SortMode) -> Lucide {
     }
 }
 
-fn render_node(
-    id: usize,
-    group: &Arc<GroupView>,
-    member: &Member,
-    url: &str,
-    delays: &DelayMap,
-    cx: &App,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let name = member.name().to_owned();
-    let selected = group.group.now.as_deref() == Some(name.as_str());
-    let selectable = group.group.kind.is_selectable() && !selected;
-    let mut info = match member {
-        Member::Group(p) | Member::Node(p) => p.kind.as_str().to_owned(),
-        Member::Unresolved(_) => "?".to_owned(),
-    };
-    if let Some(p) = member.proxy() {
-        if p.udp && !p.kind.is_builtin() {
-            info.push_str(" · UDP");
-        }
-        if let Some(provider) = &p.provider_name {
-            info.push_str(" · ");
-            info.push_str(provider);
-        }
+fn chain_role_label(ix: usize, len: usize) -> SharedString {
+    if ix == 0 {
+        t!("proxies.chain.entry").into()
+    } else if len >= 2 && ix + 1 == len {
+        t!("proxies.chain.exit").into()
+    } else {
+        format!("#{}", ix + 1).into()
     }
-    let delay = member.proxy().and_then(|p| delays.get(p, url));
-    let border = if selected { theme.primary } else { theme.border };
+}
 
-    v_flex()
-        .id(("node", id))
-        .h(px(NODE_H))
-        .px_2()
-        .gap_1()
-        .justify_center()
-        .min_w_0()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(border)
-        .when(selected, |this| this.bg(theme.primary.opacity(0.08)))
-        .when(selectable, |this| {
-            let (group_name, node) = (group.name().to_owned(), name.clone());
-            this.cursor_pointer()
-                .hover(|style| style.bg(theme.list_hover))
-                .on_click(move |_, _, cx| app::select_proxy(group_name.clone(), node.clone(), cx))
-        })
-        .child(div().text_sm().truncate().child(name.clone()))
-        .child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(div().min_w_0().flex_1().truncate().child(info))
-                .when(member.is_testable(), |this| {
-                    this.child(render_delay(id, group.name(), &name, delay.as_ref(), cx))
-                }),
-        )
+/// 应用链式代理后，自动在当前模式的第一个可选组中切到出口节点，让链条立刻生效
+fn select_exit_node(exit: &str, cx: &mut App) {
+    let view = app::models(cx).proxies.read(cx).get().clone();
+    let group_name = if view.mode == TunnelMode::Global {
+        view.group(GLOBAL)
+            .filter(|g| g.group.kind.is_selectable() && g.member(exit).is_some())
+            .map(|g| g.name().to_owned())
+    } else {
+        view.visible_groups()
+            .find(|g| g.group.kind.is_selectable() && g.member(exit).is_some())
+            .map(|g| g.name().to_owned())
+    };
+    if let Some(group) = group_name {
+        app::select_proxy(group, exit.to_owned(), cx);
+    }
 }
 
 /// 延迟徽标；点击重新测试这一个节点

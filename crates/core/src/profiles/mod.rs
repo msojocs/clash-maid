@@ -231,6 +231,13 @@ impl ProfileService {
         CoreTask::spawn(&self.inner.rt, async move { inner.patch_meta(uid, patch).await })
     }
 
+    /// 设置指定订阅的链式代理节点（入口 → … → 出口）；不足 2 个节点时清除链式代理。
+    /// 若该订阅为当前订阅，会先生成、校验并重载运行时配置，失败时不修改持久化数据。
+    pub fn set_proxy_chain(&self, uid: Uid, nodes: Vec<String>) -> CoreTask<Option<ApplyReport>> {
+        let inner = self.inner.clone();
+        CoreTask::spawn(&self.inner.rt, async move { inner.set_proxy_chain(uid, nodes).await })
+    }
+
     /// 文件内容；文件不存在时返回该类型的模板
     pub fn read_content(&self, uid: Uid) -> CoreTask<String> {
         let inner = self.inner.clone();
@@ -596,6 +603,48 @@ impl Inner {
             tracing::warn!("cannot apply the renamed profile: {e}");
         }
         Ok(())
+    }
+
+    async fn set_proxy_chain(&self, uid: Uid, nodes: Vec<String>) -> Result<Option<ApplyReport>> {
+        let _guard = self.lock(&uid).await;
+        let item = self.item(&uid)?;
+        if !item.kind.is_profile() {
+            return Err(CoreError::new(
+                ErrorKind::Unsupported,
+                format!("{} cannot configure a proxy chain", item.name),
+            ));
+        }
+        let mut candidate_profiles = Profiles::clone(&self.deps.profiles.get());
+        let Some(slot) = candidate_profiles.find_mut(&uid) else {
+            return Err(CoreError::new(ErrorKind::ProfileNotFound, format!("profile {uid} does not exist")));
+        };
+        slot.set_proxy_chain(nodes);
+        let normalized = slot.proxy_chain.clone();
+        if item.proxy_chain == normalized {
+            return Ok(None);
+        }
+        let candidate = Candidate { profiles: Some(Arc::new(candidate_profiles)), ..Default::default() };
+        let store = &self.deps.profiles;
+        let commit_uid = uid.clone();
+        let saved_chain = normalized.clone();
+        let commit = || async move {
+            store
+                .update(|p| {
+                    if let Some(item) = p.find_mut(&commit_uid) {
+                        item.proxy_chain = saved_chain;
+                    }
+                })
+                .await?;
+            Ok(())
+        };
+        let ((), report) = self
+            .deps
+            .runtime
+            .save(candidate, |p| p.current.as_ref() == Some(&uid), commit)
+            .await
+            .map_err(|e| e.context(format!("updating proxy chain for {}", item.name)))?;
+        tracing::info!(%uid, hops = normalized.len(), "proxy chain updated");
+        Ok(report)
     }
 
     async fn save_content(&self, uid: Uid, text: String) -> Result<Option<ApplyReport>> {

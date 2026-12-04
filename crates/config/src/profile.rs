@@ -379,6 +379,9 @@ pub struct ProfileItem {
     /// 每个 Selector 组上次选择的节点
     #[serde(deserialize_with = "nullable", skip_serializing_if = "Vec::is_empty")]
     pub selected: Vec<Selected>,
+    /// 链式代理节点顺序：从入口节点到出口节点（至少 2 个节点时生效）
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "Vec::is_empty")]
+    pub proxy_chain: Vec<String>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "ProfileOption::is_empty")]
     pub option: ProfileOption,
     #[serde(flatten)]
@@ -414,6 +417,25 @@ impl ProfileItem {
             None => self.selected.push(Selected { name: group.to_owned(), now: now.to_owned() }),
         }
     }
+
+    /// 设置链式代理节点（入口 → … → 出口）；去重去空后不足 2 个节点时视为关闭
+    pub fn set_proxy_chain(&mut self, nodes: impl IntoIterator<Item = String>) {
+        let chain = normalize_proxy_chain(nodes);
+        self.proxy_chain = if chain.len() >= 2 { chain } else { Vec::new() };
+    }
+}
+
+/// 清理链式代理节点列表：去掉空白和重复项，保持原有顺序
+pub fn normalize_proxy_chain(nodes: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for node in nodes {
+        let name = node.trim();
+        if !name.is_empty() && seen.insert(name.to_owned()) {
+            out.push(name.to_owned());
+        }
+    }
+    out
 }
 
 pub fn default_file_name(uid: &Uid, kind: &ProfileKind) -> String {
