@@ -12,6 +12,7 @@ pub enum ProxyBackend {
     WinInet,
     Gnome,
     Kde,
+    MacOs,
     Unsupported,
 }
 
@@ -104,15 +105,19 @@ pub trait SystemProxy: Send + Sync {
     fn write(&self, state: &OsProxyState) -> io::Result<()>;
 }
 
-/// 探测当前系统可用的实现。Linux 上要执行外部命令，结果应当保存下来复用。
+/// 探测当前系统可用的实现。Linux/macOS 上要执行外部命令，结果应当保存下来复用。
 pub fn detect() -> Arc<dyn SystemProxy> {
     #[cfg(windows)]
     {
         Arc::new(windows::WinInet)
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
         linux::detect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::detect()
     }
 }
 
@@ -141,6 +146,10 @@ pub fn default_bypass() -> Vec<String> {
         list.extend((16..=31).map(|i| format!("172.{i}.*")));
         list.extend(["*.local", "<local>"].map(String::from));
         list
+    } else if cfg!(target_os = "macos") {
+        ["localhost", "127.0.0.1", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "::1", "*.local"]
+            .map(String::from)
+            .into()
     } else {
         ["localhost", "127.0.0.1", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "::1"].map(String::from).into()
     }
@@ -227,7 +236,7 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 /// 系统中只能表达一种模式时的取舍，顺序与 WinINet 的生效顺序一致
-#[cfg(any(unix, test))]
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     None,
@@ -236,7 +245,7 @@ enum Mode {
     AutoDetect,
 }
 
-#[cfg(any(unix, test))]
+#[cfg(any(target_os = "linux", test))]
 fn mode(state: &OsProxyState) -> Mode {
     if state.auto_detect {
         Mode::AutoDetect
@@ -276,7 +285,37 @@ fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "no supported system proxy backend")
 }
 
+/// 各协议的代理服务器。不分协议的写法用于 http 和 https。
 #[cfg(unix)]
+fn split_servers(server: &str, protocols: &[&'static str]) -> std::collections::HashMap<&'static str, (String, u16)> {
+    let mut map = std::collections::HashMap::new();
+    for (protocol, addr) in server_entries(server) {
+        let Some((host, port)) = split_addr(addr) else { continue };
+        let targets: &[&'static str] = match protocol {
+            None => &["http", "https"],
+            Some(p) => match protocols.iter().find(|known| known.eq_ignore_ascii_case(p)) {
+                Some(known) => std::slice::from_ref(known),
+                None => continue,
+            },
+        };
+        for target in targets {
+            map.insert(*target, (host.to_string(), port));
+        }
+    }
+    map
+}
+
+/// 按固定的协议顺序拼成 `http=…;https=…`
+#[cfg(any(unix, test))]
+fn join_servers(servers: &std::collections::HashMap<&str, (String, u16)>, protocols: &[&str]) -> String {
+    protocols
+        .iter()
+        .filter_map(|p| servers.get(p).map(|(host, port)| format!("{p}={}", host_port(host, *port))))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+#[cfg(target_os = "linux")]
 mod linux {
     use std::collections::HashMap;
     use std::env;
@@ -337,30 +376,12 @@ mod linux {
 
     /// 各协议的代理服务器。不分协议的写法用于 http 和 https。
     pub(super) fn servers(server: &str) -> HashMap<&'static str, (String, u16)> {
-        let mut map = HashMap::new();
-        for (protocol, addr) in server_entries(server) {
-            let Some((host, port)) = split_addr(addr) else { continue };
-            let targets: &[&'static str] = match protocol {
-                None => &["http", "https"],
-                Some(p) => match PROTOCOLS.iter().find(|known| known.eq_ignore_ascii_case(p)) {
-                    Some(known) => std::slice::from_ref(known),
-                    None => continue,
-                },
-            };
-            for target in targets {
-                map.insert(*target, (host.to_string(), port));
-            }
-        }
-        map
+        split_servers(server, &PROTOCOLS)
     }
 
     /// 按固定的协议顺序拼成 `http=…;https=…`
     fn join_servers(servers: &HashMap<&str, (String, u16)>) -> String {
-        PROTOCOLS
-            .iter()
-            .filter_map(|p| servers.get(p).map(|(host, port)| format!("{p}={}", host_port(host, *port))))
-            .collect::<Vec<_>>()
-            .join(";")
+        super::join_servers(servers, &PROTOCOLS)
     }
 
     // ---- GSettings ----
@@ -675,6 +696,215 @@ mod linux {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod macos {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    const PROTOCOLS: [&str; 3] = ["http", "https", "socks"];
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn detect() -> Arc<dyn SystemProxy> {
+        if crate::cmd::find("networksetup").is_some() {
+            tracing::info!("system proxy backend: macOS (networksetup)");
+            Arc::new(MacOs)
+        } else {
+            tracing::warn!("networksetup not found");
+            Arc::new(Unsupported)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    struct MacOs;
+
+    #[cfg(target_os = "macos")]
+    impl SystemProxy for MacOs {
+        fn backend(&self) -> ProxyBackend {
+            ProxyBackend::MacOs
+        }
+
+        fn read(&self) -> io::Result<OsProxyState> {
+            let service = primary_service()?;
+            let web = crate::cmd::run("networksetup", &["-getwebproxy", service.as_str()])?;
+            let secure = crate::cmd::run("networksetup", &["-getsecurewebproxy", service.as_str()])?;
+            let socks = crate::cmd::run("networksetup", &["-getsocksfirewallproxy", service.as_str()])?;
+            let bypass = crate::cmd::run("networksetup", &["-getproxybypassdomains", service.as_str()])?;
+            let pac = crate::cmd::run("networksetup", &["-getautoproxyurl", service.as_str()])?;
+            let auto = crate::cmd::run("networksetup", &["-getproxyautodiscovery", service.as_str()])?;
+            Ok(from_networksetup(&web, &secure, &socks, &bypass, &pac, &auto))
+        }
+
+        fn write(&self, state: &OsProxyState) -> io::Result<()> {
+            let services = enabled_services()?;
+            if services.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "no enabled network service"));
+            }
+            let servers = split_servers(&state.server, &PROTOCOLS);
+            let mut last_err = None;
+            let mut applied = false;
+            for service in &services {
+                match apply_service(service, state, &servers) {
+                    Ok(()) => applied = true,
+                    Err(e) => {
+                        tracing::warn!(service, "cannot update system proxy: {e}");
+                        last_err = Some(e);
+                    }
+                }
+            }
+            if applied { Ok(()) } else { Err(last_err.unwrap_or_else(unsupported)) }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn apply_service(
+        service: &str,
+        state: &OsProxyState,
+        servers: &HashMap<&'static str, (String, u16)>,
+    ) -> io::Result<()> {
+        for (proto, set_cmd, state_cmd) in [
+            ("http", "-setwebproxy", "-setwebproxystate"),
+            ("https", "-setsecurewebproxy", "-setsecurewebproxystate"),
+            ("socks", "-setsocksfirewallproxy", "-setsocksfirewallproxystate"),
+        ] {
+            if state.manual
+                && let Some((host, port)) = servers.get(proto)
+            {
+                let port = port.to_string();
+                crate::cmd::run("networksetup", &[set_cmd, service, host.as_str(), port.as_str()])?;
+                crate::cmd::run("networksetup", &[state_cmd, service, "on"])?;
+            } else {
+                crate::cmd::run("networksetup", &[state_cmd, service, "off"])?;
+            }
+        }
+        let mut bypass_args: Vec<&str> = vec!["-setproxybypassdomains", service];
+        if state.bypass.is_empty() {
+            bypass_args.push("Empty");
+        } else {
+            bypass_args.extend(state.bypass.iter().map(String::as_str));
+        }
+        crate::cmd::run("networksetup", &bypass_args)?;
+
+        if state.pac && !state.pac_url.is_empty() {
+            crate::cmd::run("networksetup", &["-setautoproxyurl", service, state.pac_url.as_str()])?;
+            crate::cmd::run("networksetup", &["-setautoproxystate", service, "on"])?;
+        } else {
+            crate::cmd::run("networksetup", &["-setautoproxystate", service, "off"])?;
+        }
+        let auto = if state.auto_detect { "on" } else { "off" };
+        crate::cmd::run("networksetup", &["-setproxyautodiscovery", service, auto])?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn enabled_services() -> io::Result<Vec<String>> {
+        let text = crate::cmd::run("networksetup", &["-listallnetworkservices"])?;
+        Ok(parse_services(&text))
+    }
+
+    /// 优先用默认路由对应的网络服务，找不到时退回第一个启用的服务
+    #[cfg(target_os = "macos")]
+    fn primary_service() -> io::Result<String> {
+        let services = enabled_services()?;
+        if let Ok(route) = crate::cmd::run("route", &["-n", "get", "default"])
+            && let Some(iface) = parse_default_interface(&route)
+            && let Ok(order) = crate::cmd::run("networksetup", &["-listnetworkserviceorder"])
+            && let Some(service) = service_for_device(&order, &iface)
+            && services.iter().any(|s| s == &service)
+        {
+            return Ok(service);
+        }
+        services.into_iter().next().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no enabled network service"))
+    }
+
+    pub(super) fn parse_services(text: &str) -> Vec<String> {
+        text.lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('*'))
+            .map(String::from)
+            .collect()
+    }
+
+    pub(super) fn parse_default_interface(text: &str) -> Option<String> {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix("interface:"))
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    }
+
+    /// `networksetup -listnetworkserviceorder` 的输出里每两行一组：
+    /// `(1) Wi-Fi` / `(Hardware Port: Wi-Fi, Device: en0)`
+    pub(super) fn service_for_device(order: &str, device: &str) -> Option<String> {
+        let mut current: Option<&str> = None;
+        let needle = format!("Device: {device})");
+        for line in order.lines().map(str::trim) {
+            if line.starts_with('(')
+                && let Some((prefix, name)) = line.split_once(") ")
+                && prefix[1..].bytes().all(|b| b.is_ascii_digit())
+            {
+                current = Some(name.trim());
+            } else if line.contains(&needle)
+                && let Some(service) = current
+            {
+                return Some(service.to_owned());
+            }
+        }
+        None
+    }
+
+    fn parse_kv<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+        text.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.trim())
+    }
+
+    fn parse_manual_proxy(text: &str) -> (bool, Option<(String, u16)>) {
+        let enabled = parse_kv(text, "Enabled").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        let server = parse_kv(text, "Server").unwrap_or("");
+        let port = parse_kv(text, "Port").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0);
+        let addr = (!server.is_empty() && port != 0).then(|| (server.to_owned(), port));
+        (enabled, addr)
+    }
+
+    pub(super) fn from_networksetup(
+        web: &str,
+        secure: &str,
+        socks: &str,
+        bypass: &str,
+        pac: &str,
+        auto: &str,
+    ) -> OsProxyState {
+        let mut servers = HashMap::new();
+        let mut manual = false;
+        for (proto, text) in [("http", web), ("https", secure), ("socks", socks)] {
+            let (enabled, addr) = parse_manual_proxy(text);
+            if enabled && let Some(addr) = addr {
+                manual = true;
+                servers.insert(proto, addr);
+            }
+        }
+        let bypass: Vec<String> = bypass
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("There aren't any bypass domains"))
+            .map(String::from)
+            .collect();
+        let pac_enabled = parse_kv(pac, "Enabled").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        let pac_url = parse_kv(pac, "URL").filter(|&u| !u.is_empty() && u != "(null)").unwrap_or("").to_owned();
+        let auto_detect = parse_kv(auto, "Auto Proxy Discovery").is_some_and(|v| v.eq_ignore_ascii_case("on"));
+        OsProxyState {
+            manual,
+            server: join_servers(&servers, &PROTOCOLS),
+            bypass,
+            pac: pac_enabled,
+            pac_url,
+            auto_detect,
+        }
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use std::ptr;
@@ -972,7 +1202,7 @@ mod tests {
         assert_eq!(mode(&OsProxyState::default()), Mode::None);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     mod linux {
         use std::collections::HashMap;
 
@@ -1110,6 +1340,72 @@ org.gnome.system.proxyx mode 'bogus'
 
             let env_mode: HashMap<&str, String> = [("ProxyType", "4".to_string())].into();
             assert!(!from_kde(&env_mode).is_active());
+        }
+    }
+
+    mod macos_tests {
+        use super::super::macos::*;
+        use super::*;
+
+        #[test]
+        fn parses_network_services_and_device_order() {
+            let list = "An asterisk (*) denotes that a network service is disabled.\n\
+                        Wi-Fi\n\
+                        *Thunderbolt Bridge\n\
+                        USB 10/100/1000 LAN\n";
+            assert_eq!(parse_services(list), strings(&["Wi-Fi", "USB 10/100/1000 LAN"]));
+
+            let route = "   route to: default\n  interface: en0\n";
+            assert_eq!(parse_default_interface(route).as_deref(), Some("en0"));
+
+            let order = "(1) USB 10/100/1000 LAN\n\
+                         (Hardware Port: USB 10/100/1000 LAN, Device: en5)\n\n\
+                         (2) Wi-Fi\n\
+                         (Hardware Port: Wi-Fi, Device: en0)\n";
+            assert_eq!(service_for_device(order, "en0").as_deref(), Some("Wi-Fi"));
+            assert_eq!(service_for_device(order, "en9"), None);
+        }
+
+        #[test]
+        fn parses_networksetup_state() {
+            let web = "Enabled: Yes\nServer: 127.0.0.1\nPort: 7897\nAuthenticated Proxy Enabled: 0\n";
+            let secure = "Enabled: Yes\nServer: 127.0.0.1\nPort: 7897\nAuthenticated Proxy Enabled: 0\n";
+            let socks = "Enabled: Yes\nServer: ::1\nPort: 7897\nAuthenticated Proxy Enabled: 0\n";
+            let bypass = "localhost\n127.0.0.1\n*.local\n";
+            let pac = "URL: (null)\nEnabled: No\n";
+            let auto = "Auto Proxy Discovery: Off\n";
+            let state = from_networksetup(web, secure, socks, bypass, pac, auto);
+            assert_eq!(
+                state,
+                OsProxyState {
+                    manual: true,
+                    server: "http=127.0.0.1:7897;https=127.0.0.1:7897;socks=[::1]:7897".into(),
+                    bypass: strings(&["localhost", "127.0.0.1", "*.local"]),
+                    pac: false,
+                    pac_url: String::new(),
+                    auto_detect: false,
+                }
+            );
+
+            let off = from_networksetup(
+                "Enabled: No\nServer: 127.0.0.1\nPort: 7897\n",
+                "Enabled: No\nServer: \nPort: 0\n",
+                "Enabled: No\nServer: \nPort: 0\n",
+                "There aren't any bypass domains set on Wi-Fi.\n",
+                "URL: http://127.0.0.1:33331/pac\nEnabled: Yes\n",
+                "Auto Proxy Discovery: On\n",
+            );
+            assert_eq!(
+                off,
+                OsProxyState {
+                    manual: false,
+                    server: String::new(),
+                    bypass: Vec::new(),
+                    pac: true,
+                    pac_url: "http://127.0.0.1:33331/pac".into(),
+                    auto_detect: true,
+                }
+            );
         }
     }
 }

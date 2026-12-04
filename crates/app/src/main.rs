@@ -108,8 +108,18 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
     let instances = rt.block_on(instance.listen(&lock))?;
 
-    gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::Explicit).run(move |cx| {
-        app::init(Startup { core, install, args, first_run: report.first_run, instances }, cx);
+    let application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::Explicit);
+    application.on_reopen(|cx| {
+        if cx.try_global::<app::AppGlobal>().is_some() {
+            app::window::show(cx);
+        }
+    });
+    let (url_tx, open_urls) = tokio::sync::mpsc::unbounded_channel();
+    application.on_open_urls(move |urls| {
+        let _ = url_tx.send(urls);
+    });
+    application.run(move |cx| {
+        app::init(Startup { core, install, args, first_run: report.first_run, instances, open_urls }, cx);
     });
 
     rt.shutdown_timeout(RUNTIME_SHUTDOWN);

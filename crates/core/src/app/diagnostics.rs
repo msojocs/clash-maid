@@ -245,10 +245,17 @@ fn time(time: SystemTime) -> String {
 }
 
 fn kernel_release() -> Option<String> {
-    if !cfg!(target_os = "linux") {
-        return None;
+    if cfg!(target_os = "linux") {
+        return fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|s| s.trim().to_owned());
     }
-    fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|s| s.trim().to_owned())
+    if cfg!(target_os = "macos") {
+        let output = std::process::Command::new("uname").arg("-r").output().ok()?;
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            return (!text.is_empty()).then_some(text);
+        }
+    }
+    None
 }
 
 /// `name` 结尾最多 `budget` 字节，不够时接着取 `name.1`、`name.2`……，按时间先后拼起来

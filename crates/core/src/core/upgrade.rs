@@ -125,9 +125,10 @@ pub fn package(
     arch: &str,
     amd64_variant: &str,
 ) -> Result<Package> {
-    let (format, ext) = match os {
-        "linux" => (PackageFormat::Gz, "gz"),
-        "windows" => (PackageFormat::Zip, "zip"),
+    let (asset_os, format, ext) = match os {
+        "linux" => ("linux", PackageFormat::Gz, "gz"),
+        "macos" => ("darwin", PackageFormat::Gz, "gz"),
+        "windows" => ("windows", PackageFormat::Zip, "zip"),
         _ => return Err(CoreError::new(ErrorKind::Unsupported, format!("mihomo has no build for {os}"))),
     };
     let arch = match arch {
@@ -135,7 +136,7 @@ pub fn package(
         "aarch64" => "arm64".to_owned(),
         _ => return Err(CoreError::new(ErrorKind::Unsupported, format!("mihomo has no build for {os} {arch}"))),
     };
-    let name = format!("mihomo-{os}-{arch}-{version}.{ext}");
+    let name = format!("mihomo-{asset_os}-{arch}-{version}.{ext}");
     let tag = match channel {
         CoreChannel::Stable => version,
         CoreChannel::Alpha => ALPHA_TAG,

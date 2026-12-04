@@ -17,6 +17,8 @@ pub enum InstallKind {
     /// 发行版仓库、AUR
     Distro,
     AppImage,
+    /// macOS `.dmg` 里的 `.app` 应用包
+    Dmg,
     /// 没有标记：开发构建或者手工复制
     Unknown,
 }
@@ -31,6 +33,7 @@ impl InstallKind {
             "tar" => Self::Tar,
             "distro" => Self::Distro,
             "appimage" => Self::AppImage,
+            "dmg" => Self::Dmg,
             _ => return None,
         })
     }
@@ -44,13 +47,14 @@ impl InstallKind {
             Self::Tar => "tar",
             Self::Distro => "distro",
             Self::AppImage => "appimage",
+            Self::Dmg => "dmg",
             Self::Unknown => "unknown",
         }
     }
 
-    /// 由系统的包管理器安装：桌面文件、URL scheme 和图标已经就位，应用不需要自己登记
+    /// 由系统的包管理器或应用包安装：桌面文件/Info.plist、URL scheme 和图标已经就位，应用不需要自己登记
     pub fn is_packaged(self) -> bool {
-        matches!(self, Self::Deb | Self::Rpm | Self::Distro)
+        matches!(self, Self::Deb | Self::Rpm | Self::Distro | Self::Dmg)
     }
 }
 
@@ -117,6 +121,7 @@ mod tests {
             InstallKind::Tar,
             InstallKind::Distro,
             InstallKind::AppImage,
+            InstallKind::Dmg,
         ] {
             assert_eq!(InstallKind::parse(&format!("{}\n", kind.as_str())), Some(kind));
         }

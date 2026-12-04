@@ -608,7 +608,7 @@ fn network_page(lan: &[Ipv4Addr]) -> SettingPage {
     )
     .cursor_pointer();
     // redir / tproxy 只在 Linux 上可用
-    let ports = PORTS.iter().filter(|p| !cfg!(windows) || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
+    let ports = PORTS.iter().filter(|p| cfg!(target_os = "linux") || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
         SettingItem::new(t!(port.title).into_owned(), port_field(port)).description(t!(port.desc).into_owned())
     });
     SettingPage::new(t!("settings.network.title").into_owned()).icon(Icon::from(Lucide::EthernetPort)).groups([

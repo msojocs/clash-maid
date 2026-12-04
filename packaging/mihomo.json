@@ -1,6 +1,8 @@
 {
   "version": "v1.19.34",
   "packages": {
+    "darwin-amd64-v2": "b40a13fa53aeef6edf9b4da2b552b4b5a941be2444149064851889916f31c7c0",
+    "darwin-arm64": "1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c",
     "linux-amd64-v2": "599b36d20d4fc0ef11a9423dc3694f9f8d4e24b9c52fa2b1924de9062c717d10",
     "linux-arm64": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
     "windows-amd64-v2": "25f0d3444631c68cf8fcec7a81a65d5e3cba77cfe3554d92f9609c6e2c1285bb",

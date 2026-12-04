@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// `sun_path` 是 108 字节，含结尾的 0
+/// `sun_path` 在 Linux 上是 108 字节，在 macOS 上是 104 字节，均含结尾的 0
+#[cfg(target_os = "macos")]
+const MAX_SOCKET_PATH: usize = 103;
+#[cfg(not(target_os = "macos"))]
 const MAX_SOCKET_PATH: usize = 107;
 
 /// `<runtime_dir>/<file>`；路径太长时退到 `/tmp/clash-maid-<uid>-<数据目录哈希>/<file>`

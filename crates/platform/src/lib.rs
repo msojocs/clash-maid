@@ -1,9 +1,9 @@
-//! 与操作系统打交道的功能（docs/07-platform.md）。只支持 Windows 和 Linux。
+//! 与操作系统打交道的功能（docs/07-platform.md），支持 Windows、Linux 和 macOS。
 
 pub mod autostart;
 #[cfg(unix)]
 mod cmd;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod desktop;
 pub mod elevation;
 pub mod icon;

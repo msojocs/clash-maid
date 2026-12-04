@@ -13,7 +13,13 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 /// 发布的目标（docs/08-roadmap.md 的 CI 表）
-const TARGETS: [&str; 3] = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+const TARGETS: [&str; 5] = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+];
 /// 相对仓库根目录，应用内嵌它，安装包附带它
 pub const OUTPUT: &str = "assets/THIRD-PARTY-LICENSES.txt";
 const STANDARD_TEXTS: &str = "xtask/licenses";

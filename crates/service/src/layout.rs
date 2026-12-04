@@ -26,7 +26,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     pub fn system() -> Self {
         let state = PathBuf::from("/var/lib").join(SERVICE_NAME);
         Self {
@@ -34,6 +34,19 @@ impl Layout {
             state,
             run: PathBuf::from("/run").join(SERVICE_NAME),
             logs: PathBuf::from("/var/log").join(SERVICE_NAME),
+            endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
+            dev: false,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn system() -> Self {
+        let state = PathBuf::from("/Library/Application Support").join(SERVICE_NAME);
+        Self {
+            cores: state.join("cores"),
+            state,
+            run: PathBuf::from("/var/run").join(SERVICE_NAME),
+            logs: PathBuf::from("/Library/Logs").join(SERVICE_NAME),
             endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
             dev: false,
         }

@@ -3,7 +3,13 @@
 
 [graph]
 # 发布的目标，与 xtask/src/licenses.rs 一致
-targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
 
 [advisories]
 # 无人维护的库只报告工作区成员直接依赖的，间接的大多来自 GPUI，等上游处理；忽略某条公告时写明原因

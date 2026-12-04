@@ -112,9 +112,49 @@ jobs:
           # 每晚构建的产物保留一周，其余用仓库的默认值
           retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
 
+  # 在 Apple Silicon 上原生构建 arm64，并交叉编译 x86_64
+  macos:
+    name: macos (${{ matrix.arch }})
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          packaging: "true"
+          target: ${{ matrix.target }}
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Download mihomo
+        run: cargo xtask fetch-core --target "${{ matrix.target }}"
+      - name: Bundle
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          cargo xtask bundle --format dmg --target "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: target/bundle/*
+          if-no-files-found: error
+          # 每晚构建的产物保留一周，其余用仓库的默认值
+          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
+
   # 版本号带 `-` 的标记为预发布，不会成为 latest
   publish:
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     permissions:
@@ -159,7 +199,7 @@ jobs:
       - name: Write latest.json
         run: |
           gh release download "$TAG" --dir target/release-assets --pattern '*.deb' --pattern '*.rpm' \
-            --pattern '*.tar.gz' --pattern '*.AppImage' --pattern '*.exe' --pattern '*.zip'
+            --pattern '*.tar.gz' --pattern '*.AppImage' --pattern '*.exe' --pattern '*.zip' --pattern '*.dmg'
           gh release view "$TAG" --json body --jq .body > target/release-notes.md
           cargo xtask release-manifest --dir target/release-assets --notes target/release-notes.md \
             --out target/latest.json

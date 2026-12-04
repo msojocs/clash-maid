@@ -13,9 +13,11 @@ use crate::layout::{BINARY_NAME, Layout};
 use crate::manifest;
 use crate::users::{AllowedUsers, UserId};
 
+#[cfg(target_os = "macos")]
+pub use launchd::{Target, install, uninstall};
 #[cfg(windows)]
 pub use scm::{Target, install, uninstall};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use systemd::{Target, install, uninstall};
 
 /// geo 数据中最大的 GeoSite.dat 目前约 10 MiB
@@ -98,7 +100,7 @@ fn remove_dir(dir: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod systemd {
     use std::process::Command;
 
@@ -338,6 +340,192 @@ mod systemd {
             assert!(!text.contains("@BINARY@"));
             for path in ["relative/x", "/opt/my app/x", "/opt/%h/x", "/opt/$X/x"] {
                 assert!(unit(Path::new(path)).is_err(), "{path}");
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod launchd {
+    use std::process::Command;
+    use std::time::Duration;
+
+    use super::*;
+
+    const LABEL: &str = "io.github.msojocs.clash_maid.service";
+    const PLIST_NAME: &str = "io.github.msojocs.clash_maid.service.plist";
+
+    #[derive(Debug)]
+    pub struct Target {
+        exe: PathBuf,
+        program: PathBuf,
+        plist: PathBuf,
+        /// `--root` 时不执行 launchctl，只记下来
+        skipped: Option<Vec<String>>,
+    }
+
+    impl Target {
+        pub fn system(exe: PathBuf) -> Self {
+            Self {
+                exe,
+                program: Path::new("/usr/local/lib").join(crate::layout::SERVICE_NAME),
+                plist: Path::new("/Library/LaunchDaemons").join(PLIST_NAME),
+                skipped: None,
+            }
+        }
+
+        pub fn dev(root: &Path, exe: PathBuf) -> Self {
+            Self {
+                exe,
+                program: root.join("program"),
+                plist: root.join("LaunchDaemons").join(PLIST_NAME),
+                skipped: Some(Vec::new()),
+            }
+        }
+
+        fn launchctl(&mut self, args: &[&str], ignore_failure: bool) -> Result<(), String> {
+            let line = format!("launchctl {}", args.join(" "));
+            if let Some(skipped) = &mut self.skipped {
+                println!("skipped (--root): {line}");
+                skipped.push(line);
+                return Ok(());
+            }
+            let status =
+                Command::new("/bin/launchctl").args(args).status().map_err(|e| format!("cannot run launchctl: {e}"))?;
+            if status.success() || ignore_failure { Ok(()) } else { Err(format!("`{line}` failed ({status})")) }
+        }
+    }
+
+    pub async fn install(layout: &Layout, target: &mut Target, options: &Options) -> Result<(), String> {
+        prepare(layout, options).await?;
+        fsutil::create_dir(&layout.logs, 0o700).map_err(|e| format!("cannot create {}: {e}", layout.logs.display()))?;
+        let binary = copy_self(&target.exe, &target.program)?;
+        let log_path = layout.logs.join("service.log");
+        let text = plist(&binary, &log_path)?;
+        if let Some(dir) = target.plist.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        fsutil::write_atomic(&target.plist, text.as_bytes(), 0o644)
+            .map_err(|e| format!("cannot write {}: {e}", target.plist.display()))?;
+        let service = format!("system/{LABEL}");
+        let plist_str =
+            target.plist.to_str().ok_or_else(|| format!("{} is not valid UTF-8", target.plist.display()))?.to_owned();
+        // 已加载旧服务时先 bootout；未加载时返回非零，忽略
+        target.launchctl(&["bootout", &service], true)?;
+        target.launchctl(&["bootstrap", "system", &plist_str], false)?;
+        target.launchctl(&["kickstart", "-k", &service], false)?;
+        if target.skipped.is_none() {
+            wait_ready(layout).await?;
+            println!("the service is installed and running");
+        }
+        Ok(())
+    }
+
+    pub async fn uninstall(layout: &Layout, target: &mut Target) -> Result<(), String> {
+        if fs::symlink_metadata(&target.plist).is_ok() {
+            let service = format!("system/{LABEL}");
+            target.launchctl(&["bootout", &service], true)?;
+            fsutil::remove_if_exists(&target.plist)
+                .map_err(|e| format!("cannot remove {}: {e}", target.plist.display()))?;
+        }
+        remove_dir(&target.program)?;
+        remove_state(layout)?;
+        println!("the service is uninstalled");
+        Ok(())
+    }
+
+    async fn wait_ready(layout: &Layout) -> Result<(), String> {
+        for _ in 0..50 {
+            if cg_service_ipc::client::Client::connect(&layout.endpoint, crate::VERSION).await.is_ok() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(format!("the service did not become ready in time; see {}", layout.logs.join("service.log").display()))
+    }
+
+    pub fn plist(binary: &Path, log_path: &Path) -> Result<String, String> {
+        let binary = binary.to_str().ok_or_else(|| format!("{} is not valid UTF-8", binary.display()))?;
+        let log = log_path.to_str().ok_or_else(|| format!("{} is not valid UTF-8", log_path.display()))?;
+        if !binary.starts_with('/') {
+            return Err(format!("{binary} must be an absolute path"));
+        }
+        let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        Ok(format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+             \t<key>Label</key>\n\
+             \t<string>{LABEL}</string>\n\
+             \t<key>ProgramArguments</key>\n\
+             \t<array>\n\
+             \t\t<string>{}</string>\n\
+             \t\t<string>run</string>\n\
+             \t</array>\n\
+             \t<key>RunAtLoad</key>\n\
+             \t<true/>\n\
+             \t<key>KeepAlive</key>\n\
+             \t<dict>\n\
+             \t\t<key>SuccessfulExit</key>\n\
+             \t\t<false/>\n\
+             \t</dict>\n\
+             \t<key>StandardErrorPath</key>\n\
+             \t<string>{}</string>\n\
+             </dict>\n\
+             </plist>\n",
+            escape(binary),
+            escape(log),
+        ))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use cg_service_ipc::CoreChannel;
+
+        use super::*;
+        use crate::testutil;
+
+        fn options(core: Option<CoreSource>, geo: Option<PathBuf>) -> Options {
+            Options { allow: UserId::parse("501").unwrap(), core, geo }
+        }
+
+        #[tokio::test]
+        async fn installs_and_uninstalls_launchd_plist() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("svc");
+            let layout = Layout::dev(&root);
+            let exe = dir.path().join("bundled").join(BINARY_NAME);
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, "service v1").unwrap();
+            let exe = exe.canonicalize().unwrap();
+
+            let core = dir.path().join("core");
+            fs::write(&core, testutil::FAKE_CORE).unwrap();
+            fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+            let sha256 = manifest::sha256_file(&core).unwrap();
+
+            let mut target = Target::dev(&root, exe.clone());
+            let source = CoreSource { channel: CoreChannel::Stable, from: core, sha256 };
+            install(&layout, &mut target, &options(Some(source), None)).await.unwrap();
+            let binary = root.join("program").join(BINARY_NAME);
+            assert_eq!(fs::read_to_string(&binary).unwrap(), "service v1");
+            let text = fs::read_to_string(&target.plist).unwrap();
+            assert!(text.contains(&format!("<string>{}</string>", binary.display())), "{text}");
+            assert!(text.contains(&format!("<string>{LABEL}</string>")), "{text}");
+            let skipped = target.skipped.as_deref().unwrap();
+            assert_eq!(skipped.len(), 3);
+            assert!(skipped[0].starts_with("launchctl bootout system/"));
+            assert!(skipped[1].starts_with("launchctl bootstrap system "));
+            assert!(skipped[2].starts_with("launchctl kickstart -k system/"));
+
+            let mut target = Target::dev(&root, exe);
+            uninstall(&layout, &mut target).await.unwrap();
+            assert_eq!(target.skipped.as_deref().unwrap(), [format!("launchctl bootout system/{LABEL}")]);
+            for path in [&target.plist, &target.program, &layout.state, &layout.cores, &layout.logs] {
+                assert!(!path.exists(), "{}", path.display());
             }
         }
     }

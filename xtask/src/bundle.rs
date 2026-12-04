@@ -1,7 +1,7 @@
-//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|rpm|tar|appimage|nsis|zip`。
+//! 安装包（docs/07-platform.md §10）：`cargo xtask bundle --format deb|rpm|tar|appimage|nsis|zip|dmg`。
 //!
 //! 以 release 构建主程序和服务，和内置内核、许可证一起放进 `target/bundle-work/` 下的目录，
-//! 再交给 `dpkg-deb`、`rpmbuild`、`tar`、`mksquashfs` 或 `makensis`，便携版的 zip 自己写。
+//! 再交给 `dpkg-deb`、`rpmbuild`、`tar`、`mksquashfs`、`makensis` 或 `hdiutil`，便携版的 zip 自己写。
 //! 内核先用 `fetch-core` 下载，或者用参数指定目录。geo 数据由应用在本机下载，不打进安装包。
 
 use std::fs;
@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
 use cg_platform::install::{INSTALL_KIND_FILE, InstallKind};
-use cg_platform::{APP_ID, icon};
+use cg_platform::{APP_ID, APP_NAME, icon};
 use flate2::{Compression, GzBuilder};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -49,6 +49,8 @@ pub enum Format {
     Nsis,
     /// Windows 便携版
     Zip,
+    /// macOS 磁盘映像（含 `.app` 应用包）
+    Dmg,
 }
 
 impl Format {
@@ -60,7 +62,8 @@ impl Format {
             "appimage" => Self::AppImage,
             "nsis" => Self::Nsis,
             "zip" => Self::Zip,
-            _ => bail!("unsupported format {s}; supported: deb, rpm, tar, appimage, nsis, zip"),
+            "dmg" => Self::Dmg,
+            _ => bail!("unsupported format {s}; supported: deb, rpm, tar, appimage, nsis, zip, dmg"),
         })
     }
 
@@ -72,6 +75,7 @@ impl Format {
             Self::AppImage => "appimage",
             Self::Nsis => "nsis",
             Self::Zip => "zip",
+            Self::Dmg => "dmg",
         }
     }
 
@@ -79,6 +83,7 @@ impl Format {
         match self {
             Self::Deb | Self::Rpm | Self::Tar | Self::AppImage => "linux",
             Self::Nsis | Self::Zip => "windows",
+            Self::Dmg => "macos",
         }
     }
 }
@@ -118,6 +123,7 @@ pub fn bundle(options: Options) -> Result<()> {
         Format::AppImage => appimage(&root, &inputs, arch, &work, &out)?,
         Format::Nsis => nsis(&root, &inputs, arch, &work, &out)?,
         Format::Zip => portable(&root, &inputs, arch, &work, &out)?,
+        Format::Dmg => dmg(&root, &inputs, arch, &work, &out)?,
     };
     println!("{}", file.display());
     Ok(())
@@ -595,6 +601,123 @@ pub fn portable_name(version: &str, arch: &str) -> String {
     format!("clash-maid_{version}_{}-portable.zip", windows_arch(arch))
 }
 
+pub fn dmg_name(version: &str, arch: &str) -> String {
+    format!("clash-maid_{version}_{}.dmg", macos_arch(arch))
+}
+
+/// macOS 磁盘映像：内含 `Clash Maid.app` 和指向 `/Applications` 的符号链接，使用 ad-hoc 签名
+fn dmg(root: &Path, inputs: &Inputs, arch: &str, work: &Path, out: &Path) -> Result<PathBuf> {
+    let stage = work.join("stage");
+    let app_dir = format!("{APP_NAME}.app");
+    let tree = Tree { root: stage.clone() };
+    tree.put(&format!("{app_dir}/Contents/Info.plist"), info_plist(VERSION), 0o644)?;
+    tree.copy(&format!("{app_dir}/Contents/MacOS/clash-maid"), &inputs.app, 0o755)?;
+    install_files(&tree, &format!("{app_dir}/Contents/MacOS"), inputs, InstallKind::Dmg)?;
+    tree.put(&format!("{app_dir}/Contents/Resources/clash-maid.icns"), icon::icns(icon::APP_COLOR), 0o644)?;
+    tree.copy(&format!("{app_dir}/Contents/Resources/LICENSE"), &root.join("LICENSE"), 0o644)?;
+    tree.copy(&format!("{app_dir}/Contents/Resources/NOTICE"), &root.join(NOTICE), 0o644)?;
+    tree.copy(
+        &format!("{app_dir}/Contents/Resources/THIRD-PARTY-LICENSES.txt"),
+        &root.join(crate::licenses::OUTPUT),
+        0o644,
+    )?;
+    tree.copy(&format!("{app_dir}/Contents/Resources/mihomo-LICENSE"), &inputs.core_license, 0o644)?;
+    tree.fix_dirs()?;
+    tree.link("Applications", "/Applications")?;
+
+    let app_path = stage.join(&app_dir);
+    let macos_dir = app_path.join("Contents/MacOS");
+    // 从内到外 ad-hoc 签名：Apple Silicon 要求 Mach-O 二进制至少带有 ad-hoc 签名
+    for (name, _) in &inputs.cores {
+        codesign(&macos_dir.join("cores").join(name))?;
+    }
+    codesign(&macos_dir.join("clash-maid-service"))?;
+    codesign(&app_path)?;
+
+    let name = dmg_name(VERSION, arch);
+    let temp = work.join(&name);
+    let status = Command::new("hdiutil")
+        .args(["create", "-volname", APP_NAME, "-srcfolder"])
+        .arg(&stage)
+        .args(["-ov", "-format", "UDZO"])
+        .arg(&temp)
+        .status()
+        .context("failed to run hdiutil; dmg packaging requires macOS")?;
+    ensure!(status.success(), "hdiutil create failed ({status})");
+
+    let file = out.join(&name);
+    if file.exists() {
+        fs::remove_file(&file).with_context(|| format!("removing {}", file.display()))?;
+    }
+    fs::rename(&temp, &file).with_context(|| format!("writing {}", file.display()))?;
+    Ok(file)
+}
+
+fn codesign(path: &Path) -> Result<()> {
+    let status = Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(path)
+        .status()
+        .context("failed to run codesign")?;
+    ensure!(status.success(), "codesign failed for {} ({status})", path.display());
+    Ok(())
+}
+
+fn info_plist(version: &str) -> String {
+    let bundle_version = version.split(['-', '+']).next().unwrap_or(version);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>CFBundleName</key>\n\
+         \t<string>{APP_NAME}</string>\n\
+         \t<key>CFBundleDisplayName</key>\n\
+         \t<string>{APP_NAME}</string>\n\
+         \t<key>CFBundleIdentifier</key>\n\
+         \t<string>{APP_ID}</string>\n\
+         \t<key>CFBundleVersion</key>\n\
+         \t<string>{bundle_version}</string>\n\
+         \t<key>CFBundleShortVersionString</key>\n\
+         \t<string>{version}</string>\n\
+         \t<key>CFBundleExecutable</key>\n\
+         \t<string>clash-maid</string>\n\
+         \t<key>CFBundleIconFile</key>\n\
+         \t<string>clash-maid.icns</string>\n\
+         \t<key>CFBundlePackageType</key>\n\
+         \t<string>APPL</string>\n\
+         \t<key>LSMinimumSystemVersion</key>\n\
+         \t<string>12.0</string>\n\
+         \t<key>NSHighResolutionCapable</key>\n\
+         \t<true/>\n\
+         \t<key>NSSupportsAutomaticGraphicsSwitching</key>\n\
+         \t<true/>\n\
+         \t<key>CFBundleURLTypes</key>\n\
+         \t<array>\n\
+         \t\t<dict>\n\
+         \t\t\t<key>CFBundleURLName</key>\n\
+         \t\t\t<string>{APP_ID}</string>\n\
+         \t\t\t<key>CFBundleURLSchemes</key>\n\
+         \t\t\t<array>\n\
+         \t\t\t\t<string>clash-maid</string>\n\
+         \t\t\t\t<string>clash</string>\n\
+         \t\t\t</array>\n\
+         \t\t</dict>\n\
+         \t</array>\n\
+         </dict>\n\
+         </plist>\n"
+    )
+}
+
+/// macOS 发行包习惯的架构名
+fn macos_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
 /// Windows 上习惯的架构名
 fn windows_arch(arch: &str) -> &str {
     match arch {
@@ -729,6 +852,18 @@ mod tests {
         assert_eq!(numeric_version("0.1.0"), "0.1.0.0");
         assert_eq!(numeric_version("0.2.0-alpha.1"), "0.2.0.0");
         assert_eq!(numeric_version("1.2.3+build.5"), "1.2.3.0");
+    }
+
+    #[test]
+    fn macos_names_and_plist() {
+        assert_eq!(dmg_name("0.2.0-alpha.1", "aarch64"), "clash-maid_0.2.0-alpha.1_arm64.dmg");
+        assert_eq!(dmg_name("0.1.0", "x86_64"), "clash-maid_0.1.0_x64.dmg");
+        let plist = info_plist("0.2.0-beta.1");
+        assert!(plist.contains("<string>0.2.0</string>"), "{plist}");
+        assert!(plist.contains("<string>0.2.0-beta.1</string>"), "{plist}");
+        assert!(plist.contains(&format!("<string>{APP_ID}</string>")), "{plist}");
+        assert!(plist.contains("<string>clash-maid</string>"), "{plist}");
+        assert!(plist.contains("<string>clash</string>"), "{plist}");
     }
 
     #[test]

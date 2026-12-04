@@ -6,8 +6,9 @@
 | --- | --- |
 | Windows | Windows 10 1803 或更高版本（含 Windows 11），x64；显卡和驱动支持 Direct3D 11 |
 | Linux | x86_64 或 aarch64，glibc 2.35 或更高（Debian 12、Ubuntu 22.04、Fedora 等较新的发行版）；X11 或 Wayland 桌面；显卡驱动支持 Vulkan 或 OpenGL |
+| macOS | macOS 12.0 或更高版本，Apple Silicon (arm64) 或 Intel (x64) |
 
-macOS 暂不支持。Windows arm64 版本会在以后提供。
+暂时没有 Windows arm64 版本。
 
 ## 下载
 
@@ -21,6 +22,7 @@ macOS 暂不支持。Windows arm64 版本会在以后提供。
 | `clash-maid-<ver>-1.x86_64.rpm`、`…aarch64.rpm` | Fedora、openSUSE 等 |
 | `clash-maid_<ver>_x86_64.AppImage`、`…_aarch64.AppImage` | 大多数 Linux 发行版，不需要安装 |
 | `clash-maid_<ver>_linux-x86_64.tar.gz`、`…_linux-aarch64.tar.gz` | 手工安装 |
+| `clash-maid_<ver>_arm64.dmg`、`…_x64.dmg` | macOS 磁盘映像（Apple Silicon / Intel） |
 | `SHA256SUMS` | 以上文件的 sha256 |
 
 预发布版本（例如 `0.2.0-alpha.1`）的 deb 和 rpm 文件名中，版本号里的 `-` 显示为 `.`。
@@ -122,12 +124,23 @@ tar -xzf clash-maid_<ver>_linux-x86_64.tar.gz -C ~/.local/opt
 
 卸载不会删除数据。不再需要时可以手工删除 `~/.local/share/clash-maid`。
 
+## macOS
+
+1. 打开对应架构的 `.dmg`（Apple Silicon 选 `arm64`，Intel 选 `x64`），把 `Clash Maid.app` 拖进“应用程序”。
+2. 本项目仅使用 ad-hoc 签名，未经过 Apple 公证；首次打开若提示“已损坏”或“无法验证开发者”，可以在终端执行 `xattr -dr com.apple.quarantine "/Applications/Clash Maid.app"` 后再打开。
+3. TUN 模式需要的特权服务通过 `launchd` 按需在应用中安装。
+
+### 卸载
+
+如果安装过 TUN 服务，先在应用中卸载服务（或以管理员身份运行 `/usr/local/lib/clash-maid-service/clash-maid-service uninstall`），关闭开机自启后删除 `/Applications/Clash Maid.app`。数据保留在 `~/Library/Application Support/clash-maid`。
+
 ## 数据位置
 
 | 安装方式 | 位置 |
 | --- | --- |
 | Windows 安装版 | `%APPDATA%\clash-maid` |
 | Linux（deb、rpm、AppImage、tar.gz） | `~/.local/share/clash-maid`（设置了 `XDG_DATA_HOME` 时为 `$XDG_DATA_HOME/clash-maid`） |
+| macOS（dmg） | `~/Library/Application Support/clash-maid` |
 | 便携模式（Windows 便携版，或程序旁有 `.portable` 的 tar.gz） | 程序所在目录的 `data/` |
 
 目录中有订阅、设置、日志（`logs/`）和内核的工作目录，其中可能含有订阅链接和密钥，不要随意分享。需要反馈问题时，请使用应用导出的诊断包，见[常见问题](faq.md#反馈问题)。

@@ -1,6 +1,7 @@
 //! 开机自启（docs/07-platform.md §5）。
 //!
-//! Windows 写 `HKCU\…\Run`，Linux 写 `$XDG_CONFIG_HOME/autostart/<APP_ID>.desktop`，都带 `--silent`。
+//! Windows 写 `HKCU\…\Run`，Linux 写 `$XDG_CONFIG_HOME/autostart/<APP_ID>.desktop`，
+//! macOS 写 `~/Library/LaunchAgents/<APP_ID>.plist`，都带 `--silent`。
 
 use std::io;
 use std::path::Path;
@@ -78,10 +79,10 @@ mod windows {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use self::linux::{disable, enable, status};
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod linux {
     use std::fs;
     use std::path::PathBuf;
@@ -143,26 +144,161 @@ mod linux {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(target_os = "macos")]
+pub use self::macos::{disable, enable, status};
+
+#[cfg(any(target_os = "macos", test))]
+mod macos {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::APP_ID;
+
+    #[cfg(target_os = "macos")]
+    fn entry_path() -> io::Result<PathBuf> {
+        let home = dirs::home_dir()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cannot determine the home directory"))?;
+        Ok(home.join("Library/LaunchAgents").join(format!("{APP_ID}.plist")))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn status(launcher: &Path) -> io::Result<AutostartStatus> {
+        status_at(&entry_path()?, launcher)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn enable(launcher: &Path) -> io::Result<()> {
+        enable_at(&entry_path()?, launcher)
+    }
+
+    /// 文件被用户删除就视为关闭
+    #[cfg(target_os = "macos")]
+    pub fn disable() -> io::Result<()> {
+        match fs::remove_file(entry_path()?) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn status_at(path: &Path, launcher: &Path) -> io::Result<AutostartStatus> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(AutostartStatus::Off),
+            Err(e) => return Err(e),
+        };
+        if is_disabled(&text) {
+            return Ok(AutostartStatus::DisabledBySystem);
+        }
+        let current = first_program_arg(&text).is_some_and(|arg| Path::new(&arg) == launcher);
+        Ok(AutostartStatus::On { current })
+    }
+
+    pub(super) fn enable_at(path: &Path, launcher: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let text = render_plist(launcher);
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        fs::write(&tmp, text)?;
+        fs::rename(&tmp, path).inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+    }
+
+    fn render_plist(launcher: &Path) -> String {
+        let exe = escape_xml(&launcher.to_string_lossy());
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+             \t<key>Label</key>\n\
+             \t<string>{APP_ID}</string>\n\
+             \t<key>ProgramArguments</key>\n\
+             \t<array>\n\
+             \t\t<string>{exe}</string>\n\
+             \t\t<string>--silent</string>\n\
+             \t</array>\n\
+             \t<key>RunAtLoad</key>\n\
+             \t<true/>\n\
+             \t<key>ProcessType</key>\n\
+             \t<string>Interactive</string>\n\
+             </dict>\n\
+             </plist>\n"
+        )
+    }
+
+    fn is_disabled(plist: &str) -> bool {
+        let Some((_, rest)) = plist.split_once("<key>Disabled</key>") else { return false };
+        rest.trim_start().starts_with("<true/>")
+    }
+
+    fn first_program_arg(plist: &str) -> Option<String> {
+        let (_, rest) = plist.split_once("<key>ProgramArguments</key>")?;
+        let (_, rest) = rest.split_once("<array>")?;
+        let (_, rest) = rest.split_once("<string>")?;
+        let (value, _) = rest.split_once("</string>")?;
+        Some(unescape_xml(value))
+    }
+
+    fn escape_xml(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    fn unescape_xml(s: &str) -> String {
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::linux::{enable_at, status_at};
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn desktop_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("autostart").join("app.desktop");
         let launcher = Path::new("/home/u/Apps/Clash Maid.AppImage");
-        assert_eq!(status_at(&path, launcher).unwrap(), AutostartStatus::Off);
+        assert_eq!(linux::status_at(&path, launcher).unwrap(), AutostartStatus::Off);
 
-        enable_at(&path, launcher).unwrap();
+        linux::enable_at(&path, launcher).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("Exec=\"/home/u/Apps/Clash Maid.AppImage\" --silent\n"), "{text}");
-        assert_eq!(status_at(&path, launcher).unwrap(), AutostartStatus::On { current: true });
-        assert_eq!(status_at(&path, Path::new("/opt/clash-maid")).unwrap(), AutostartStatus::On { current: false });
+        assert_eq!(linux::status_at(&path, launcher).unwrap(), AutostartStatus::On { current: true });
+        assert_eq!(
+            linux::status_at(&path, Path::new("/opt/clash-maid")).unwrap(),
+            AutostartStatus::On { current: false }
+        );
 
         std::fs::write(&path, text.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"))
             .unwrap();
-        assert_eq!(status_at(&path, launcher).unwrap(), AutostartStatus::DisabledBySystem);
+        assert_eq!(linux::status_at(&path, launcher).unwrap(), AutostartStatus::DisabledBySystem);
+    }
+
+    #[test]
+    fn launch_agent_plist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("LaunchAgents").join("app.plist");
+        let launcher = Path::new("/Applications/Clash & Maid.app/Contents/MacOS/clash-maid");
+        assert_eq!(macos::status_at(&path, launcher).unwrap(), AutostartStatus::Off);
+
+        macos::enable_at(&path, launcher).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("<string>/Applications/Clash &amp; Maid.app/Contents/MacOS/clash-maid</string>"),
+            "{text}"
+        );
+        assert_eq!(macos::status_at(&path, launcher).unwrap(), AutostartStatus::On { current: true });
+        assert_eq!(
+            macos::status_at(&path, Path::new("/Applications/Other.app/Contents/MacOS/clash-maid")).unwrap(),
+            AutostartStatus::On { current: false }
+        );
+
+        std::fs::write(&path, text.replace("</dict>", "\t<key>Disabled</key>\n\t<true/>\n</dict>")).unwrap();
+        assert_eq!(macos::status_at(&path, launcher).unwrap(), AutostartStatus::DisabledBySystem);
     }
 }

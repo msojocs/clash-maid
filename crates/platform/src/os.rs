@@ -1,16 +1,21 @@
 //! 操作系统的名称和版本，显示在首页的系统信息里
 
-/// 例如 `Ubuntu 24.04.1 LTS`、`Windows 11 Pro 23H2 (22631)`；读不到时退回 `linux` / `windows`
+/// 例如 `Ubuntu 24.04.1 LTS`、`Windows 11 Pro 23H2 (22631)`、`macOS 15.3.1 (24D70)`；读不到时退回 `linux` / `windows` / `macos`
 pub fn name() -> String {
     detect().unwrap_or_else(|| std::env::consts::OS.to_owned())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn detect() -> Option<String> {
     ["/etc/os-release", "/usr/lib/os-release"]
         .iter()
         .find_map(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| pretty_name(&text))
+}
+
+#[cfg(target_os = "macos")]
+fn detect() -> Option<String> {
+    crate::cmd::run::<&str>("sw_vers", &[]).ok().and_then(|text| macos_name(&text))
 }
 
 #[cfg(windows)]
@@ -21,7 +26,7 @@ fn detect() -> Option<String> {
 }
 
 /// 解析 os-release：优先 `PRETTY_NAME`，其次 `NAME VERSION_ID`
-#[cfg(any(unix, test))]
+#[cfg(any(target_os = "linux", test))]
 fn pretty_name(text: &str) -> Option<String> {
     let value = |key: &str| {
         text.lines()
@@ -60,9 +65,37 @@ fn windows_name(product: String, display: Option<String>, build: Option<String>)
     Some(name)
 }
 
+/// 解析 `sw_vers` 的输出，拼成 `macOS 15.3.1 (24D70)`
+#[cfg(any(target_os = "macos", test))]
+fn macos_name(text: &str) -> Option<String> {
+    let value = |key: &str| {
+        text.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(k, _)| k.trim() == key)
+            .map(|(_, v)| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let mut name = value("ProductName")?;
+    if let Some(version) = value("ProductVersion") {
+        name = format!("{name} {version}");
+    }
+    if let Some(build) = value("BuildVersion") {
+        name = format!("{name} ({build})");
+    }
+    Some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_sw_vers() {
+        let text = "ProductName:\t\tmacOS\nProductVersion:\t\t15.3.1\nBuildVersion:\t\t24D70\n";
+        assert_eq!(macos_name(text).as_deref(), Some("macOS 15.3.1 (24D70)"));
+        assert_eq!(macos_name("ProductName: macOS\nProductVersion: 15.0\n").as_deref(), Some("macOS 15.0"));
+        assert_eq!(macos_name("BuildVersion: 24D70\n"), None);
+    }
 
     #[test]
     fn parses_os_release() {

@@ -23,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 有大量 cfg 代码，两个平台都要检查
-        os: [ubuntu-22.04, windows-latest]
+        # 有大量 cfg 代码，三个平台都要检查
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -72,6 +72,8 @@ jobs:
             exe: ""
           - os: windows-latest
             exe: .exe
+          - os: macos-latest
+            exe: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

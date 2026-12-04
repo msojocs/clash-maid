@@ -100,8 +100,8 @@
 
 ## 已知的限制
 
-- 不支持 macOS，暂时没有 Windows arm64 版本。
-- 程序没有代码签名。
+- 暂时没有 Windows arm64 版本。
+- 程序没有代码签名（macOS 仅使用 ad-hoc 签名，未经过公证）。
 - 应用更新只提示新版本，需要手动下载安装。
 - Linux 上系统代理只对 KDE 和 GNOME 系的桌面有效；Wayland 下没有全局快捷键。
 - WebDAV 备份暂时没有界面。

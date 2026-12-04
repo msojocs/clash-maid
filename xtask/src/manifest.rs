@@ -53,6 +53,9 @@ fn artifacts(version: &str) -> Vec<(String, String)> {
         ("windows-x86_64-setup".to_owned(), crate::bundle::setup_name(version, "x86_64")),
         ("windows-x86_64-portable".to_owned(), crate::bundle::portable_name(version, "x86_64")),
     ];
+    let macos = ["x86_64", "aarch64"]
+        .into_iter()
+        .map(|arch| (format!("macos-{arch}-dmg"), crate::bundle::dmg_name(version, arch)));
     [("x86_64", "amd64"), ("aarch64", "arm64")]
         .into_iter()
         .flat_map(|(arch, deb_arch)| {
@@ -64,6 +67,7 @@ fn artifacts(version: &str) -> Vec<(String, String)> {
             ]
         })
         .chain(windows)
+        .chain(macos)
         .collect()
 }
 
@@ -127,6 +131,7 @@ mod tests {
         // 发布页上的名字
         fs::write(dir.join("clash-maid-0.2.0.alpha.1-1.aarch64.rpm"), "rpm").unwrap();
         fs::write(dir.join("clash-maid_0.2.0-alpha.1_x64-setup.exe"), "setup").unwrap();
+        fs::write(dir.join("clash-maid_0.2.0-alpha.1_arm64.dmg"), "dmg").unwrap();
         // 其他版本的不算
         fs::write(dir.join("clash-maid_0.1.0_amd64.deb"), "old").unwrap();
 
@@ -143,6 +148,7 @@ mod tests {
             "linux-aarch64-rpm",
             "linux-aarch64-tar",
             "windows-x86_64-setup",
+            "macos-aarch64-dmg",
         ];
         assert_eq!(artifacts.keys().collect::<Vec<_>>(), keys);
         let deb = &artifacts["linux-x86_64-deb"];
@@ -155,6 +161,8 @@ mod tests {
         assert_eq!(artifacts["linux-aarch64-rpm"]["url"], url);
         let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid_0.2.0-alpha.1_x64-setup.exe");
         assert_eq!(artifacts["windows-x86_64-setup"]["url"], url);
+        let url = format!("{REPOSITORY}/releases/download/v0.2.0-alpha.1/clash-maid_0.2.0-alpha.1_arm64.dmg");
+        assert_eq!(artifacts["macos-aarch64-dmg"]["url"], url);
         assert_eq!((deb["size"].as_u64(), artifacts["linux-aarch64-tar"]["size"].as_u64()), (Some(3), Some(4)));
 
         assert_eq!(channel("0.2.0"), "stable");

@@ -104,7 +104,14 @@ fn asset_names() {
     let p = package(RELEASES, CoreChannel::Stable, "v1.19.34", "linux", "aarch64", "v3").unwrap();
     assert_eq!(p.name, "mihomo-linux-arm64-v1.19.34.gz");
 
-    for (os, arch) in [("macos", "aarch64"), ("linux", "riscv64")] {
+    let p = package(RELEASES, CoreChannel::Stable, "v1.19.34", "macos", "aarch64", "v3").unwrap();
+    assert_eq!(p.name, "mihomo-darwin-arm64-v1.19.34.gz");
+    assert_eq!(p.format, PackageFormat::Gz);
+
+    let p = package(RELEASES, CoreChannel::Stable, "v1.19.34", "macos", "x86_64", "v2").unwrap();
+    assert_eq!(p.name, "mihomo-darwin-amd64-v2-v1.19.34.gz");
+
+    for (os, arch) in [("freebsd", "aarch64"), ("linux", "riscv64")] {
         let e = package(RELEASES, CoreChannel::Stable, "v1.19.34", os, arch, "v1").unwrap_err();
         assert_eq!(e.kind, ErrorKind::Unsupported);
     }
@@ -229,7 +236,7 @@ fn retries_transient_sharing_violations() {
     assert_eq!(slept, [10, 20]);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn installs_from_the_release_page() {
     use parking_lot::Mutex;
@@ -274,7 +281,9 @@ async fn installs_from_the_release_page() {
     assert_eq!(update, CoreUpdate { channel: CoreChannel::Stable, current: None, latest: "v9.9.9".into() });
     assert!(update.available());
     assert_eq!(upgrader.install(&update, &token).await.unwrap(), Upgraded::Done);
-    let name = package("", CoreChannel::Stable, "v9.9.9", "linux", std::env::consts::ARCH, "compatible").unwrap().name;
+    let name = package("", CoreChannel::Stable, "v9.9.9", std::env::consts::OS, std::env::consts::ARCH, "compatible")
+        .unwrap()
+        .name;
     assert!(seen.lock().iter().any(|head| head.starts_with(&format!("GET /download/v9.9.9/{name} "))));
     let target = locator.user_path(CoreChannel::Stable);
     assert_eq!(query_version(&target).await.unwrap(), "v9.9.9");

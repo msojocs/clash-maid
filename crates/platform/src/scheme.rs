@@ -78,10 +78,10 @@ mod windows {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use self::linux::{Integration, desktop_entry, integrate, integration, owner, register, remove_integration};
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod linux {
     use std::fs;
     use std::path::PathBuf;
@@ -199,7 +199,24 @@ mod linux {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(target_os = "macos")]
+pub use self::macos::{owner, register};
+
+/// macOS 的 URL scheme 在 `.app/Contents/Info.plist` 的 `CFBundleURLTypes` 中声明，由 LaunchServices 自动登记
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+
+    pub fn owner(_scheme: &str, _launcher: &Path) -> io::Result<SchemeOwner> {
+        Ok(SchemeOwner::Us)
+    }
+
+    pub fn register(_scheme: &str, _launcher: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

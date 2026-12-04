@@ -1,4 +1,4 @@
-//! Windows 托盘：tray-icon。托盘窗口属于创建它的线程，所以在 GPUI 主线程上创建和更新。
+//! Windows 与 macOS 托盘：tray-icon。托盘图标和菜单属于主线程，所以在 GPUI 主线程上创建和更新。
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use super::model::{MenuEntry, TrayIconKind};
 use super::{TrayEvent, Update, icon};
 
-const ICON_SIZE: u32 = 32;
+const ICON_SIZE: u32 = if cfg!(target_os = "macos") { 44 } else { 32 };
 
 pub(super) struct Backend {
     tray: TrayIcon,
@@ -88,9 +88,9 @@ fn parse_id(id: &str) -> Option<(u64, usize)> {
     Some((generation.parse().ok()?, index.parse().ok()?))
 }
 
-/// Windows 菜单把 `&` 当作助记符前缀
+/// Windows 菜单把 `&` 当作助记符前缀，macOS 原样显示
 fn escape_label(label: &str) -> String {
-    label.replace('&', "&&")
+    if cfg!(windows) { label.replace('&', "&&") } else { label.to_owned() }
 }
 
 fn build_menu(update: &Update) -> anyhow::Result<Menu> {

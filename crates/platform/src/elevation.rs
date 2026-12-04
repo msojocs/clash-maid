@@ -106,7 +106,7 @@ async fn finished(program: &Path, cmd: &mut tokio::process::Command) -> Result<E
 }
 
 /// pkexec：126 是用户关闭了认证对话框，127 是未授权、认证失败或没有认证代理
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 async fn run_as_admin(program: &Path, args: &[OsString]) -> Result<Elevated, ElevationError> {
     // pkexec 要求绝对路径
     let program = std::path::absolute(program).map_err(ElevationError::Failed)?;
@@ -126,6 +126,53 @@ async fn run_as_admin(program: &Path, args: &[OsString]) -> Result<Elevated, Ele
         }
         _ => Ok(exit),
     }
+}
+
+/// macOS：通过 AppleScript 的 `do shell script ... with administrator privileges` 弹出系统认证框
+#[cfg(target_os = "macos")]
+async fn run_as_admin(program: &Path, args: &[OsString]) -> Result<Elevated, ElevationError> {
+    let program = std::path::absolute(program).map_err(ElevationError::Failed)?;
+    let script = applescript_command(&program, args);
+    let mut cmd = tokio::process::Command::new("/usr/bin/osascript");
+    cmd.args(["-e", script.as_str()]);
+    let exit = finished(&program, &mut cmd).await?;
+    if exit.success() {
+        return Ok(exit);
+    }
+    classify_osascript_error(&exit.stderr, || sudo_command(&program, args))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn applescript_command(program: &Path, args: &[OsString]) -> String {
+    let mut shell = String::new();
+    for (i, word) in std::iter::once(program.as_os_str()).chain(args.iter().map(OsString::as_os_str)).enumerate() {
+        if i > 0 {
+            shell.push(' ');
+        }
+        quote_posix(&word.to_string_lossy(), &mut shell);
+    }
+    let escaped = shell.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("do shell script \"{escaped}\" with administrator privileges")
+}
+
+/// 解析 osascript 失败时的 stderr：`-128` 为用户取消，`-1713` 为无交互会话，其余提取子命令退出码
+#[cfg(any(target_os = "macos", test))]
+fn classify_osascript_error(stderr: &str, manual: impl FnOnce() -> String) -> Result<Elevated, ElevationError> {
+    if stderr.contains("(-128)") {
+        return Err(ElevationError::Cancelled);
+    }
+    if stderr.contains("(-1713)") || stderr.contains("no user interaction is allowed") {
+        return Err(ElevationError::NoAgent { command: manual() });
+    }
+    if let Some((prefix, tail)) = stderr.rsplit_once('(')
+        && let Some(code_str) = tail.strip_suffix(')')
+        && let Ok(code) = code_str.trim().parse::<i32>()
+        && code > 0
+    {
+        let message = prefix.split_once("execution error:").map_or(prefix, |(_, msg)| msg).trim().to_owned();
+        return Ok(Elevated { code, stderr: message });
+    }
+    Ok(Elevated { code: 1, stderr: stderr.to_owned() })
 }
 
 /// `ShellExecuteExW("runas")`。拿不到子进程的输出，只有退出码
@@ -299,6 +346,29 @@ mod tests {
             r"sudo /usr/lib/clash-maid/clash-maid-service install --allow 1000 --geo '/tmp/a b/it'\''s'"
         );
         assert_eq!(sudo_command(Path::new("/x"), &[OsString::new(), "$HOME;`id`".into()]), "sudo /x '' '$HOME;`id`'");
+    }
+
+    #[test]
+    fn osascript_escaping_and_errors() {
+        let args = ["install", "--allow", "501", "--geo", "/tmp/a \"b\"/c"].map(OsString::from);
+        let script = applescript_command(Path::new("/Applications/Clash Maid.app/Contents/MacOS/svc"), &args);
+        assert!(script.starts_with("do shell script \""));
+        assert!(script.ends_with("\" with administrator privileges"));
+        assert!(script.contains("'/Applications/Clash Maid.app/Contents/MacOS/svc'"));
+        assert!(script.contains("\\\"b\\\""));
+
+        assert!(matches!(
+            classify_osascript_error("execution error: User canceled. (-128)", String::new),
+            Err(ElevationError::Cancelled)
+        ));
+        assert!(matches!(
+            classify_osascript_error("execution error: No user interaction allowed. (-1713)", || "sudo x".into()),
+            Err(ElevationError::NoAgent { command }) if command == "sudo x"
+        ));
+        assert_eq!(
+            classify_osascript_error("36:90: execution error: error: bad arg (2)", String::new).unwrap(),
+            Elevated { code: 2, stderr: "error: bad arg".into() }
+        );
     }
 
     #[cfg(unix)]

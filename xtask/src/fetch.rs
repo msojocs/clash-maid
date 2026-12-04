@@ -27,9 +27,11 @@ const RUNTIME_PINS: &str = "packaging/linux/appimage-runtime.json";
 const RUNTIME_RELEASES: &str = "https://github.com/AppImage/type2-runtime/releases";
 const RUNTIME_SOURCE: &str = "https://raw.githubusercontent.com/AppImage/type2-runtime";
 /// mihomo 的构建名；x86-64 内置 v2（docs/02-core.md §1.2）
-const BUILDS: [(&str, &str, &str); 4] = [
+const BUILDS: [(&str, &str, &str); 6] = [
     ("linux", "x86_64", "linux-amd64-v2"),
     ("linux", "aarch64", "linux-arm64"),
+    ("macos", "x86_64", "darwin-amd64-v2"),
+    ("macos", "aarch64", "darwin-arm64"),
     ("windows", "x86_64", "windows-amd64-v2"),
     ("windows", "aarch64", "windows-arm64"),
 ];
@@ -146,7 +148,7 @@ pub fn core_dir(root: &Path, target: Option<&str>) -> PathBuf {
     }
 }
 
-/// 例如 `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`
+/// 例如 `x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc`、`aarch64-apple-darwin`
 pub fn parse_target(target: &str) -> Result<(&'static str, &'static str)> {
     let arch = match target.split('-').next() {
         Some("x86_64") => "x86_64",
@@ -156,6 +158,7 @@ pub fn parse_target(target: &str) -> Result<(&'static str, &'static str)> {
     let os = match target {
         t if t.contains("-linux-") => "linux",
         t if t.contains("-windows-") => "windows",
+        t if t.contains("-apple-darwin") => "macos",
         _ => bail!("unsupported target {target}"),
     };
     Ok((os, arch))
@@ -291,7 +294,9 @@ mod tests {
     fn targets_map_to_builds() {
         assert_eq!(parse_target("x86_64-unknown-linux-gnu").unwrap(), ("linux", "x86_64"));
         assert_eq!(parse_target("aarch64-pc-windows-msvc").unwrap(), ("windows", "aarch64"));
-        assert!(parse_target("x86_64-apple-darwin").is_err());
+        assert_eq!(parse_target("x86_64-apple-darwin").unwrap(), ("macos", "x86_64"));
+        assert_eq!(parse_target("aarch64-apple-darwin").unwrap(), ("macos", "aarch64"));
+        assert!(parse_target("x86_64-unknown-freebsd").is_err());
         assert!(parse_target("riscv64gc-unknown-linux-gnu").is_err());
     }
 

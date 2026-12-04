@@ -5,6 +5,9 @@ inputs:
   packaging:
     description: Also install the tools used by `cargo xtask bundle`
     default: "false"
+  target:
+    description: Optional Rust target triple to install via rustup
+    default: ""
 
 runs:
   using: composite
@@ -34,6 +37,10 @@ runs:
     # 不带参数时安装 rust-toolchain.toml 指定的版本和组件
     - name: Install Rust
       shell: bash
-      run: rustup toolchain install
+      run: |
+        rustup toolchain install
+        if [ -n "${{ inputs.target }}" ]; then
+          rustup target add "${{ inputs.target }}"
+        fi
 
     - uses: Swatinem/rust-cache@v2

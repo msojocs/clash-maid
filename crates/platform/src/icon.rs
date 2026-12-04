@@ -51,6 +51,34 @@ pub fn ico(color: [u8; 3], sizes: &[u32]) -> Vec<u8> {
     out
 }
 
+/// macOS `.icns`：内嵌常见标准及 Retina 尺寸的 PNG 块（macOS 10.7 起支持）
+pub fn icns(color: [u8; 3]) -> Vec<u8> {
+    const ENTRIES: [([u8; 4], u32); 10] = [
+        (*b"icp4", 16),
+        (*b"icp5", 32),
+        (*b"icp6", 64),
+        (*b"ic07", 128),
+        (*b"ic08", 256),
+        (*b"ic09", 512),
+        (*b"ic10", 1024),
+        (*b"ic11", 32),
+        (*b"ic12", 64),
+        (*b"ic13", 256),
+    ];
+    let mut body = Vec::new();
+    for (ostype, size) in ENTRIES {
+        let image = png(color, size);
+        body.extend_from_slice(&ostype);
+        body.extend_from_slice(&((8 + image.len()) as u32).to_be_bytes());
+        body.extend_from_slice(&image);
+    }
+    let mut out = Vec::with_capacity(8 + body.len());
+    out.extend_from_slice(b"icns");
+    out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
 /// 与 [`rgba`] 同样的图形
 pub fn svg(color: [u8; 3]) -> String {
     SVG.replace(&hex(APP_COLOR), &hex(color))
@@ -98,6 +126,23 @@ mod tests {
             assert!(at + len <= file.len());
         }
         assert_eq!(le(22 + 12, 4) + le(22 + 8, 4), file.len());
+    }
+
+    #[test]
+    fn encodes_icns() {
+        let file = icns(APP_COLOR);
+        assert_eq!(&file[..4], b"icns");
+        assert_eq!(u32::from_be_bytes(file[4..8].try_into().unwrap()) as usize, file.len());
+        let mut at = 8;
+        let mut count = 0;
+        while at < file.len() {
+            let len = u32::from_be_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
+            assert!(len > 16 && at + len <= file.len());
+            assert_eq!(&file[at + 8..at + 16], b"\x89PNG\r\n\x1a\n");
+            at += len;
+            count += 1;
+        }
+        assert_eq!((at, count), (file.len(), 10));
     }
 
     #[test]

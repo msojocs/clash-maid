@@ -6,15 +6,15 @@ pub mod model;
 
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(windows)]
-mod windows;
+#[cfg(any(windows, target_os = "macos"))]
+mod native;
 
 use async_channel::Sender;
 #[cfg(target_os = "linux")]
 use linux::Backend;
+#[cfg(any(windows, target_os = "macos"))]
+use native::Backend;
 use tokio::runtime::Handle;
-#[cfg(windows)]
-use windows::Backend;
 
 use self::model::{MenuEntry, MenuId, TrayIconKind, TrayModel};
 

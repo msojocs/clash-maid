@@ -84,10 +84,12 @@ pub struct Startup {
     pub first_run: bool,
     /// 后来启动的实例转发过来的命令行
     pub instances: mpsc::UnboundedReceiver<Vec<String>>,
+    /// macOS LaunchServices 通过 open-url 传来的链接
+    pub open_urls: mpsc::UnboundedReceiver<Vec<String>>,
 }
 
 pub fn init(startup: Startup, cx: &mut App) {
-    let Startup { core, install, args, first_run, instances } = startup;
+    let Startup { core, install, args, first_run, instances, open_urls } = startup;
     gpui_kit::init(cx);
     // 保证所有加载转圈动画持续旋转：Windows 关闭系统“动画效果”时 gpui-base 默认会冻结 Spinner 动画
     gpui_kit::base::set_reduce_motion_preference(gpui_kit::base::ReduceMotionPreference::Allow, cx);
@@ -119,6 +121,7 @@ pub fn init(startup: Startup, cx: &mut App) {
     window::watch_closed(cx);
     watch_events(core.events(), cx);
     listen_instances(instances, cx);
+    listen_urls(open_urls, cx);
     register_scheme(cx);
 
     // 正常的退出流程已经恢复过系统代理；这里兜底注销、关机等直接结束的情况
@@ -570,6 +573,20 @@ fn listen_instances(mut rx: mpsc::UnboundedReceiver<Vec<String>>, cx: &mut App) 
                 Ok(Parsed::Run(args)) => handle_args(&args, true, cx),
                 Ok(_) => window::show(cx),
                 Err(e) => tracing::warn!("invalid arguments from another instance: {e}"),
+            });
+        }
+    })
+    .detach();
+}
+
+fn listen_urls(mut rx: mpsc::UnboundedReceiver<Vec<String>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Some(urls) = rx.recv().await {
+            tracing::info!(?urls, "received URLs from the system");
+            cx.update(|cx| {
+                for link in urls {
+                    handle_url(&link, cx);
+                }
             });
         }
     })

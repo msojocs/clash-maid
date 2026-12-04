@@ -43,9 +43,9 @@ fn usable(ip: Ipv4Addr) -> bool {
     !(ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || benchmark)
 }
 
-/// 容器和虚拟机的网桥，只有本机能访问
+/// 容器、虚拟机或系统内部通道的网卡，只有本机能访问
 #[cfg(unix)]
-const HOST_ONLY_PREFIXES: [&str; 4] = ["docker", "br-", "veth", "virbr"];
+const HOST_ONLY_PREFIXES: [&str; 7] = ["docker", "br-", "veth", "virbr", "utun", "awdl", "llw"];
 
 /// 地址和前缀长度
 #[cfg(unix)]

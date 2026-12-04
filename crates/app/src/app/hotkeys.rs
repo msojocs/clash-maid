@@ -114,8 +114,14 @@ impl Shortcut {
             let token = token.trim().to_ascii_lowercase();
             match token.as_str() {
                 "ctrl" | "control" => shortcut.ctrl = true,
-                // Electron / Tauri 的写法（CVR 导入）；Windows 和 Linux 上都是 Ctrl
-                "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" => shortcut.ctrl = true,
+                // Electron / Tauri 的写法（CVR 导入）；macOS 上是 Command，Windows 和 Linux 上是 Ctrl
+                "cmdorctrl" | "cmdorcontrol" | "commandorctrl" | "commandorcontrol" => {
+                    if cfg!(target_os = "macos") {
+                        shortcut.logo = true;
+                    } else {
+                        shortcut.ctrl = true;
+                    }
+                }
                 "alt" | "option" => shortcut.alt = true,
                 "shift" => shortcut.shift = true,
                 "super" | "meta" | "win" | "cmd" | "command" => shortcut.logo = true,
@@ -547,7 +553,8 @@ mod tests {
         assert_eq!(shortcut("Win+Option+pageup").to_string(), "Alt+Super+PageUp");
         assert_eq!(shortcut("CMD+,").to_string(), "Super+,");
         assert_eq!(shortcut("F13").to_string(), "F13");
-        assert_eq!(normalize("CmdOrCtrl+Shift+P").as_deref(), Some("Ctrl+Shift+P"));
+        let expected = if cfg!(target_os = "macos") { "Super+Shift+P" } else { "Ctrl+Shift+P" };
+        assert_eq!(normalize("CmdOrCtrl+Shift+P").as_deref(), Some(expected));
         assert_eq!(normalize("Shift+P"), None);
         for bad in ["", "Ctrl", "Ctrl+", "Ctrl++", "Ctrl+A+B", "Ctrl+F25", "Ctrl+Escape", "Ctrl+é"] {
             assert_eq!(Shortcut::parse(bad), None, "{bad}");

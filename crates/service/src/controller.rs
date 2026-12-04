@@ -28,7 +28,8 @@ pub fn prepare(layout: &Layout, user: &UserId) -> io::Result<ControllerAddr> {
     Ok(layout.controller(user))
 }
 
-/// `root:root 0700` 加 ACL `u:<uid>:--x`；文件系统不支持 ACL 时退化为 `root:<私有主组> 0750`
+/// Linux：`root:root 0700` 加 POSIX ACL `u:<uid>:--x`，不支持 ACL 时退化为 `root:<私有主组> 0750`。
+/// macOS：`root:wheel 0700` 加 NFSv4 ACL `user:<name> allow search`（macOS 用户主组都是共享的 `staff`）。
 #[cfg(unix)]
 fn restrict(dir: &std::path::Path, uid: u32) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -39,14 +40,53 @@ fn restrict(dir: &std::path::Path, uid: u32) -> io::Result<()> {
         return Err(io::Error::other(format!("{} is not owned by root", dir.display())));
     }
     #[cfg(target_os = "linux")]
-    match set_acl(&file, uid) {
-        Ok(()) => return Ok(()),
-        Err(e) if e.raw_os_error() != Some(libc::EOPNOTSUPP) => return Err(e),
-        Err(_) => tracing::info!("{} does not support ACLs, using the owner's group instead", dir.display()),
+    {
+        match set_acl(&file, uid) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() != Some(libc::EOPNOTSUPP) => return Err(e),
+            Err(_) => tracing::info!("{} does not support ACLs, using the owner's group instead", dir.display()),
+        }
+        let gid = private_group(uid)?;
+        std::os::unix::fs::fchown(&file, Some(0), Some(gid))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o750))
     }
-    let gid = private_group(uid)?;
-    std::os::unix::fs::fchown(&file, Some(0), Some(gid))?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o750))
+    #[cfg(target_os = "macos")]
+    {
+        file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        set_macos_acl(dir, uid)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_acl(dir: &std::path::Path, uid: u32) -> io::Result<()> {
+    let user = username(uid)?;
+    // 清理旧 ACL，避免重复追加；没有 ACL 时 chmod -N 返回非零，忽略
+    let _ = std::process::Command::new("/bin/chmod").arg("-N").arg(dir).output();
+    let rule = format!("user:{user} allow search");
+    let output = std::process::Command::new("/bin/chmod").args(["+a", rule.as_str()]).arg(dir).output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(format!("chmod +a failed for {}: {}", dir.display(), stderr.trim())));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn username(uid: u32) -> io::Result<String> {
+    use std::ffi::CStr;
+
+    let mut buf = vec![0u8; 16 << 10];
+    // SAFETY: passwd 由 libc 填写，指针指向 buf，在 buf 释放前读取
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut result = std::ptr::null_mut();
+        libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut result);
+        if result.is_null() || pwd.pw_name.is_null() {
+            return Err(io::Error::other(format!("user {uid} cannot be looked up")));
+        }
+        let name = CStr::from_ptr(pwd.pw_name).to_str().map_err(|_| io::Error::other("username is not UTF-8"))?;
+        Ok(name.to_owned())
+    }
 }
 
 /// 写 `system.posix_acl_access`：`u::rwx, u:<uid>:--x, g::---, m::--x, o::---`。
@@ -87,7 +127,7 @@ fn set_acl(file: &std::fs::File, uid: u32) -> io::Result<()> {
 }
 
 /// 所有者的主组，要求是只有他一个人的私有组（组名与用户名相同、没有附加成员）
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn private_group(uid: u32) -> io::Result<u32> {
     use std::ffi::CStr;
 
@@ -121,10 +161,11 @@ fn private_group(uid: u32) -> io::Result<u32> {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn writes_acls() {
         let dir = tempfile::tempdir().unwrap();

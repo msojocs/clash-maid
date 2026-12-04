@@ -6,8 +6,10 @@ use crate::codec::{Connection, IpcError};
 use crate::proto::{Event, PROTOCOL_VERSION, Request, Response};
 
 /// 服务的 IPC 入口；开发时可以用 `CLASH_MAID_SERVICE_ENDPOINT` 指向一个普通权限运行的服务
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub const DEFAULT_ENDPOINT: &str = "/run/clash-maid-service/service.sock";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_ENDPOINT: &str = "/var/run/clash-maid-service/service.sock";
 #[cfg(windows)]
 pub const DEFAULT_ENDPOINT: &str = r"\\.\pipe\clash-maid-service";
 pub const ENDPOINT_ENV: &str = "CLASH_MAID_SERVICE_ENDPOINT";
