@@ -4,7 +4,7 @@ use cg_config::settings::Page;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, SharedString, Styled as _};
 use rust_i18n::t;
 
 use super::notify::{Alert, Level};
@@ -34,6 +34,7 @@ pub fn offer(cx: &mut App) {
                 let notification = Notification::warning(body).title(title).action(|_, _, cx| {
                     Button::new("crash-export-diagnostics")
                         .primary()
+                        .cursor_pointer()
                         .label(SharedString::from(t!("settings.advanced.diagnostics")))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.dismiss(window, cx);

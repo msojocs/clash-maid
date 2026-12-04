@@ -292,6 +292,7 @@ impl TableDelegate for ConnectionsTable {
                 Button::new(("close", row_ix))
                     .ghost()
                     .xsmall()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::X))
                     .tooltip(SharedString::from(t!("connections.close")))
                     .on_click(move |_, _, cx| {
@@ -398,6 +399,7 @@ impl ConnectionsPage {
         Button::new("columns")
             .small()
             .ghost()
+            .cursor_pointer()
             .icon(Icon::from(Lucide::Columns3Cog))
             .tooltip(SharedString::from(t!("connections.columns")))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
@@ -459,7 +461,7 @@ impl ConnectionsPage {
                 Tab::Active => t!("connections.active", n = n),
                 Tab::Closed => t!("connections.closed", n = n),
             };
-            Button::new(t.key()).label(SharedString::from(label)).selected(tab == t)
+            Button::new(t.key()).cursor_pointer().label(SharedString::from(label)).selected(tab == t)
         });
         let totals = running.then(|| {
             let down = format!("{} · {}", fmt::speed(view.download_speed), fmt::bytes(view.download_total));
@@ -504,6 +506,7 @@ impl ConnectionsPage {
                         .icon(Icon::from(Lucide::X))
                         .label(SharedString::from(t!("connections.close_all")))
                         .disabled(!running || none_active)
+                        .when(running && !none_active, |this| this.cursor_pointer())
                         .on_click(|_, _, cx| app::run(Command::CloseAllConnections, cx)),
                 )
             })
@@ -642,6 +645,7 @@ impl Render for ConnectionDetail {
                             Button::new("close-connection")
                                 .small()
                                 .outline()
+                                .cursor_pointer()
                                 .icon(Icon::from(Lucide::X))
                                 .label(SharedString::from(t!("connections.close")))
                                 .on_click(move |_, _, cx| app::close_connection(id.clone(), cx)),

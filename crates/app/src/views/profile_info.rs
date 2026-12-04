@@ -274,7 +274,7 @@ impl InfoDialog {
         let strategies = Strategy::FALLBACK;
         let selected = strategies.iter().position(|s| *s == self.strategy);
         let radios = strategies.iter().enumerate().map(|(ix, strategy)| {
-            Radio::new(("profile-strategy", ix)).label(SharedString::from(t!(strategy.i18n_key())))
+            Radio::new(("profile-strategy", ix)).cursor_pointer().label(SharedString::from(t!(strategy.i18n_key())))
         });
         Form::vertical()
             .small()
@@ -316,6 +316,7 @@ impl InfoDialog {
                 Field::new().col_span(2).child(
                     Switch::new("profile-auto-update")
                         .small()
+                        .cursor_pointer()
                         .checked(self.auto_update)
                         .label(SharedString::from(t!("profiles.info.auto_update")))
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -328,6 +329,7 @@ impl InfoDialog {
                 Field::new().col_span(2).description(SharedString::from(t!("profiles.info.insecure_desc"))).child(
                     Switch::new("profile-insecure")
                         .small()
+                        .cursor_pointer()
                         .checked(self.insecure)
                         .label(SharedString::from(t!("profiles.info.insecure")))
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -365,6 +367,7 @@ impl Render for InfoDialog {
         let footer = DialogFooter::new()
             .child(
                 Button::new("profile-info-cancel")
+                    .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -374,6 +377,7 @@ impl Render for InfoDialog {
                     .label(SharedString::from(t!("common.save")))
                     .loading(saving)
                     .disabled(saving)
+                    .when(!saving, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         let danger = cx.theme().danger;

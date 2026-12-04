@@ -120,6 +120,7 @@ impl ProvidersPanel {
                     .tooltip(SharedString::from(t!("providers.healthcheck")))
                     .loading(busy == Some(Op::Check))
                     .disabled(busy.is_some())
+                    .when(busy.is_none(), |this| this.cursor_pointer())
                     .on_click(cx.listener({
                         let name = name.clone();
                         move |this, _, _, cx| this.run(&name, Op::Check, cx)
@@ -134,6 +135,7 @@ impl ProvidersPanel {
                         .tooltip(SharedString::from(t!("providers.update")))
                         .loading(busy == Some(Op::Update))
                         .disabled(busy.is_some())
+                        .when(busy.is_none(), |this| this.cursor_pointer())
                         .on_click(cx.listener(move |this, _, _, cx| this.run(&name, Op::Update, cx))),
                 )
             });

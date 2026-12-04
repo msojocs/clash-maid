@@ -708,6 +708,7 @@ impl SeqEditor {
             .icon(Icon::from(icon))
             .tooltip(SharedString::from(t!(tooltip)))
             .disabled(self.original_keys[ix].is_none())
+            .when(self.original_keys[ix].is_some(), |this| this.cursor_pointer())
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_delete(ix, cx)));
         line_row(row_ix, ix, &self.original[ix], deleted, false, cx)
             .when(replaced, |this| {
@@ -727,6 +728,7 @@ impl SeqEditor {
                 Button::new(("seq-edit", row_ix))
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::Pencil))
                     .tooltip(SharedString::from(t!("common.edit")))
                     .on_click(cx.listener(move |this, _, window, cx| this.edit(section, ix, window, cx))),
@@ -735,6 +737,7 @@ impl SeqEditor {
                 Button::new(("seq-remove", row_ix))
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::X))
                     .tooltip(SharedString::from(t!("seq.remove")))
                     .on_click(cx.listener(move |this, _, window, cx| this.remove(section, ix, window, cx))),
@@ -754,6 +757,7 @@ impl SeqEditor {
                     .child(
                         Button::new("seq-cancel-edit")
                             .small()
+                            .cursor_pointer()
                             .label(SharedString::from(t!("common.cancel")))
                             .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
                     )
@@ -761,6 +765,7 @@ impl SeqEditor {
                         Button::new("seq-update")
                             .small()
                             .primary()
+                            .cursor_pointer()
                             .icon(Icon::from(Lucide::Check))
                             .label(SharedString::from(t!("seq.update")))
                             .on_click(cx.listener(move |this, _, window, cx| this.submit(section, window, cx))),
@@ -771,6 +776,7 @@ impl SeqEditor {
                     .child(
                         Button::new("seq-add-prepend")
                             .small()
+                            .cursor_pointer()
                             .icon(Icon::from(Lucide::ArrowUpToLine))
                             .label(SharedString::from(t!("seq.add_prepend")))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Prepend, window, cx))),
@@ -778,6 +784,7 @@ impl SeqEditor {
                     .child(
                         Button::new("seq-add-append")
                             .small()
+                            .cursor_pointer()
                             .icon(Icon::from(Lucide::ArrowDownToLine))
                             .label(SharedString::from(t!("seq.add_append")))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Append, window, cx))),
@@ -815,6 +822,7 @@ impl SeqEditor {
                     Button::new("seq-update")
                         .small()
                         .primary()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::Check))
                         .label(SharedString::from(t!("seq.update")))
                         .on_click(cx.listener(move |this, _, window, cx| this.submit(section, window, cx))),
@@ -822,6 +830,7 @@ impl SeqEditor {
                 .child(
                     Button::new("seq-cancel-edit")
                         .small()
+                        .cursor_pointer()
                         .label(SharedString::from(t!("common.cancel")))
                         .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
                 ),
@@ -830,6 +839,7 @@ impl SeqEditor {
                 .child(
                     Button::new("seq-add-prepend")
                         .small()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::ArrowUpToLine))
                         .label(SharedString::from(t!("seq.add_prepend")))
                         .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Prepend, window, cx))),
@@ -837,6 +847,7 @@ impl SeqEditor {
                 .child(
                     Button::new("seq-add-append")
                         .small()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::ArrowDownToLine))
                         .label(SharedString::from(t!("seq.add_append")))
                         .on_click(cx.listener(|this, _, window, cx| this.submit(Section::Append, window, cx))),
@@ -870,11 +881,13 @@ impl Render for SeqEditor {
                     .icon(Icon::from(Lucide::Code))
                     .label(SharedString::from(t!("seq.edit_text")))
                     .disabled(saving)
+                    .when(!saving, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.edit_text(window, cx))),
             )
             .child(div().flex_1())
             .child(
                 Button::new("seq-cancel")
+                    .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -884,6 +897,7 @@ impl Render for SeqEditor {
                     .label(SharedString::from(t!("common.save")))
                     .loading(saving)
                     .disabled(saving)
+                    .when(!saving, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         let theme = cx.theme();

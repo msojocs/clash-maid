@@ -116,6 +116,7 @@ impl SitesPage {
                         .label(SharedString::from(t!("core.start")))
                         .loading(busy)
                         .disabled(busy)
+                        .when(!busy, |this| this.cursor_pointer())
                         .on_click(|_, _, cx| app::start_core(cx)),
                 )
             })
@@ -123,6 +124,7 @@ impl SitesPage {
                 Button::new("add-site")
                     .small()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::Plus))
                     .label(SharedString::from(t!("tests.add_site")))
                     .on_click(|_, window, cx| open_dialog(None, window, cx)),
@@ -135,6 +137,7 @@ impl SitesPage {
                     .label(SharedString::from(t!("tests.test_all")))
                     .loading(testing)
                     .disabled(!running || count == 0 || testing)
+                    .when(running && count > 0 && !testing, |this| this.cursor_pointer())
                     .on_click(|_, _, cx| test_all(cx)),
             )
     }
@@ -198,6 +201,7 @@ fn render_site(ix: usize, site: &TestSite, cx: &App) -> impl IntoElement {
                 Button::new(("site-menu", ix))
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::EllipsisVertical))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                         let (edit, remove) = (menu_site.clone(), menu_site.clone());
@@ -231,6 +235,7 @@ fn render_empty() -> impl IntoElement {
                         .gap_2()
                         .child(
                             Button::new("restore-sites")
+                                .cursor_pointer()
                                 .icon(Icon::from(Lucide::Undo2))
                                 .label(SharedString::from(t!("tests.restore_defaults")))
                                 .on_click(|_, _, cx| save_sites(UiSettings::default().test_sites, cx)),
@@ -238,6 +243,7 @@ fn render_empty() -> impl IntoElement {
                         .child(
                             Button::new("add-first-site")
                                 .primary()
+                                .cursor_pointer()
                                 .icon(Icon::from(Lucide::Plus))
                                 .label(SharedString::from(t!("tests.add_site")))
                                 .on_click(|_, window, cx| open_dialog(None, window, cx)),
@@ -320,16 +326,21 @@ impl Render for SiteDialog {
                 DialogFooter::new()
                     .child(
                         Button::new("cancel")
+                            .cursor_pointer()
                             .label(SharedString::from(t!("common.cancel")))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(Button::new("save").primary().label(SharedString::from(t!("common.save"))).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            if this.save(cx) {
-                                window.close_dialog(cx);
-                            }
-                        }),
-                    )),
+                    .child(
+                        Button::new("save")
+                            .primary()
+                            .cursor_pointer()
+                            .label(SharedString::from(t!("common.save")))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.save(cx) {
+                                    window.close_dialog(cx);
+                                }
+                            })),
+                    ),
             )
     }
 }

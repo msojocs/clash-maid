@@ -193,6 +193,7 @@ impl HomePage {
             Button::new("cards")
                 .small()
                 .ghost()
+                .cursor_pointer()
                 .icon(Icon::from(Lucide::LayoutGrid))
                 .label(SharedString::from(t!("home.cards")))
                 .dropdown_menu_with_anchor(Anchor::TopRight, |menu, _, cx| {
@@ -316,6 +317,7 @@ fn profile_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     let open = Button::new("open-profiles")
         .xsmall()
         .ghost()
+        .cursor_pointer()
         .icon(Icon::from(Lucide::ChevronRight))
         .tooltip(SharedString::from(t!("home.open_profiles")))
         .on_click(|_, _, cx| window::go(Page::Profiles, cx))
@@ -325,6 +327,7 @@ fn profile_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             Button::new("import")
                 .small()
                 .primary()
+                .cursor_pointer()
                 .icon(Icon::from(Lucide::Plus))
                 .label(SharedString::from(t!("home.import_profile")))
                 .on_click(|_, _, cx| window::go(Page::Profiles, cx)),
@@ -419,6 +422,7 @@ fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatu
                             .icon(Icon::from(Lucide::RefreshCw))
                             .label(SharedString::from(t!("profiles.update")))
                             .disabled(running)
+                            .when(!running, |this| this.cursor_pointer())
                             .on_click(move |_, _, cx| app::update_profile(uid.clone(), cx)),
                     )
                 }),
@@ -458,30 +462,34 @@ fn proxy_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             .tooltip(SharedString::from(t!("proxies.test_group")))
             .loading(testing)
             .disabled(testing)
+            .when(!testing, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| app::core(cx).proxies().test_group(&name, None).detach())
             .into_any_element()
     };
 
-    let group_menu =
-        Button::new("pick-group").small().outline().label(name.clone()).dropdown_caret(true).dropdown_menu(
-            |menu, _, cx| {
-                let models = app::models(cx);
-                let view = models.proxies.read(cx).get().clone();
-                let current = models.home.read(cx).group(&view).map(|g| g.name().to_owned());
-                let home = models.home.clone();
-                view.visible_groups()
-                    .fold(menu, |menu, g| {
-                        let (name, home) = (g.name().to_owned(), home.clone());
-                        menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .checked(current.as_deref() == Some(name.as_str()))
-                                .on_click(move |_, _, cx| home.update(cx, |home, cx| home.set_group(name.clone(), cx))),
-                        )
-                    })
-                    .scrollable(true)
-                    .max_h(px(360.))
-            },
-        );
+    let group_menu = Button::new("pick-group")
+        .small()
+        .outline()
+        .cursor_pointer()
+        .label(name.clone())
+        .dropdown_caret(true)
+        .dropdown_menu(|menu, _, cx| {
+            let models = app::models(cx);
+            let view = models.proxies.read(cx).get().clone();
+            let current = models.home.read(cx).group(&view).map(|g| g.name().to_owned());
+            let home = models.home.clone();
+            view.visible_groups()
+                .fold(menu, |menu, g| {
+                    let (name, home) = (g.name().to_owned(), home.clone());
+                    menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(current.as_deref() == Some(name.as_str()))
+                            .on_click(move |_, _, cx| home.update(cx, |home, cx| home.set_group(name.clone(), cx))),
+                    )
+                })
+                .scrollable(true)
+                .max_h(px(360.))
+        });
 
     let selectable = group.group.kind.is_selectable();
     let node_menu = Button::new("pick-node")
@@ -490,6 +498,7 @@ fn proxy_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
         .label(now.clone().unwrap_or_else(|| "—".to_owned()))
         .dropdown_caret(true)
         .disabled(!selectable)
+        .when(selectable, |this| this.cursor_pointer())
         .dropdown_menu({
             let name = name.clone();
             move |menu, _, cx| {
@@ -565,6 +574,7 @@ fn network_card(cx: &App) -> AnyElement {
 
     let buttons = MODES.iter().map(|m| {
         Button::new(m.as_str())
+            .cursor_pointer()
             .label(SharedString::from(t!(format!("mode.{}", m.as_str()))))
             .selected(mode == m.as_str())
     });
@@ -619,6 +629,7 @@ fn network_card(cx: &App) -> AnyElement {
             sysproxy_desc,
             sysproxy_warn,
             Switch::new("sysproxy")
+                .cursor_pointer()
                 .checked(settings.system_proxy.enable)
                 .disabled(status.no_port && !settings.system_proxy.enable)
                 .on_click(|&checked, _, cx| app::set_system_proxy(checked, cx)),
@@ -628,6 +639,7 @@ fn network_card(cx: &App) -> AnyElement {
             tun_desc.into_owned(),
             !run.tun_capable,
             Switch::new("tun")
+                .cursor_pointer()
                 .checked(tun)
                 // 需要服务时点开关会先提示安装
                 .disabled(!run.tun_capable && !service_available && !tun)
@@ -673,6 +685,7 @@ fn ip_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             Button::new("toggle-ip")
                 .xsmall()
                 .ghost()
+                .cursor_pointer()
                 .icon(Icon::from(if hidden { Lucide::EyeOff } else { Lucide::Eye }))
                 .tooltip(SharedString::from(if hidden { t!("home.ip.show") } else { t!("home.ip.hide") }))
                 .on_click(move |_, _, cx| {
@@ -688,6 +701,7 @@ fn ip_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
                 .tooltip(SharedString::from(t!("common.refresh")))
                 .loading(lookup.is_loading())
                 .disabled(lookup.is_loading())
+                .when(!lookup.is_loading(), |this| this.cursor_pointer())
                 .on_click(move |_, _, cx| {
                     let home = app::models(cx).home.clone();
                     home.update(cx, |home, cx| home.lookup_ip(since, true, cx));
@@ -809,6 +823,7 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
         Button::new("restart-core")
             .xsmall()
             .ghost()
+            .cursor_pointer()
             .icon(Icon::from(Lucide::RotateCw))
             .tooltip(SharedString::from(t!("command.restart_core")))
             .on_click(|_, _, cx| app::run(crate::command::Command::RestartCore, cx))
@@ -820,6 +835,7 @@ fn system_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
             .tooltip(SharedString::from(t!("core.start")))
             .loading(busy)
             .disabled(busy)
+            .when(!busy, |this| this.cursor_pointer())
             .on_click(|_, _, cx| app::start_core(cx))
     };
 

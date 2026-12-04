@@ -147,29 +147,35 @@ impl Render for RuleForm {
         let payload = match kind.payload {
             Payload::RuleSet => Select::new(&self.rule_set)
                 .small()
+                .cursor_pointer()
                 .placeholder(SharedString::from(t!("seq.rule_set_placeholder")))
                 .into_any_element(),
             _ => Input::new(&self.payload).small().disabled(kind.payload == Payload::None).into_any_element(),
         };
         h_flex()
             .gap_2()
-            .child(div().w(px(200.)).flex_none().child(Select::new(&self.kind).id("rule-kind").small()))
+            .child(
+                div().w(px(200.)).flex_none().child(Select::new(&self.kind).id("rule-kind").small().cursor_pointer()),
+            )
             .child(div().flex_1().min_w_0().child(payload))
             .child(
                 div().w(px(200.)).flex_none().child(
                     Select::new(&self.target)
                         .id("rule-target")
                         .small()
+                        .cursor_pointer()
                         .placeholder(SharedString::from(t!("seq.target_placeholder"))),
                 ),
             )
             .when(kind.no_resolve, |this| {
-                this.child(Checkbox::new("no-resolve").label(NO_RESOLVE).checked(self.no_resolve).on_click(
-                    cx.listener(|this, checked: &bool, _, cx| {
-                        this.no_resolve = *checked;
-                        cx.notify();
-                    }),
-                ))
+                this.child(
+                    Checkbox::new("no-resolve").cursor_pointer().label(NO_RESOLVE).checked(self.no_resolve).on_click(
+                        cx.listener(|this, checked: &bool, _, cx| {
+                            this.no_resolve = *checked;
+                            cx.notify();
+                        }),
+                    ),
+                )
             })
     }
 }

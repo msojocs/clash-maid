@@ -430,7 +430,9 @@ impl Render for GroupForm {
         // 第一块：基本标识（类型 + 组名）
         let basic = h_flex()
             .gap_2()
-            .child(div().w(px(150.)).flex_none().child(Select::new(&self.kind).id("group-kind").small()))
+            .child(
+                div().w(px(150.)).flex_none().child(Select::new(&self.kind).id("group-kind").small().cursor_pointer()),
+            )
             .child(div().flex_1().min_w_0().child(Input::new(&self.name).small()));
 
         // 第二块：成员（标题 + 选择器紧贴成员列表）
@@ -452,6 +454,7 @@ impl Render for GroupForm {
                         div().w(px(160.)).flex_none().child(
                             Combobox::new(&self.member_picker)
                                 .small()
+                                .cursor_pointer()
                                 .menu_width(px(280.))
                                 .search_placeholder(SharedString::from(t!("seq.group.search")))
                                 .render_trigger(trigger(t!("seq.group.members").into())),
@@ -461,6 +464,7 @@ impl Render for GroupForm {
                         div().w(px(160.)).flex_none().child(
                             Combobox::new(&self.provider_picker)
                                 .small()
+                                .cursor_pointer()
                                 .menu_width(px(240.))
                                 .search_placeholder(SharedString::from(t!("seq.group.search")))
                                 .render_trigger(trigger("proxy-provider".into())),
@@ -504,6 +508,7 @@ impl Render for GroupForm {
                 .child(div().flex_1().min_w_0().child(Input::new(&self.icon).small().prefix(key("icon"))))
                 .child(
                     Checkbox::new("group-hidden")
+                        .cursor_pointer()
                         .label(SharedString::from(t!("seq.group.hidden")))
                         .checked(self.hidden)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -527,15 +532,15 @@ impl Render for GroupForm {
                             div()
                                 .w(px(170.))
                                 .flex_none()
-                                .child(Select::new(&self.strategy).id("group-strategy").small()),
+                                .child(Select::new(&self.strategy).id("group-strategy").small().cursor_pointer()),
                         )
                     })
-                    .child(Checkbox::new("group-lazy").label("lazy").checked(self.lazy).on_click(cx.listener(
-                        |this, checked: &bool, _, cx| {
+                    .child(Checkbox::new("group-lazy").cursor_pointer().label("lazy").checked(self.lazy).on_click(
+                        cx.listener(|this, checked: &bool, _, cx| {
                             this.lazy = *checked;
                             cx.notify();
-                        },
-                    )))
+                        }),
+                    ))
             });
             v_flex().gap_2().pt_2().border_t_1().border_color(border).child(filters).child(appearance).children(health)
         });
@@ -545,7 +550,7 @@ impl Render for GroupForm {
 }
 
 fn remove_button(id: (&'static str, usize)) -> Button {
-    Button::new(id).xsmall().ghost().icon(Icon::from(Lucide::X))
+    Button::new(id).xsmall().ghost().cursor_pointer().icon(Icon::from(Lucide::X))
 }
 
 /// 选项分组；`selected` 中不在任何分组里的放进“不在配置中”

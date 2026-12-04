@@ -320,6 +320,7 @@ impl ProxiesPage {
         let modes = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
         let buttons = modes.iter().map(|m| {
             Button::new(m.as_str())
+                .cursor_pointer()
                 .label(SharedString::from(t!(format!("mode.{}", m.as_str()))))
                 .selected(mode == m.as_str())
         });
@@ -352,25 +353,31 @@ impl ProxiesPage {
                                     .label(SharedString::from(t!("providers.update_all")))
                                     .loading(updating)
                                     .disabled(!running || updating)
+                                    .when(running && !updating, |this| this.cursor_pointer())
                                     .on_click(move |_, _, cx| panel.update(cx, |panel, cx| panel.update_all(cx))),
                             )
                         }
-                        None => this.child(
-                            Button::new("test-all")
-                                .small()
-                                .ghost()
-                                .icon(Icon::from(Lucide::Zap))
-                                .label(SharedString::from(t!("proxies.test_all")))
-                                .loading(self.testing_all.is_some())
-                                .disabled(!running || self.testing_all.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| this.test_all(cx))),
-                        ),
+                        None => {
+                            let testing_all = self.testing_all.is_some();
+                            this.child(
+                                Button::new("test-all")
+                                    .small()
+                                    .ghost()
+                                    .icon(Icon::from(Lucide::Zap))
+                                    .label(SharedString::from(t!("proxies.test_all")))
+                                    .loading(testing_all)
+                                    .disabled(!running || testing_all)
+                                    .when(running && !testing_all, |this| this.cursor_pointer())
+                                    .on_click(cx.listener(|this, _, _, cx| this.test_all(cx))),
+                            )
+                        }
                     })
                     .when(has_providers || self.providers.is_some(), |this| {
                         this.child(
                             Button::new("providers")
                                 .small()
                                 .ghost()
+                                .cursor_pointer()
                                 .icon(Icon::from(Lucide::Package))
                                 .label(SharedString::from(t!("providers.title")))
                                 .selected(self.providers.is_some())
@@ -384,6 +391,7 @@ impl ProxiesPage {
                             .icon(Icon::from(Lucide::RefreshCw))
                             .tooltip(SharedString::from(t!("common.refresh")))
                             .disabled(!running)
+                            .when(running, |this| this.cursor_pointer())
                             .on_click(|_, _, cx| app::core(cx).proxies().refresh().detach()),
                     ),
             )
@@ -510,6 +518,7 @@ impl ProxiesPage {
                     Button::new(("unfix", gi))
                         .xsmall()
                         .ghost()
+                        .cursor_pointer()
                         .label(SharedString::from(t!("proxies.unfix")))
                         .on_click(move |_, _, cx| unfix(&group_name, cx)),
                 )
@@ -520,6 +529,7 @@ impl ProxiesPage {
                 Button::new(("sort", gi))
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(sort_icon(sort)))
                     .selected(sort != SortMode::Default)
                     .tooltip(SharedString::from(t!(format!("proxies.sort_{}", sort.as_str()))))
@@ -529,6 +539,7 @@ impl ProxiesPage {
                 Button::new(("filter", gi))
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::ListFilter))
                     .selected(filtering)
                     .tooltip(SharedString::from(t!("proxies.filter")))
@@ -541,6 +552,7 @@ impl ProxiesPage {
                     .icon(Icon::from(Lucide::LocateFixed))
                     .tooltip(SharedString::from(t!("proxies.locate")))
                     .disabled(group.group.now.is_none())
+                    .when(group.group.now.is_some(), |this| this.cursor_pointer())
                     .on_click(listener(Self::locate)),
             )
             .child({
@@ -552,6 +564,7 @@ impl ProxiesPage {
                     .tooltip(SharedString::from(t!("proxies.test_group")))
                     .loading(testing)
                     .disabled(testing)
+                    .when(!testing, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| app::core(cx).proxies().test_group(&group_name, None).detach())
             })
             .on_click(listener(|this, name, _, cx| this.toggle_group(name, cx)))

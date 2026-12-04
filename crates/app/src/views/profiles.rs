@@ -177,6 +177,7 @@ impl ProfilesPage {
                             Button::new("paste")
                                 .xsmall()
                                 .ghost()
+                                .cursor_pointer()
                                 .icon(Icon::from(Lucide::ClipboardPaste))
                                 .tooltip(SharedString::from(t!("profiles.paste")))
                                 .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
@@ -192,6 +193,7 @@ impl ProfilesPage {
                     .label(SharedString::from(t!("profiles.import")))
                     .loading(importing)
                     .disabled(importing)
+                    .when(!importing, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
             )
             .child(
@@ -201,6 +203,7 @@ impl ProfilesPage {
                     .icon(Icon::from(Lucide::FileUp))
                     .label(SharedString::from(t!("profiles.import_file")))
                     .disabled(importing)
+                    .when(!importing, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
             )
             .child(
@@ -211,12 +214,14 @@ impl ProfilesPage {
                     .label(SharedString::from(t!("profiles.new_local")))
                     .loading(self.creating)
                     .disabled(self.creating)
+                    .when(!self.creating, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, _, cx| this.create_local(cx))),
             )
             .child(
                 Button::new("update-all")
                     .small()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::RefreshCw))
                     .label(SharedString::from(t!("profiles.update_all")))
                     .on_click(|_, _, cx| app::update_all_profiles(cx)),
@@ -387,6 +392,7 @@ fn render_card(
                     .icon(Icon::from(Lucide::RefreshCw))
                     .tooltip(SharedString::from(t!("profiles.update")))
                     .disabled(running)
+                    .when(!running, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| app::update_profile(uid.clone(), cx)),
             )
         })
@@ -399,6 +405,7 @@ fn render_card(
                 .tooltip(SharedString::from(t!("profiles.delete")))
                 // 当前订阅不能删除
                 .disabled(current || running)
+                .when(!(current || running), |this| this.cursor_pointer())
                 .on_click(move |_, window, cx| confirm_delete(uid.clone(), name.clone(), window, cx))
         })
         .child(profile_menu(ix, item));
@@ -559,6 +566,7 @@ fn profile_menu(ix: usize, item: &ProfileItem) -> impl IntoElement {
     Button::new(("profile-menu", ix))
         .xsmall()
         .ghost()
+        .cursor_pointer()
         .icon(Icon::from(Lucide::EllipsisVertical))
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = menu
@@ -635,6 +643,7 @@ fn render_global(ix: usize, item: &ProfileItem, cx: &App) -> impl IntoElement {
                     Button::new(("global-open", ix))
                         .xsmall()
                         .ghost()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::FolderOpen))
                         .tooltip(SharedString::from(t!("profiles.open_file")))
                         .on_click(move |_, _, cx| open_file(&file, cx)),
@@ -653,6 +662,7 @@ fn logs_button(
     Button::new(id)
         .xsmall()
         .ghost()
+        .cursor_pointer()
         .icon(Icon::from(Lucide::ScrollText).text_color(color))
         .tooltip(SharedString::from(t!("profiles.logs")))
         .on_click(move |_, window, cx| profile_editor::show_logs(title.clone(), logs.clone(), window, cx))

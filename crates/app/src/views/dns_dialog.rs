@@ -321,6 +321,7 @@ fn render_control(control: &Control, height: f32) -> AnyElement {
     match control {
         Control::Select(state) => Select::new(state)
             .small()
+            .cursor_pointer()
             .cleanable(true)
             .placeholder(SharedString::from(t!("dns.inherit")))
             .into_any_element(),
@@ -338,8 +339,13 @@ impl Render for DnsDialog {
             .outline()
             .compact()
             .small()
-            .child(Button::new("dns-form").label(SharedString::from(t!("dns.view_form"))).selected(!self.yaml))
-            .child(Button::new("dns-yaml").label("YAML").selected(self.yaml))
+            .child(
+                Button::new("dns-form")
+                    .cursor_pointer()
+                    .label(SharedString::from(t!("dns.view_form")))
+                    .selected(!self.yaml),
+            )
+            .child(Button::new("dns-yaml").cursor_pointer().label("YAML").selected(self.yaml))
             .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
                 if let Some(&ix) = selected.first() {
                     this.switch_view(ix == 1, window, cx);
@@ -361,11 +367,13 @@ impl Render for DnsDialog {
                     .ghost()
                     .label(SharedString::from(t!("common.reset_default")))
                     .disabled(saving)
+                    .when(!saving, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
             )
             .child(div().flex_1())
             .child(
                 Button::new("dns-cancel")
+                    .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -375,6 +383,7 @@ impl Render for DnsDialog {
                     .label(SharedString::from(t!("common.save")))
                     .loading(saving)
                     .disabled(saving)
+                    .when(!saving, |this| this.cursor_pointer())
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             );
         let theme = cx.theme();

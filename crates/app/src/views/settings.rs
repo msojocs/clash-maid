@@ -362,7 +362,8 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
             let language = Some(value.to_string()).filter(|v| !v.is_empty());
             models::update_settings(cx, Timing::Immediate, move |s| s.general.language = language.clone());
         },
-    );
+    )
+    .cursor_pointer();
     let start_page = SettingField::dropdown(
         Page::ALL.iter().map(|page| (page_value(*page), super::page_title(*page))).collect(),
         |cx| page_value(models::settings(cx).general.start_page),
@@ -371,7 +372,8 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
                 models::update_settings(cx, Timing::Immediate, move |s| s.general.start_page = page);
             }
         },
-    );
+    )
+    .cursor_pointer();
     let page = SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)).group(
         SettingGroup::new().items([
             SettingItem::new(t!("settings.general.language").into_owned(), language),
@@ -444,6 +446,7 @@ fn desktop_group(integrated: bool, cx: &mut Context<SettingsPage>) -> SettingGro
             .label(SharedString::from(t!(label)))
             .loading(busy)
             .disabled(busy)
+            .when(!busy, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| {
                 let _ = page.update(cx, |this, cx| this.toggle_desktop(cx));
             })
@@ -474,7 +477,8 @@ fn sysproxy_page(cx: &App) -> SettingPage {
     };
     let guard_desc =
         if status.guard_paused { t!("settings.sysproxy.guard_paused") } else { t!("settings.sysproxy.guard_desc") };
-    let enable = SettingField::switch(|cx| models::settings(cx).system_proxy.enable, app::set_system_proxy);
+    let enable =
+        SettingField::switch(|cx| models::settings(cx).system_proxy.enable, app::set_system_proxy).cursor_pointer();
     let host = SettingField::input(
         |cx| models::settings(cx).system_proxy.host.clone().into(),
         |value, cx| {
@@ -572,12 +576,14 @@ fn button_field(
     on_click: fn(&mut Window, &mut App),
 ) -> SettingField<SharedString> {
     SettingField::render(move |options, _, _| {
+        let disabled = options.is_disabled();
         Button::new(id)
             .small()
             .outline()
             .icon(Icon::from(icon))
             .label(SharedString::from(t!(label)))
-            .disabled(options.is_disabled())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(move |_, window, cx| on_click(window, cx))
     })
 }
@@ -599,7 +605,8 @@ fn network_page(lan: &[Ipv4Addr]) -> SettingPage {
                 b.0.insert("log-level".into(), level.as_str().into());
             });
         },
-    );
+    )
+    .cursor_pointer();
     // redir / tproxy 只在 Linux 上可用
     let ports = PORTS.iter().filter(|p| !cfg!(windows) || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
         SettingItem::new(t!(port.title).into_owned(), port_field(port)).description(t!(port.desc).into_owned())
@@ -628,7 +635,7 @@ fn tun_page(cx: &App) -> SettingPage {
     } else {
         t!("settings.tun.service_not_bundled").into_owned()
     };
-    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun);
+    let tun = SettingField::switch(|cx| models::settings(cx).tun.enable, app::set_tun).cursor_pointer();
     let tun_desc = if run.tun_capable {
         t!("settings.tun.enable_desc")
     } else if available {
@@ -686,7 +693,8 @@ fn tun_options_group(cx: &App) -> SettingGroup {
             tun_value(&base, "stack").and_then(Value::as_str).unwrap_or("gvisor").to_ascii_lowercase().into()
         },
         |value, cx| models::update_base(cx, Timing::Immediate, tun_edit("stack", Some(value.to_string().into()))),
-    );
+    )
+    .cursor_pointer();
     SettingGroup::new().title(t!("settings.tun.group_options").into_owned()).items([
         SettingItem::new(t!("settings.tun.stack").into_owned(), stack)
             .description(t!("settings.tun.stack_desc").into_owned()),
@@ -753,6 +761,7 @@ fn tun_switch(key: &'static str, default: bool) -> SettingField<bool> {
         move |cx| tun_value(&models::base(cx), key).and_then(Value::as_bool).unwrap_or(default),
         move |value, cx| models::update_base(cx, Timing::Immediate, tun_edit(key, Some(value.into()))),
     )
+    .cursor_pointer()
 }
 
 /// 留空删除，由内核决定
@@ -908,6 +917,7 @@ fn service_status_field() -> SettingField<SharedString> {
                 .label(SharedString::from(t!(label)))
                 .loading(running == Some(action))
                 .disabled(disabled)
+                .when(!disabled, |this| this.cursor_pointer())
                 .on_click(move |_, _, cx| service::confirm(action, cx))
         });
         let check = Button::new("check-service")
@@ -917,6 +927,7 @@ fn service_status_field() -> SettingField<SharedString> {
             .tooltip(SharedString::from(t!("settings.tun.check_service")))
             .loading(checking)
             .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| model.update(cx, |model, cx| model.check(false, cx)));
         h_flex().gap_2().children(primary).child(check)
     })
@@ -930,13 +941,15 @@ fn service_button(
 ) -> SettingField<SharedString> {
     SettingField::render(move |options, _, cx| {
         let manager = app::models(cx).service.read(cx);
+        let disabled = options.is_disabled() || manager.busy();
         Button::new(id)
             .small()
             .outline()
             .icon(Icon::from(icon))
             .label(SharedString::from(t!(label)))
             .loading(manager.running() == Some(action))
-            .disabled(options.is_disabled() || manager.busy())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| service::confirm(action, cx))
     })
 }
@@ -957,17 +970,21 @@ fn port_field(port: &'static InboundPort) -> SettingField<SharedString> {
                     .icon(Icon::from(Lucide::Dices))
                     .tooltip(SharedString::from(t!("settings.network.random_port")))
                     .disabled(disabled)
+                    .when(!disabled, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| set_random_port(port.key, cx)),
             )
             .child(
-                Switch::new((port.key, 1usize)).checked(enabled).with_size(options.size()).disabled(disabled).on_click(
-                    move |checked, _, cx| {
+                Switch::new((port.key, 1usize))
+                    .cursor_pointer()
+                    .checked(enabled)
+                    .with_size(options.size())
+                    .disabled(disabled)
+                    .on_click(move |checked, _, cx| {
                         let checked = *checked;
                         models::update_settings(cx, Timing::Immediate, move |s| {
                             (port.set_enabled)(&mut s.core.ports, checked);
                         });
-                    },
-                ),
+                    }),
             )
     })
 }
@@ -1102,7 +1119,8 @@ fn core_page(cx: &App) -> SettingPage {
             run.core.is_running() || matches!(run.core, CoreState::Starting { .. })
         },
         set_core_running,
-    );
+    )
+    .cursor_pointer();
     let mut version = SettingItem::new(
         t!("settings.core.version").into_owned(),
         text_field(run.core_version.clone().unwrap_or_else(|| "—".to_owned())),
@@ -1119,6 +1137,7 @@ fn core_page(cx: &App) -> SettingPage {
             .label(SharedString::from(t!("settings.core.restart_button")))
             .loading(busy)
             .disabled(busy)
+            .when(!busy, |this| this.cursor_pointer())
             .on_click(|_, _, cx| app::run(Command::RestartCore, cx))
     });
 
@@ -1149,7 +1168,8 @@ fn core_page(cx: &App) -> SettingPage {
 /// 外部控制器（docs/02-core.md §7.2）。应用自己始终通过本地 socket 控制内核。
 fn controller_group(cx: &App) -> SettingGroup {
     let ec = &models::settings(cx).core.external_controller;
-    let enable = SettingField::switch(|cx| models::settings(cx).core.external_controller.enable, set_controller);
+    let enable = SettingField::switch(|cx| models::settings(cx).core.external_controller.enable, set_controller)
+        .cursor_pointer();
     let listen = SettingField::render(|options, window, cx| {
         let value = models::settings(cx).core.external_controller.listen.clone();
         let input = CommitInput {
@@ -1204,6 +1224,7 @@ fn controller_group(cx: &App) -> SettingGroup {
                     .icon(Icon::from(Lucide::Copy))
                     .tooltip(SharedString::from(t!("common.copy")))
                     .disabled(disabled)
+                    .when(!disabled, |this| this.cursor_pointer())
                     .on_click(|_, _, cx| {
                         let secret = models::settings(cx).core.external_controller.secret.clone();
                         cx.write_to_clipboard(ClipboardItem::new_string(secret));
@@ -1217,6 +1238,7 @@ fn controller_group(cx: &App) -> SettingGroup {
                     .icon(Icon::from(Lucide::RefreshCw))
                     .tooltip(SharedString::from(t!("settings.core.secret_regenerate")))
                     .disabled(disabled)
+                    .when(!disabled, |this| this.cursor_pointer())
                     .on_click(|_, _, cx| {
                         let secret = generate_secret();
                         models::update_settings(cx, Timing::Immediate, move |s| {
@@ -1282,12 +1304,14 @@ fn web_ui_group(cx: &App) -> SettingGroup {
         let url = template.clone();
         let open = SettingField::render(move |options, _, _| {
             let template = url.clone();
+            let disabled = options.is_disabled();
             Button::new(("open-web-ui", ix))
                 .small()
                 .outline()
                 .icon(Icon::from(Lucide::ExternalLink))
                 .label(SharedString::from(t!("common.open")))
-                .disabled(options.is_disabled())
+                .disabled(disabled)
+                .when(!disabled, |this| this.cursor_pointer())
                 .on_click(move |_, _, cx| {
                     if let Some(url) = web_ui_url(&template, &models::settings(cx).core.external_controller) {
                         cx.open_url(&url);
@@ -1399,6 +1423,7 @@ fn upgrade_item(cx: &App) -> SettingItem {
                     Button::new("cancel-core-upgrade")
                         .xsmall()
                         .ghost()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::Close))
                         .tooltip(SharedString::from(t!("common.cancel")))
                         .on_click(move |_, _, cx| model.update(cx, |upgrade, cx| upgrade.cancel(cx))),
@@ -1421,6 +1446,7 @@ fn upgrade_item(cx: &App) -> SettingItem {
             .small()
             .loading(busy)
             .disabled(busy)
+            .when(!busy, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| {
                 model.update(cx, |upgrade, cx| if available { upgrade.install(cx) } else { upgrade.check(cx) })
             })
@@ -1464,6 +1490,7 @@ fn geo_item(cx: &App) -> SettingItem {
                         Button::new("cancel-geo")
                             .xsmall()
                             .ghost()
+                            .cursor_pointer()
                             .icon(Icon::from(Lucide::Close))
                             .tooltip(SharedString::from(t!("common.cancel")))
                             .on_click(move |_, _, cx| model.update(cx, |geo, cx| geo.cancel(cx))),
@@ -1482,6 +1509,7 @@ fn geo_item(cx: &App) -> SettingItem {
                     .icon(Icon::from(Lucide::FileUp))
                     .label(SharedString::from(t!("settings.core.geo_import")))
                     .disabled(busy)
+                    .when(!busy, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| import.update(cx, |geo, cx| geo.pick_files(cx))),
             )
             .child(
@@ -1491,6 +1519,7 @@ fn geo_item(cx: &App) -> SettingItem {
                     .label(SharedString::from(t!("settings.core.geo_update")))
                     .loading(busy)
                     .disabled(busy)
+                    .when(!busy, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| model.update(cx, |geo, cx| geo.update_all(cx))),
             )
             .into_any_element()
@@ -1523,11 +1552,13 @@ fn dns_page(cx: &App) -> SettingPage {
     };
     let confirm = SettingField::render(|options, _, cx| {
         let Some(pending) = pending_dns_confirmation(cx) else { return div().into_any_element() };
+        let disabled = options.is_disabled();
         Button::new("confirm-dns")
             .small()
             .outline()
             .label(SharedString::from(t!("settings.dns.confirm")))
-            .disabled(options.is_disabled())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(move |_, _, cx| {
                 let (uid, fingerprint) = pending.clone();
                 models::update_settings(cx, Timing::Immediate, move |s| {
@@ -1606,11 +1637,13 @@ fn hotkeys_page(cx: &App) -> SettingPage {
     let enable_global = SettingField::switch(
         |cx| models::settings(cx).hotkeys.enable_global && cx.global::<Hotkeys>().unavailable().is_none(),
         |value, cx| models::update_settings(cx, Timing::Immediate, move |s| s.hotkeys.enable_global = value),
-    );
+    )
+    .cursor_pointer();
     let notify = SettingField::switch(
         |cx| models::settings(cx).hotkeys.notify,
         |value, cx| models::update_settings(cx, Timing::Immediate, move |s| s.hotkeys.notify = value),
-    );
+    )
+    .cursor_pointer();
     // Wayland 下在说明里给出命令，方便在桌面环境中绑定
     let actions = hotkeys::ACTIONS.iter().enumerate().map(|(ix, &(command, key))| {
         let item = SettingItem::new(t!(key).into_owned(), binding_field(ix, command, wayland));
@@ -1648,7 +1681,11 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
                 .text_color(cx.theme().muted_foreground)
                 .child(SharedString::from(t!("settings.hotkeys.not_set")))
         };
-        let record = Button::new(("hotkey-record", ix)).small().outline().disabled(disabled);
+        let record = Button::new(("hotkey-record", ix))
+            .small()
+            .outline()
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer());
         let record = if recording {
             record.label(SharedString::from(t!("common.cancel"))).on_click(|_, _, cx| hotkeys::stop_recording(cx))
         } else {
@@ -1662,6 +1699,7 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
                 .icon(Icon::from(Lucide::Close))
                 .tooltip(SharedString::from(t!("settings.hotkeys.clear")))
                 .disabled(disabled)
+                .when(!disabled, |this| this.cursor_pointer())
                 .on_click(move |_, _, cx| {
                     models::update_settings(cx, Timing::Immediate, move |s| {
                         s.hotkeys.bindings.remove(command.name());
@@ -1672,6 +1710,7 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
             Button::new(("hotkey-copy", ix))
                 .xsmall()
                 .ghost()
+                .cursor_pointer()
                 .icon(Icon::from(Lucide::Copy))
                 .tooltip(SharedString::from(t!("settings.hotkeys.copy_command")))
                 .on_click(move |_, _, cx| {
@@ -1698,7 +1737,8 @@ fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
                 models::update_settings(cx, Timing::Immediate, move |s| s.ui.proxy_columns = columns);
             }
         },
-    );
+    )
+    .cursor_pointer();
     let mut sizes = vec![(SharedString::from("0"), SharedString::from(t!("settings.appearance.font_default")))];
     sizes.extend(theme::FONT_SIZES.map(|n| (SharedString::from(n.to_string()), SharedString::from(n.to_string()))));
     let font_size = SettingField::dropdown(
@@ -1711,7 +1751,8 @@ fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
                 });
             }
         },
-    );
+    )
+    .cursor_pointer();
     let mut themes_desc = t!("settings.appearance.themes_dir_desc").into_owned();
     let failed: Vec<_> = ThemeRegistry::global(cx)
         .failed_files()
@@ -1797,6 +1838,7 @@ fn theme_choice(mode: ThemeMode, cx: &App) -> SettingField<SharedString> {
             models::update_settings(cx, Timing::Immediate, move |s| *slot(&mut s.general, mode) = Some(name.clone()));
         },
     )
+    .cursor_pointer()
 }
 
 /// 取色器和“恢复主题的颜色”
@@ -1804,12 +1846,14 @@ fn accent_field(state: &Entity<ColorPickerState>) -> SettingField<SharedString> 
     let state = state.clone();
     SettingField::render(move |options, _, cx| {
         let custom = models::settings(cx).general.accent_color.is_some();
+        let disabled = !custom || options.is_disabled();
         h_flex()
             .gap_2()
             .child(
                 ColorSelect::new(&state)
                     .small()
                     .w_32()
+                    .cursor_pointer()
                     .featured_colors(featured_accents())
                     .placeholder(SharedString::from(t!("settings.appearance.accent_theme"))),
             )
@@ -1819,7 +1863,8 @@ fn accent_field(state: &Entity<ColorPickerState>) -> SettingField<SharedString> 
                     .ghost()
                     .icon(Icon::from(Lucide::RotateCcw))
                     .tooltip(SharedString::from(t!("settings.appearance.accent_reset")))
-                    .disabled(!custom || options.is_disabled())
+                    .disabled(disabled)
+                    .when(!disabled, |this| this.cursor_pointer())
                     .on_click(|_, _, cx| {
                         models::update_settings(cx, Timing::Immediate, |s| s.general.accent_color = None)
                     }),
@@ -1866,11 +1911,13 @@ fn set_font(
 fn font_field(state: &Entity<FontSelect>) -> SettingField<SharedString> {
     let state = state.clone();
     SettingField::render(move |options, _, _| {
+        let disabled = options.is_disabled();
         Select::new(&state)
             .small()
             .w_56()
             .cleanable(true)
-            .disabled(options.is_disabled())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .placeholder(SharedString::from(t!("settings.appearance.font_default")))
             .search_placeholder(SharedString::from(t!("settings.appearance.font_search")))
     })
@@ -1919,7 +1966,8 @@ fn advanced_page(cx: &App) -> SettingPage {
                 models::update_settings(cx, Timing::Immediate, move |s| s.logging.level = level);
             }
         },
-    );
+    )
+    .cursor_pointer();
     SettingPage::new(t!("settings.advanced.title").into_owned()).icon(Icon::from(Lucide::Wrench)).groups([
         SettingGroup::new().title(t!("settings.advanced.group_latency").into_owned()).items([
             SettingItem::new(t!("settings.advanced.test_url").into_owned(), test_url),
@@ -2009,21 +2057,25 @@ fn confirm_reset(window: &mut Window, cx: &mut App) {
 fn about_page(cx: &App) -> SettingPage {
     let core_version = app::models(cx).run.read(cx).get().core_version.clone().unwrap_or_else(|| "—".to_owned());
     let source = SettingField::render(|options, _, _| {
+        let disabled = options.is_disabled();
         Button::new("open-source")
             .small()
             .outline()
             .icon(Icon::from(Lucide::ExternalLink))
             .label(SharedString::from(t!("common.open")))
-            .disabled(options.is_disabled())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")))
     });
     let geo_source = SettingField::render(|options, _, _| {
+        let disabled = options.is_disabled();
         Button::new("open-geo-source")
             .small()
             .outline()
             .icon(Icon::from(Lucide::ExternalLink))
             .label(SharedString::from(t!("common.open")))
-            .disabled(options.is_disabled())
+            .disabled(disabled)
+            .when(!disabled, |this| this.cursor_pointer())
             .on_click(|_, _, cx| cx.open_url(cg_core::geo::PROJECT_URL))
     });
     SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)).group(
@@ -2074,12 +2126,17 @@ fn version_item(cx: &App) -> SettingItem {
         h_flex()
             .gap_3()
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(env!("CARGO_PKG_VERSION")))
-            .child(button.small().loading(checking).disabled(checking).on_click(
-                move |_, _, cx| match available.clone() {
-                    Some(update) => app::update::show(update, cx),
-                    None => model.update(cx, |model, cx| model.check(cx)),
-                },
-            ))
+            .child(
+                button
+                    .small()
+                    .loading(checking)
+                    .disabled(checking)
+                    .when(!checking, |this| this.cursor_pointer())
+                    .on_click(move |_, _, cx| match available.clone() {
+                        Some(update) => app::update::show(update, cx),
+                        None => model.update(cx, |model, cx| model.check(cx)),
+                    }),
+            )
     });
     SettingItem::new(t!("settings.about.version").into_owned(), field).description(description.into_owned())
 }
@@ -2102,6 +2159,7 @@ fn switch(get: fn(&AppSettings) -> bool, set: fn(&mut AppSettings, bool)) -> Set
         move |cx| get(&models::settings(cx)),
         move |value, cx| models::update_settings(cx, Timing::Immediate, move |s| set(s, value)),
     )
+    .cursor_pointer()
 }
 
 /// 应用设置里的枚举，下拉框的值是选项的翻译键
@@ -2139,6 +2197,7 @@ where
             }
         },
     )
+    .cursor_pointer()
 }
 
 /// clash-base 里的布尔项
@@ -2151,6 +2210,7 @@ fn base_switch(key: &'static str) -> SettingField<bool> {
             });
         },
     )
+    .cursor_pointer()
 }
 
 fn base_bool(base: &ClashBase, key: &str) -> bool {
@@ -2180,6 +2240,7 @@ fn dir_field(id: &'static str, dir: PathBuf) -> SettingField<SharedString> {
                 Button::new(id)
                     .xsmall()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::FileUp))
                     .tooltip(SharedString::from(t!("common.open")))
                     .on_click(move |_, _, cx| open_dir(&dir, cx)),

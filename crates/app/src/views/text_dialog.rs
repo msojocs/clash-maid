@@ -289,16 +289,19 @@ impl Render for DialogView {
                         .ghost()
                         .label(SharedString::from(t!("common.reset_default")))
                         .disabled(saving || locked)
+                        .when(!(saving || locked), |this| this.cursor_pointer())
                         .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                 )
             })
             .when_some(self.action.clone(), |this, (label, icon, _)| {
+                let running = self.running.is_some();
                 this.child(
                     Button::new("action")
                         .ghost()
                         .icon(Icon::from(icon))
                         .label(label)
-                        .loading(self.running.is_some())
+                        .loading(running)
+                        .when(!running, |this| this.cursor_pointer())
                         .on_click(cx.listener(|this, _, window, cx| this.run_action(window, cx))),
                 )
             })
@@ -307,6 +310,7 @@ impl Render for DialogView {
                 this.child(
                     Button::new("close")
                         .primary()
+                        .cursor_pointer()
                         .label(SharedString::from(t!("common.close")))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
@@ -314,6 +318,7 @@ impl Render for DialogView {
             .when(!self.readonly, |this| {
                 this.child(
                     Button::new("cancel")
+                        .cursor_pointer()
                         .label(SharedString::from(t!("common.cancel")))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
@@ -323,6 +328,7 @@ impl Render for DialogView {
                         .label(SharedString::from(t!("common.save")))
                         .loading(saving)
                         .disabled(saving || locked)
+                        .when(!(saving || locked), |this| this.cursor_pointer())
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 )
             });
@@ -340,6 +346,7 @@ impl Render for DialogView {
                         .label(preset.label.clone())
                         .tooltip(SharedString::from(preset.lines.join("\n")))
                         .disabled(saving || locked)
+                        .when(!(saving || locked), |this| this.cursor_pointer())
                         .on_click(cx.listener(move |this, _, window, cx| this.add_preset(ix, window, cx)))
                 });
                 this.child(h_flex().gap_2().flex_wrap().children(buttons))
@@ -352,12 +359,14 @@ impl Render for DialogView {
                         .text_color(theme.warning)
                         .child(div().flex_1().child(SharedString::from(t!("editor.large_readonly"))))
                         .child(
-                            Button::new("unlock").small().label(SharedString::from(t!("editor.edit_anyway"))).on_click(
-                                cx.listener(|this, _, _, cx| {
+                            Button::new("unlock")
+                                .small()
+                                .cursor_pointer()
+                                .label(SharedString::from(t!("editor.edit_anyway")))
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.locked = false;
                                     cx.notify();
-                                }),
-                            ),
+                                })),
                         ),
                 )
             })

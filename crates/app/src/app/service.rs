@@ -359,6 +359,7 @@ pub fn show_manual(command: String, prompt: ManualPrompt, cx: &mut App) {
                     Button::new("copy-service-command")
                         .xsmall()
                         .ghost()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::Copy))
                         .tooltip(SharedString::from(t!("common.copy")))
                         .on_click(move |_, _, cx| {

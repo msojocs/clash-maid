@@ -206,6 +206,7 @@ impl MainView {
             SidebarMenuItem::new(page_title(page))
                 .icon(Icon::from(page_icon(page)))
                 .active(self.page == page)
+                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
         });
         Sidebar::new("nav").collapsed(collapsed).child(SidebarMenu::new().children(items)).footer(

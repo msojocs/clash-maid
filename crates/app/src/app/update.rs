@@ -203,18 +203,21 @@ impl Render for UpdateDialog {
             .child(
                 Button::new("skip-app-update")
                     .ghost()
+                    .cursor_pointer()
                     .label(SharedString::from(t!("update.skip")))
                     .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
             )
             .child(div().flex_1())
             .child(
                 Button::new("remind-app-update")
+                    .cursor_pointer()
                     .label(SharedString::from(t!("update.later")))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 Button::new("download-app-update")
                     .primary()
+                    .cursor_pointer()
                     .track_focus(&self.download)
                     .label(SharedString::from(t!("update.download")))
                     .on_click(cx.listener(|this, _, window, cx| this.download(window, cx))),

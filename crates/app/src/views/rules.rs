@@ -149,6 +149,7 @@ impl TableDelegate for RulesTable {
                 let model = self.model.clone();
                 Switch::new(("enabled", row_ix))
                     .small()
+                    .cursor_pointer()
                     .checked(!extra.disabled)
                     .tooltip(SharedString::from(t!("rules.toggle")))
                     .on_click(move |&checked, _, cx| model.update(cx, |model, cx| model.set_disabled(ix, !checked, cx)))
@@ -214,7 +215,7 @@ impl RulesPage {
                 Tab::Rules => t!("rules.rules", n = n),
                 Tab::Providers => t!("rules.providers", n = n),
             };
-            Button::new(t.key()).label(SharedString::from(label)).selected(tab == t)
+            Button::new(t.key()).cursor_pointer().label(SharedString::from(label)).selected(tab == t)
         });
         let updatable = model.providers().iter().any(rules::updatable);
         let updating = model.providers().iter().any(|p| model.updating(&p.name));
@@ -248,6 +249,7 @@ impl RulesPage {
                         .label(SharedString::from(t!("providers.update_all")))
                         .loading(updating)
                         .disabled(!running || updating)
+                        .when(running && !updating, |this| this.cursor_pointer())
                         .on_click(move |_, _, cx| update_all.update(cx, |model, cx| model.update_all(cx))),
                 )
             })
@@ -259,6 +261,7 @@ impl RulesPage {
                     .tooltip(SharedString::from(t!("common.refresh")))
                     .loading(fetching)
                     .disabled(!running || fetching)
+                    .when(running && !fetching, |this| this.cursor_pointer())
                     .on_click(move |_, _, cx| refresh.update(cx, |model, cx| model.refresh(cx))),
             )
     }
@@ -284,6 +287,7 @@ impl RulesPage {
                     EmptyContent::new().child(
                         Button::new("retry-rules")
                             .primary()
+                            .cursor_pointer()
                             .icon(Icon::from(Lucide::RotateCw))
                             .label(SharedString::from(t!("common.refresh")))
                             .on_click(move |_, _, cx| refresh.update(cx, |model, cx| model.refresh(cx))),
@@ -366,6 +370,7 @@ impl RulesPage {
                 .tooltip(SharedString::from(t!("providers.update")))
                 .loading(updating)
                 .disabled(!running || updating)
+                .when(running && !updating, |this| this.cursor_pointer())
                 .on_click(move |_, _, cx| model.update(cx, |model, cx| model.update_provider(&name, cx)))
         });
 

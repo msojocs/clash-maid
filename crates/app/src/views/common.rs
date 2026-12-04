@@ -93,6 +93,7 @@ pub fn not_running(core: &CoreState) -> impl IntoElement {
                         .label(SharedString::from(t!("core.start")))
                         .loading(busy)
                         .disabled(busy)
+                        .when(!busy, |this| this.cursor_pointer())
                         .on_click(|_, _, cx| app::start_core(cx)),
                 ),
             ),

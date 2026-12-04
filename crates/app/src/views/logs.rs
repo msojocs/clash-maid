@@ -127,7 +127,10 @@ impl LogsPage {
             None
         };
         let buttons = LEVELS.iter().map(|l| {
-            Button::new(l.as_str()).label(SharedString::from(t!(format!("logs.{}", l.as_str())))).selected(level == *l)
+            Button::new(l.as_str())
+                .cursor_pointer()
+                .label(SharedString::from(t!(format!("logs.{}", l.as_str()))))
+                .selected(level == *l)
         });
         let model = self.model.clone();
         h_flex()
@@ -157,6 +160,7 @@ impl LogsPage {
                 Button::new("pause")
                     .small()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(if paused { Lucide::Play } else { Lucide::Pause }))
                     .label(SharedString::from(if paused { t!("logs.resume") } else { t!("logs.pause") }))
                     .on_click({
@@ -168,6 +172,7 @@ impl LogsPage {
                 Button::new("clear")
                     .small()
                     .ghost()
+                    .cursor_pointer()
                     .icon(Icon::from(Lucide::Trash))
                     .label(SharedString::from(t!("logs.clear")))
                     .on_click(move |_, _, cx| model.update(cx, |model, cx| model.clear(cx))),

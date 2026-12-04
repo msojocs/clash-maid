@@ -170,6 +170,7 @@ fn show_trial(title: SharedString, trial: ScriptTrial, window: &mut Window, cx: 
                 this.child(
                     Button::new("view-result")
                         .ghost()
+                        .cursor_pointer()
                         .icon(Icon::from(Lucide::Eye))
                         .label(SharedString::from(t!("editor.trial_view_result")))
                         .on_click(move |_, window, cx| {
@@ -185,6 +186,7 @@ fn show_trial(title: SharedString, trial: ScriptTrial, window: &mut Window, cx: 
             .child(
                 Button::new("close")
                     .primary()
+                    .cursor_pointer()
                     .label(SharedString::from(t!("common.close")))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             );
