@@ -20,6 +20,7 @@ pub mod sites;
 pub mod streams;
 pub mod sysproxy;
 pub mod task;
+pub mod unlock;
 pub mod updater;
 mod zip;
 

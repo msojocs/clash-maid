@@ -49,6 +49,7 @@ use crate::sites::{SiteDeps, SiteTester};
 use crate::streams::StreamHub;
 use crate::sysproxy::{SysProxyDeps, SysProxyService};
 use crate::task::CoreTask;
+use crate::unlock::{UnlockDeps, UnlockResult, UnlockService, UnlockTester};
 use crate::updater::{AppUpdate, AppUpdater, UpdateCheckJob, UpdaterDeps};
 
 /// 退出时写入选择、停止内核最多等待的时间
@@ -129,6 +130,7 @@ struct Inner {
     updater: Arc<AppUpdater>,
     geo: Arc<GeoData>,
     sites: SiteTester,
+    unlock: UnlockTester,
     icons: IconCache,
     booted: AtomicBool,
 }
@@ -293,6 +295,11 @@ impl AppCore {
             config: runtime.subscribe(),
             settings: stores.settings.clone(),
         });
+        let unlock = UnlockTester::new(UnlockDeps {
+            core: core.subscribe(),
+            config: runtime.subscribe(),
+            settings: stores.settings.clone(),
+        });
         let icons =
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
         let geo = Arc::new(GeoData::new(paths.mihomo_home()));
@@ -326,6 +333,7 @@ impl AppCore {
                 updater,
                 geo,
                 sites,
+                unlock,
                 icons,
                 booted: AtomicBool::new(false),
             }),
@@ -631,6 +639,12 @@ impl AppCore {
     pub fn test_site(&self, url: String) -> CoreTask<DelayState> {
         let sites = self.inner.sites.clone();
         CoreTask::spawn(&self.inner.rt, async move { sites.test(&url).await })
+    }
+
+    /// “测试”页：经内核的代理端口检测流媒体 / AI 服务的解锁状态
+    pub fn check_unlock(&self, service: UnlockService) -> CoreTask<UnlockResult> {
+        let unlock = self.inner.unlock.clone();
+        CoreTask::spawn(&self.inner.rt, async move { unlock.check(service).await })
     }
 
     /// 主页的 IP 信息：经内核的代理端口查询出口 IP 和它的位置

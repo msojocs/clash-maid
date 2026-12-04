@@ -1359,42 +1359,47 @@ home:
       zh-CN: "来自 %{source}，%{ago}"
 
 tests:
-  desc:
-    en: Requests each site through the core's proxy port and shows the time to the first response.
-    zh-CN: 经内核的代理端口请求各个网站，显示收到响应用的时间。
-  add_site:
-    en: Add Site
-    zh-CN: 添加网站
-  edit_site:
-    en: Edit Site
-    zh-CN: 编辑网站
+  unlock_title:
+    en: Unlock Test
+    zh-CN: 解锁测试
+  unlock_desc:
+    en: Checks streaming and AI service availability through the core's proxy port.
+    zh-CN: 经内核代理端口检测流媒体与 AI 服务的区域解锁状态。
   test_all:
     en: Test All
-    zh-CN: 全部测试
-  name:
-    en: Name
-    zh-CN: 名称
-  name_placeholder:
-    en: Defaults to the host name
-    zh-CN: 留空时使用主机名
-  url:
-    en: URL
-    zh-CN: 网址
-  url_placeholder:
-    en: https://example.com
-    zh-CN: https://example.com
-  invalid_url:
-    en: Enter an http or https URL with a host name
-    zh-CN: 请输入带主机名的 http 或 https 网址
-  empty:
-    en: No sites
-    zh-CN: 没有网站
-  empty_desc:
-    en: Add the sites you want to test, or restore the default list
-    zh-CN: 添加要测试的网站，或者恢复默认列表
-  restore_defaults:
-    en: Restore Defaults
-    zh-CN: 恢复默认
+    zh-CN: 测试全部
+  service:
+    bilibili_mainland:
+      en: Bilibili Mainland
+      zh-CN: 哔哩哔哩大陆
+    bilibili_hkmotw:
+      en: Bilibili HK/MO/TW
+      zh-CN: 哔哩哔哩港澳台
+  status:
+    pending:
+      en: Pending
+      zh-CN: 待检测
+    testing:
+      en: Checking…
+      zh-CN: 检测中…
+    supported:
+      en: Unlocked
+      zh-CN: 支持解锁
+    originals_only:
+      en: Originals Only
+      zh-CN: 仅自制剧
+    unsupported:
+      en: Not Available
+      zh-CN: 不支持
+    risky:
+      en: Risky
+      zh-CN: 风控验证
+    timeout:
+      en: Timeout
+      zh-CN: 超时
+    failed:
+      en: Failed
+      zh-CN: 检测失败
 
 settings:
   list_more:

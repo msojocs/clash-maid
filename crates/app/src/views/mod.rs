@@ -16,8 +16,8 @@ mod rule_form;
 mod rules;
 mod seq_editor;
 mod settings;
-mod sites;
 mod text_dialog;
+mod unlock;
 
 use cg_config::AppSettings;
 use cg_config::settings::Page;
@@ -40,7 +40,7 @@ use self::profiles::ProfilesPage;
 use self::proxies::ProxiesPage;
 use self::rules::RulesPage;
 use self::settings::SettingsPage;
-use self::sites::SitesPage;
+use self::unlock::UnlockPage;
 use crate::app::{self, effects, hotkeys, window};
 use crate::{fmt, models};
 
@@ -66,7 +66,7 @@ fn page_icon(page: Page) -> Lucide {
         Page::Connections => Lucide::Cable,
         Page::Rules => Lucide::ListTree,
         Page::Logs => Lucide::ScrollText,
-        Page::Tests => Lucide::Gauge,
+        Page::Tests => Lucide::LockOpen,
         Page::Settings => Lucide::Settings,
     }
 }
@@ -86,7 +86,7 @@ pub struct MainView {
     connections: Option<Entity<ConnectionsPage>>,
     /// 同上，每次进入时重新拉取规则
     rules: Option<Entity<RulesPage>>,
-    sites: Option<Entity<SitesPage>>,
+    unlock: Option<Entity<UnlockPage>>,
     /// 侧栏显示内存占用时才订阅，窗口关闭后随之释放
     memory: Option<(Option<u64>, Task<()>)>,
     _subscriptions: Vec<Subscription>,
@@ -121,7 +121,7 @@ impl MainView {
             logs: None,
             connections: None,
             rules: None,
-            sites: None,
+            unlock: None,
             memory: None,
             _subscriptions: subscriptions,
         };
@@ -150,7 +150,7 @@ impl MainView {
             self.rules = None;
         }
         if page != Page::Tests {
-            self.sites = None;
+            self.unlock = None;
         }
         if page != Page::Settings {
             hotkeys::stop_recording(cx);
@@ -275,9 +275,11 @@ impl MainView {
             Page::Rules => {
                 self.rules.get_or_insert_with(|| cx.new(|cx| RulesPage::new(window, cx))).clone().into_any_element()
             }
-            Page::Tests => {
-                self.sites.get_or_insert_with(|| cx.new(|cx| SitesPage::new(window, cx))).clone().into_any_element()
-            }
+            Page::Tests => self
+                .unlock
+                .get_or_insert_with(|| cx.new(|cx| UnlockPage::new(window, cx)))
+                .clone()
+                .into_any_element(),
         }
     }
 

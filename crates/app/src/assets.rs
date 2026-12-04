@@ -55,6 +55,13 @@ gpui_kit::assets::icon_assets!(
         Waypoints,
         MonitorDown,
         MonitorX,
+        LockOpen,
+        CircleEllipsis,
+        CircleCheck,
+        CircleAlert,
+        CircleX,
+        TriangleAlert,
+        Clock,
     ]
 );
 
