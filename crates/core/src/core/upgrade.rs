@@ -41,6 +41,9 @@ const PACKAGE_TIMEOUT: Duration = Duration::from_secs(600);
 const PROGRESS_STEP: u64 = 256 << 10;
 /// `<data>/cores/.staging/`，与用户副本在同一个文件系统上，改名是原子的
 const STAGING: &str = ".staging";
+/// Windows 上杀软/Defender 扫描刚写入并执行过 `-v` 的内核时会短暂占用文件，累计退避约 4.75 秒
+#[cfg(windows)]
+const BUSY_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400, 500, 500, 500, 500, 500, 500, 500, 500];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoreUpdate {
@@ -307,7 +310,12 @@ impl CoreUpgrader {
         .map_err(|e| CoreError::from(e).context("replacing the core"))?;
         tracing::info!(%version, path = %target.display(), "core replaced");
         let restore_user_copy = || {
-            restore(&target, backup.as_deref()).map_err(|e| CoreError::from(e).context("restoring the previous core"))
+            let (target, backup) = (target.clone(), backup.clone());
+            async move {
+                tokio::task::spawn_blocking(move || restore(&target, backup.as_deref()))
+                    .await?
+                    .map_err(|e| CoreError::from(e).context("restoring the previous core"))
+            }
         };
 
         // 服务也在用这个通道：交给服务登记为可信内核。Windows 上服务把新内核写到另一个文件，不用先停止内核
@@ -319,7 +327,7 @@ impl CoreUpgrader {
                 Ok(Ran::Manual(command)) => return Ok(Upgraded::Manual { command }),
                 Err(e) => {
                     // 用户副本也换回去，与服务保持一致
-                    restore_user_copy()?;
+                    restore_user_copy().await?;
                     return Err(failed(e, "handing the new core to the system service"));
                 }
             }
@@ -338,7 +346,7 @@ impl CoreUpgrader {
             Err(e) => e,
         };
         tracing::warn!("the new core failed to start, restoring the previous one: {error}");
-        restore_user_copy()?;
+        restore_user_copy().await?;
         if let Some(admin) = admin {
             self.restore_service(admin, update.channel).await;
         }
@@ -550,33 +558,74 @@ fn stage(package: &[u8], format: PackageFormat, dir: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn is_transient_lock(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_ACCESS_DENIED (5)、ERROR_SHARING_VIOLATION (32)、ERROR_LOCK_VIOLATION (33)
+        matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn retry_busy<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        retry_busy_with(BUSY_RETRY_DELAYS_MS, std::thread::sleep, op)
+    }
+    #[cfg(not(windows))]
+    {
+        retry_busy_with(&[], |_| {}, op)
+    }
+}
+
+fn retry_busy_with<T>(
+    delays_ms: &[u64],
+    mut sleep: impl FnMut(Duration),
+    mut op: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut delays = delays_ms.iter().copied();
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(e) if is_transient_lock(&e) => match delays.next() {
+                Some(ms) => sleep(Duration::from_millis(ms)),
+                None => return Err(e),
+            },
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 fn remove_dir(dir: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(dir) {
+    retry_busy(|| match fs::remove_dir_all(dir) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
-    }
+    })
 }
 
 /// 用暂存的内核替换 `target`，旧文件改名为 `mihomo[.exe].old` 留作回滚。返回备份的路径
 fn swap(staged: &Path, target: &Path) -> io::Result<Option<PathBuf>> {
     let backup = with_suffix(target, ".old");
     // 上次升级留下的备份
-    if let Err(e) = fs::remove_file(&backup)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        return Err(e);
-    }
+    retry_busy(|| match fs::remove_file(&backup) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    })?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    let had_old = match fs::rename(target, &backup) {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e),
-    };
-    if let Err(e) = fs::rename(staged, target) {
+    let had_old = retry_busy(|| match fs::rename(target, &backup) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    })?;
+    if let Err(e) = retry_busy(|| fs::rename(staged, target)) {
         if had_old {
-            let _ = fs::rename(&backup, target);
+            let _ = retry_busy(|| fs::rename(&backup, target));
         }
         return Err(e);
     }
@@ -585,10 +634,10 @@ fn swap(staged: &Path, target: &Path) -> io::Result<Option<PathBuf>> {
 
 /// 换回旧内核；原来没有用户副本时删掉新内核，回到内置的内核
 fn restore(target: &Path, backup: Option<&Path>) -> io::Result<()> {
-    match backup {
+    retry_busy(|| match backup {
         Some(backup) => fs::rename(backup, target),
         None => fs::remove_file(target),
-    }
+    })
 }
 
 #[cfg(test)]

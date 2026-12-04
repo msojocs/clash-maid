@@ -192,6 +192,43 @@ fn swaps_and_restores() {
     assert_eq!(read(&target), "v2");
 }
 
+#[cfg(windows)]
+#[test]
+fn retries_transient_sharing_violations() {
+    let mut attempts = 0;
+    let mut slept = Vec::new();
+    let value = retry_busy_with(
+        &[10, 20, 40],
+        |d| slept.push(d.as_millis()),
+        || {
+            attempts += 1;
+            if attempts < 3 { Err(io::Error::from_raw_os_error(32)) } else { Ok("done") }
+        },
+    )
+    .unwrap();
+    assert_eq!(value, "done");
+    assert_eq!(slept, [10, 20]);
+
+    // 非占用错误不重试
+    let mut slept = Vec::new();
+    let err = retry_busy_with(
+        &[10, 20],
+        |d| slept.push(d.as_millis()),
+        || Err::<(), _>(io::Error::new(io::ErrorKind::NotFound, "missing")),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(slept.is_empty());
+
+    // 重试耗尽后返回最后一次错误
+    let mut slept = Vec::new();
+    let err =
+        retry_busy_with(&[10, 20], |d| slept.push(d.as_millis()), || Err::<(), _>(io::Error::from_raw_os_error(32)))
+            .unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(32));
+    assert_eq!(slept, [10, 20]);
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn installs_from_the_release_page() {
