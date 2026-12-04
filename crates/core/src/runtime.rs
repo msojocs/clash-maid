@@ -74,6 +74,10 @@ impl Generator {
         Self { paths }
     }
 
+    pub(crate) fn mihomo_home(&self) -> std::path::PathBuf {
+        self.paths.mihomo_home()
+    }
+
     /// 在阻塞线程池中执行：订阅可能有上万条规则，脚本也可能运行数秒
     pub async fn generate(&self, input: GenerateInput) -> Result<RuntimeConfig> {
         let paths = self.paths.clone();

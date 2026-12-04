@@ -6,11 +6,16 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cg_service_ipc::{Connection, ErrorCode, IpcError, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus};
+use cg_service_ipc::{
+    Connection, CoreChannel, ErrorCode, IpcError, Owner, PROTOCOL_VERSION, Request, Response, RuntimeBundle,
+    ServiceStatus,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::check;
+use crate::home;
 use crate::layout::Layout;
 use crate::manifest::Manifest;
 use crate::supervisor::{Failure, Lease, Snapshot, Supervisor};
@@ -20,6 +25,8 @@ use crate::users::{AllowedUsers, UserId};
 const MAX_CONNECTIONS: usize = 64;
 /// 每个用户同时的连接数上限：应用通常只有两三条连接，一个用户不能占满全部连接
 const MAX_PER_USER: usize = 8;
+/// 同时执行的 `CheckConfig`（`mihomo -t`）上限
+const MAX_CHECKS: usize = 2;
 /// 授权之前的单帧上限：握手和查询状态的消息都很小
 const UNAUTHORIZED_FRAME: usize = 64 << 10;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -28,6 +35,7 @@ const UNAUTHORIZED_LIFETIME: Duration = Duration::from_secs(30);
 
 pub async fn serve(mut listener: Listener, supervisor: Supervisor, layout: Layout) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let check_limit = Arc::new(Semaphore::new(MAX_CHECKS));
     let per_user = PerUser::default();
     // drop 时取消所有连接任务
     let mut tasks = JoinSet::new();
@@ -46,10 +54,11 @@ pub async fn serve(mut listener: Listener, supervisor: Supervisor, layout: Layou
             tracing::warn!("too many connections, dropping a new one");
             continue;
         };
-        let (supervisor, layout, per_user) = (supervisor.clone(), layout.clone(), per_user.clone());
+        let (supervisor, layout, per_user, check_limit) =
+            (supervisor.clone(), layout.clone(), per_user.clone(), check_limit.clone());
         tasks.spawn(async move {
             let _permit = permit;
-            match handle(stream, &supervisor, &layout, &per_user).await {
+            match handle(stream, &supervisor, &layout, &per_user, &check_limit).await {
                 Ok(()) | Err(IpcError::Closed) => {}
                 Err(e) => tracing::debug!("connection ended: {e}"),
             }
@@ -91,7 +100,13 @@ impl Drop for UserSlot {
     }
 }
 
-async fn handle<S>(stream: S, supervisor: &Supervisor, layout: &Layout, per_user: &PerUser) -> Result<(), IpcError>
+async fn handle<S>(
+    stream: S,
+    supervisor: &Supervisor,
+    layout: &Layout,
+    per_user: &PerUser,
+    check_limit: &Arc<Semaphore>,
+) -> Result<(), IpcError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Peer,
 {
@@ -148,6 +163,9 @@ where
                 reply(supervisor.start(user.clone(), channel, bundle, force).await)
             }
             Request::StageRuntime { bundle } => reply(supervisor.stage(user.clone(), bundle).await),
+            Request::CheckConfig { channel, bundle } => {
+                reply(check_config(layout, &user, channel, &bundle, check_limit).await)
+            }
             Request::StopCore => reply(supervisor.stop(user.clone()).await),
             Request::GetCoreLogs { since_seq, max } => {
                 let logs = supervisor.logs();
@@ -193,6 +211,27 @@ async fn watch<S: AsyncRead + AsyncWrite + Unpin>(mut conn: Connection<S>, mut l
 
 fn reply(result: Result<Response, Failure>) -> Response {
     result.unwrap_or_else(|(code, message)| Response::Error { code, message })
+}
+
+async fn check_config(
+    layout: &Layout,
+    user: &UserId,
+    channel: CoreChannel,
+    bundle: &RuntimeBundle,
+    limit: &Arc<Semaphore>,
+) -> Result<Response, Failure> {
+    let _permit = limit.acquire().await.map_err(|_| (ErrorCode::Internal, "the service is shutting down".into()))?;
+    let manifest = Manifest::load(layout).map_err(|e| (ErrorCode::Internal, e.to_string()))?;
+    let core = manifest.verify(layout, channel).map_err(|e| (ErrorCode::UntrustedCore, e))?;
+    let (dir, config_path) = home::prepare_check(layout, user, bundle).map_err(|e| match e {
+        home::WriteError::Invalid(e) => (ErrorCode::InvalidBundle, e.to_string()),
+        home::WriteError::Io(e) => (ErrorCode::Internal, e.to_string()),
+    })?;
+    check::check(&core.path, dir.path(), &config_path).await.map_err(|e| match e {
+        check::CheckError::Invalid(message) => (ErrorCode::ConfigInvalid, message),
+        check::CheckError::Spawn(message) => (ErrorCode::SpawnFailed, message),
+    })?;
+    Ok(Response::Ok)
 }
 
 /// 只告诉调用方当前所有者是不是自己，不透露其他用户的身份
@@ -415,6 +454,17 @@ mod tests {
         let mut client = Client::connect(&layout.endpoint, "test").await.unwrap();
         let Response::Cores(cores) = call(&mut client, Request::ListCores).await else { panic!() };
         assert_eq!((cores[0].channel, cores[0].version.as_str()), (CoreChannel::Stable, "v1.2.3"));
+        // 内核未启动时也可以独立校验配置
+        assert_eq!(
+            call(&mut client, Request::CheckConfig { channel: CoreChannel::Stable, bundle: bundle("name: ok\n") })
+                .await,
+            Response::Ok
+        );
+        let e = client
+            .call(&Request::CheckConfig { channel: CoreChannel::Stable, bundle: bundle("bad: 1\n") })
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Some(ErrorCode::ConfigInvalid));
         let start = Request::StartCore { channel: CoreChannel::Stable, bundle: bundle("name: me\n"), force: false };
         let Response::Started { pid, .. } = call(&mut client, start).await else { panic!() };
         let Response::Status(status) = call(&mut client, Request::GetStatus).await else { panic!() };

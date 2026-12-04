@@ -241,9 +241,38 @@ impl CoreUpgrader {
         let latest = std::str::from_utf8(&body).ok().and_then(release_version).ok_or_else(|| {
             CoreError::new(ErrorKind::CoreUpgrade, "unexpected content in version.txt: not a version number")
         })?;
-        let current = self.deps.locator.resolve(channel).await.ok().map(|b| b.version);
+        let current = self.current_version(channel).await;
         tracing::info!(channel = channel.as_str(), current = current.as_deref(), %latest, "core update checked");
         Ok(CoreUpdate { channel, current, latest })
+    }
+
+    /// 当前生效的内核版本：按设置走服务模式且服务就绪时优先看服务登记的版本，否则看本地内核，
+    /// 任一方缺失时回退到另一方
+    pub(crate) async fn current_version(&self, channel: CoreChannel) -> Option<String> {
+        let service_ready = self.deps.core.state().service == ServiceHealth::Ready;
+        let prefer_service = service_ready && self.prefers_service();
+        if prefer_service
+            && let Some(version) = self.service_version(channel).await
+        {
+            return Some(version);
+        }
+        if let Ok(binary) = self.deps.locator.resolve(channel).await {
+            return Some(binary.version);
+        }
+        if service_ready && !prefer_service {
+            return self.service_version(channel).await;
+        }
+        None
+    }
+
+    async fn service_version(&self, channel: CoreChannel) -> Option<String> {
+        let service = self.deps.service.as_ref()?;
+        let cores = service
+            .cores()
+            .await
+            .map_err(|e| tracing::warn!("cannot list the cores of the system service: {e}"))
+            .ok()?;
+        cores.into_iter().find(|(c, _)| *c == channel).map(|(_, version)| version)
     }
 
     /// 下载并替换 `update.channel` 的用户副本，服务也在用时交给服务，这个渠道正在使用时重启内核。

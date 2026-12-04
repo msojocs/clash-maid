@@ -108,9 +108,13 @@ mod tests {
             config_yaml: b"mixed-port: 7890\n".to_vec(),
             files: vec![BundleFile { path: "providers/a.yaml".into(), content: vec![0, 1, 255], seed: true }],
         };
-        let request = Request::StartCore { channel: CoreChannel::Alpha, bundle, force: false };
+        let request = Request::StartCore { channel: CoreChannel::Alpha, bundle: bundle.clone(), force: false };
         a.send(&request).await.unwrap();
         assert_eq!(b.recv::<Request>().await.unwrap(), request);
+
+        let check = Request::CheckConfig { channel: CoreChannel::Stable, bundle };
+        a.send(&check).await.unwrap();
+        assert_eq!(b.recv::<Request>().await.unwrap(), check);
 
         let reply = Response::Started {
             pid: 7,

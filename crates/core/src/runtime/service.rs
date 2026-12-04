@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use cg_config::enhance::{LocalController, ScriptTrial};
-use cg_config::settings::parse_listen;
+use cg_config::settings::{CoreChannel, parse_listen};
 use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
@@ -22,8 +22,10 @@ use tokio::sync::{broadcast, watch};
 
 use super::{GenerateInput, Generator, RuntimeConfig};
 use crate::core::apply::PORT_KEYS;
+use crate::core::bundle;
 use crate::core::locator::CoreLocator;
-use crate::core::manager::{ApplyReport, ApplyStrategy, CoreManager, RunState};
+use crate::core::manager::{ApplyReport, ApplyStrategy, CoreManager, CoreState, RunMode, RunState, wants_tun};
+use crate::core::service::{ServiceClient, decide_run_mode};
 use crate::core::validator::Validator;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::CoreEvent;
@@ -184,7 +186,9 @@ impl Inner {
         Fut: Future<Output = Result<T>>,
     {
         let config = Arc::new(self.generate(candidate).await?);
-        self.validate(&config, false).await?;
+        if !self.service_will_validate(&config) {
+            self.validate(&config, false).await?;
+        }
         let report = match self.apply(config.clone()).await {
             Ok(report) => report,
             Err(e) => {
@@ -223,20 +227,70 @@ impl Inner {
         self.deps.generator.generate(self.input(candidate)).await
     }
 
-    /// `strict` 为 false 时只有配置确实无效才算失败，找不到内核等情况跳过校验（启动内核时还会再校验）
+    /// 内核正在服务模式下运行、且这份配置继续留在同通道的服务模式时，
+    /// 紧接着的 `CoreManager::apply` 会经 `service.stage` 在服务侧完成校验，不需要重复本地预校验
+    fn service_will_validate(&self, config: &RuntimeConfig) -> bool {
+        let state = self.deps.core.state();
+        let settings = self.deps.settings.get();
+        matches!(
+            state.core,
+            CoreState::Running { mode: RunMode::Service, .. } | CoreState::Reloading { mode: RunMode::Service }
+        ) && state.channel == settings.core.channel
+            && decide_run_mode(&state.service, wants_tun(config), settings.core.prefer_service) == RunMode::Service
+    }
+
+    /// `strict` 为 false 时只有配置确实无效才算失败，找不到内核等情况跳过校验（启动内核时还会再校验）。
+    /// 服务就绪且按设置应走服务模式时，优先经服务校验；服务不可用或旧版服务不支持时回退到本地内核。
     async fn validate(&self, config: &RuntimeConfig, strict: bool) -> Result<()> {
-        let channel = self.deps.settings.get().core.channel;
+        let settings = self.deps.settings.get();
+        let channel = settings.core.channel;
+        let state = self.deps.core.state();
+        let use_service =
+            decide_run_mode(&state.service, wants_tun(config), settings.core.prefer_service) == RunMode::Service;
+
+        let service_err = if use_service && let Some(service) = self.deps.core.service() {
+            match self.validate_via_service(service, channel, config).await {
+                Ok(()) => return Ok(()),
+                Err(e) if matches!(e.kind, ErrorKind::ConfigInvalid | ErrorKind::ServiceBundle) => return Err(e),
+                Err(e) => {
+                    tracing::debug!("service config validation unavailable, falling back to local core: {e}");
+                    Some(e)
+                }
+            }
+        } else {
+            None
+        };
+
         let result = match self.deps.locator.resolve(channel).await {
             Ok(binary) => self.deps.validator.check(&binary, &config.yaml).await,
             Err(e) => Err(e),
         };
         match result {
             Err(e) if !strict && e.kind != ErrorKind::ConfigInvalid => {
-                tracing::warn!("cannot validate the runtime config, skipped: {e}");
+                if let Some(svc_err) = service_err {
+                    tracing::warn!("cannot validate the runtime config, skipped (service: {svc_err}; local: {e})");
+                } else {
+                    tracing::warn!("cannot validate the runtime config, skipped: {e}");
+                }
                 Ok(())
             }
             result => result,
         }
+    }
+
+    async fn validate_via_service(
+        &self,
+        service: &ServiceClient,
+        channel: CoreChannel,
+        config: &RuntimeConfig,
+    ) -> Result<()> {
+        let mapping = config.config.clone();
+        let home = self.deps.generator.mihomo_home();
+        let bundle = tokio::task::spawn_blocking(move || bundle::build(&mapping, &home)).await??;
+        for warning in &bundle.warnings {
+            tracing::warn!("runtime config for the system service: {warning}");
+        }
+        service.check_config(channel, bundle.bundle).await
     }
 
     async fn apply(&self, config: Arc<RuntimeConfig>) -> Result<ApplyReport> {
@@ -463,6 +517,10 @@ pub(crate) mod tests {
 
     /// 没有可用的内核：内核一直处于停止状态，配置只记录下来
     pub(crate) fn setup() -> Fixture {
+        setup_with_service(None)
+    }
+
+    fn setup_with_service(svc: Option<ServiceClient>) -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::at(tmp.path().join("data"));
         paths.ensure().unwrap();
@@ -485,7 +543,7 @@ pub(crate) mod tests {
                 output: CoreOutput::new(None),
                 events: events.clone(),
                 is_elevated: false,
-                service: None,
+                service: svc,
             },
         )
         .unwrap();
@@ -588,5 +646,154 @@ pub(crate) mod tests {
         // 严格校验：找不到内核也算失败
         let e = f.service.check(Candidate { texts, ..Default::default() }).await.unwrap_err();
         assert_eq!(e.kind, ErrorKind::CoreNotFound);
+    }
+
+    async fn spawn_mock_service(
+        dir: &std::path::Path,
+        support_check: bool,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use cg_service_ipc::{Connection, CoreInfo, ErrorCode, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus};
+
+        async fn serve_conn<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(stream: S, support_check: bool) {
+            let mut conn = Connection::new(stream);
+            let Ok(Request::Hello { .. }) = conn.recv().await else { return };
+            let ack = Response::HelloAck { protocol: PROTOCOL_VERSION, service_version: "test".into() };
+            if conn.send(&ack).await.is_err() {
+                return;
+            }
+            while let Ok(req) = conn.recv::<Request>().await {
+                let resp = match req {
+                    Request::GetStatus => Response::Status(ServiceStatus {
+                        service_version: "test".into(),
+                        protocol: PROTOCOL_VERSION,
+                        authorized: true,
+                        owner: Owner::None,
+                        core: None,
+                    }),
+                    Request::ListCores => Response::Cores(vec![CoreInfo {
+                        channel: cg_service_ipc::CoreChannel::Stable,
+                        version: "v1.19.13".into(),
+                        sha256: "0".repeat(64),
+                    }]),
+                    Request::CheckConfig { bundle, .. } if support_check => {
+                        let text = String::from_utf8_lossy(&bundle.config_yaml);
+                        if text.contains("bad-marker") {
+                            Response::error(ErrorCode::ConfigInvalid, "bad config")
+                        } else {
+                            Response::Ok
+                        }
+                    }
+                    // 模拟旧版服务不认识 CheckConfig 而断开连接
+                    Request::CheckConfig { .. } => return,
+                    _ => Response::Ok,
+                };
+                if conn.send(&resp).await.is_err() {
+                    return;
+                }
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            let path = dir.join("mock-service.sock");
+            let listener = tokio::net::UnixListener::bind(&path).unwrap();
+            let handle = tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(serve_conn(stream, support_check));
+                }
+            });
+            (path.to_string_lossy().into_owned(), handle)
+        }
+        #[cfg(windows)]
+        {
+            use tokio::net::windows::named_pipe::ServerOptions;
+            static PIPE_ID: AtomicU64 = AtomicU64::new(1);
+            let _ = dir;
+            let name = format!(
+                r"\\.\pipe\clash-maid-rt-test-{}-{}",
+                std::process::id(),
+                PIPE_ID.fetch_add(1, Ordering::Relaxed)
+            );
+            let first = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
+            let pipe_name = name.clone();
+            let handle = tokio::spawn(async move {
+                let mut server = first;
+                loop {
+                    if server.connect().await.is_err() {
+                        break;
+                    }
+                    let connected = server;
+                    server = match ServerOptions::new().create(&pipe_name) {
+                        Ok(next) => next,
+                        Err(_) => break,
+                    };
+                    tokio::spawn(serve_conn(connected, support_check));
+                }
+            });
+            (name, handle)
+        }
+    }
+
+    #[tokio::test]
+    async fn validates_through_service_without_local_core() {
+        use crate::core::manager::ServiceHealth;
+        use crate::core::upgrade::{CoreUpgrader, UpgraderDeps};
+
+        let mock_dir = tempfile::tempdir().unwrap();
+        let (endpoint, server) = spawn_mock_service(mock_dir.path(), true).await;
+        let client = ServiceClient::new(endpoint);
+        let f = setup_with_service(Some(client.clone()));
+        assert_eq!(f.core.check_service().await, ServiceHealth::Ready);
+        let mut state = f.core.subscribe();
+        state.wait_for(|s| s.service == ServiceHealth::Ready).await.unwrap();
+
+        // 本地没有 mihomo 二进制，严格校验（编辑器保存前校验）仍能经服务完成
+        let (profiles, uid) = local_profile(&f, "mode: rule\n");
+        let candidate = Candidate { profiles: Some(Arc::new(profiles.clone())), ..Default::default() };
+        f.service.check(candidate.clone()).await.unwrap();
+
+        // 服务报告配置无效时直接拒绝，不提交
+        let bad_texts = HashMap::from([(uid.clone(), "bad-marker: true\n".to_owned())]);
+        let bad = Candidate { profiles: Some(Arc::new(profiles.clone())), texts: bad_texts };
+        let e = f.service.check(bad.clone()).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::ConfigInvalid);
+        let e = f.service.apply_candidate(bad, || async { Ok(()) }).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::ConfigInvalid);
+
+        // CoreUpgrader 也能在缺少本地内核时从服务读到当前版本
+        let upgrader = CoreUpgrader::new(UpgraderDeps {
+            cores_dir: f.paths.cores_dir(),
+            locator: Arc::new(CoreLocator::new(f.paths.cores_dir(), Vec::new())),
+            settings: f.settings.clone(),
+            core: f.core.clone(),
+            config: f.service.subscribe(),
+            service: Some(client),
+            service_admin: None,
+        });
+        assert_eq!(upgrader.current_version(CoreChannel::Stable).await.as_deref(), Some("v1.19.13"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn falls_back_gracefully_for_legacy_service_without_check_rpc() {
+        use crate::core::manager::ServiceHealth;
+
+        let mock_dir = tempfile::tempdir().unwrap();
+        let (endpoint, server) = spawn_mock_service(mock_dir.path(), false).await;
+        let f = setup_with_service(Some(ServiceClient::new(endpoint)));
+        assert_eq!(f.core.check_service().await, ServiceHealth::Ready);
+        let mut state = f.core.subscribe();
+        state.wait_for(|s| s.service == ServiceHealth::Ready).await.unwrap();
+
+        let (profiles, _) = local_profile(&f, "mode: rule\n");
+        let candidate = Candidate { profiles: Some(Arc::new(profiles)), ..Default::default() };
+        // 非严格模式（apply_candidate）：旧版服务不支持 CheckConfig 且无本地内核时平滑跳过
+        f.service.apply_candidate(candidate.clone(), || async { Ok(()) }).await.unwrap();
+        // 严格模式（check）：服务和本地都无法校验时返回错误
+        let e = f.service.check(candidate).await.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::CoreNotFound);
+
+        server.abort();
     }
 }

@@ -273,6 +273,11 @@ impl CoreManager {
         &self.client
     }
 
+    /// 配置了系统服务时返回服务客户端
+    pub(crate) fn service(&self) -> Option<&ServiceClient> {
+        self.service.as_ref()
+    }
+
     pub fn set_stop_hook(&self, hook: Arc<dyn StopHook>) {
         *self.shared.hook.lock() = Some(hook);
     }

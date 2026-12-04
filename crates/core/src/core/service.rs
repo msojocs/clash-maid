@@ -155,6 +155,18 @@ impl ServiceClient {
         }
     }
 
+    /// 让服务用可信内核在独立临时目录里校验配置，不改动运行中的内核和正式配置
+    pub async fn check_config(&self, channel: CoreChannel, bundle: RuntimeBundle) -> Result<()> {
+        let channel = match channel {
+            CoreChannel::Stable => ipc::CoreChannel::Stable,
+            CoreChannel::Alpha => ipc::CoreChannel::Alpha,
+        };
+        match self.call(Request::CheckConfig { channel, bundle }, START_TIMEOUT).await? {
+            Response::Ok => Ok(()),
+            other => Err(service_error(client::unexpected(other))),
+        }
+    }
+
     /// 内核已经不在运行也算成功
     pub async fn stop(&self) -> Result<()> {
         match self.call(Request::StopCore, CALL_TIMEOUT).await {

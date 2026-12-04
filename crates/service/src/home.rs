@@ -6,6 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cg_service_ipc::RuntimeBundle;
 use cg_service_ipc::bundle::{self, BundleError};
@@ -64,6 +65,48 @@ pub fn write(home: &Path, bundle: &RuntimeBundle, config_name: &str) -> Result<P
     let config = home.join(config_name);
     fsutil::write_atomic(&config, &bundle.config_yaml, 0o600).map_err(WriteError::Io)?;
     Ok(config)
+}
+
+/// 供 CheckConfig 使用的独立校验目录：建在所有者工作目录的 `.check-<id>` 下，
+/// 硬链接/复制已有的 geo 数据，drop 时删除，不改动正在运行的配置与 provider 文件
+pub struct CheckDir {
+    path: PathBuf,
+}
+
+impl CheckDir {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for CheckDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// 在独立的临时目录中准备待校验的 bundle（不修改正式配置和运行中的 provider 缓存）
+pub fn prepare_check(layout: &Layout, user: &UserId, bundle: &RuntimeBundle) -> Result<(CheckDir, PathBuf), WriteError> {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    bundle::validate(bundle).map_err(WriteError::Invalid)?;
+    let owner = prepare(layout, user).map_err(WriteError::Io)?;
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let path = owner.join(format!(".check-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fsutil::create_dir(&path, 0o700).map_err(WriteError::Io)?;
+    let dir = CheckDir { path };
+    for name in GEO_FILES {
+        let from = owner.join(name);
+        if from.is_file() {
+            let to = dir.path().join(name);
+            if fs::hard_link(&from, &to).is_err() {
+                fs::copy(&from, &to).map_err(WriteError::Io)?;
+            }
+        }
+    }
+    let config = write(dir.path(), bundle, CHECK)?;
+    Ok((dir, config))
 }
 
 /// 删除已不在授权名单中的用户留下的工作目录和控制器目录。服务启动时、内核运行之前调用；
@@ -132,6 +175,22 @@ mod tests {
         assert_eq!(fs::read_to_string(home.join("providers/a.yaml")).unwrap(), "a2");
         assert_eq!(fs::read_to_string(home.join("providers/http.yaml")).unwrap(), "new");
         assert_eq!(fs::read_to_string(home.join(CONFIG)).unwrap(), "mode: global\n");
+
+        // 独立校验目录复制 geo 数据、写入待校验 bundle，不改动正式文件和 provider，drop 时清理
+        let draft = RuntimeBundle {
+            config_yaml: b"mode: direct\n".to_vec(),
+            files: vec![file("providers/a.yaml", "draft", false)],
+        };
+        let check_dir = {
+            let (dir, config) = prepare_check(&layout, &user, &draft).unwrap();
+            assert_eq!(fs::read_to_string(&config).unwrap(), "mode: direct\n");
+            assert_eq!(fs::read_to_string(dir.path().join("GeoIP.dat")).unwrap(), "geo");
+            assert_eq!(fs::read_to_string(dir.path().join("providers/a.yaml")).unwrap(), "draft");
+            assert_eq!(fs::read_to_string(home.join("providers/a.yaml")).unwrap(), "a2");
+            assert_eq!(fs::read_to_string(home.join(CONFIG)).unwrap(), "mode: global\n");
+            dir.path().to_owned()
+        };
+        assert!(!check_dir.exists());
     }
 
     #[test]

@@ -40,6 +40,11 @@ pub enum Request {
     StageRuntime {
         bundle: RuntimeBundle,
     },
+    /// 校验配置但不改动运行中的内核与正式配置（编辑器“保存前校验”、内核未运行时的预校验）
+    CheckConfig {
+        channel: CoreChannel,
+        bundle: RuntimeBundle,
+    },
     StopCore,
     GetCoreLogs {
         since_seq: u64,
