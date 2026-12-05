@@ -108,7 +108,7 @@ mod tests {
         let entries = [
             ("clash-maid/".to_owned(), None),
             ("clash-maid/.portable".to_owned(), Some(Vec::new())),
-            ("clash-maid/cores/mihomo.exe".to_owned(), Some(core.clone())),
+            ("clash-maid/cores/maid-mihomo.exe".to_owned(), Some(core.clone())),
         ];
         let data = zip(&entries, 1_796_301_296).unwrap();
         // 压缩过

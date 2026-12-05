@@ -235,10 +235,10 @@ mod tests {
         assert!(install(&layout, CoreChannel::Stable, &link, &sha).await.is_err());
 
         let entry = install(&layout, CoreChannel::Stable, &from, &sha.to_uppercase()).await.unwrap();
-        assert_eq!((entry.file.as_str(), entry.version.as_str()), ("mihomo", "v1.19.13"));
+        assert_eq!((entry.file.as_str(), entry.version.as_str()), ("maid-mihomo", "v1.19.13"));
         let manifest = Manifest::load(&layout).unwrap();
         let core = manifest.verify(&layout, CoreChannel::Stable).unwrap();
-        assert_eq!(core.path, layout.cores.join("mihomo"));
+        assert_eq!(core.path, layout.cores.join("maid-mihomo"));
         assert_eq!(manifest.list()[0].sha256, sha);
         assert!(manifest.verify(&layout, CoreChannel::Alpha).unwrap_err().contains("no trusted"));
 
@@ -267,25 +267,25 @@ mod tests {
             let layout = layout.clone();
             async move { install(&layout, channel, &from, &sha).await.unwrap().file }
         };
-        assert_eq!(install_version(CoreChannel::Stable, "v1.19.13").await, "mihomo");
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.13").await, "maid-mihomo");
         // 运行中的内核持有旧文件，新内核写到另一个文件
         let running = Manifest::load(&layout).unwrap().verify(&layout, CoreChannel::Stable).unwrap();
-        assert_eq!(install_version(CoreChannel::Stable, "v1.19.14").await, "mihomo-b");
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.14").await, "maid-mihomo-b");
         let manifest = Manifest::load(&layout).unwrap();
         let core = manifest.verify(&layout, CoreChannel::Stable).unwrap();
-        assert_eq!((core.path, core.version.as_str()), (layout.cores.join("mihomo-b"), "v1.19.14"));
+        assert_eq!((core.path, core.version.as_str()), (layout.cores.join("maid-mihomo-b"), "v1.19.14"));
         assert_eq!(fs::read(&running.path).unwrap(), fs::read(fake_core(dir.path(), "v1.19.13")).unwrap());
         drop(running);
 
         // 再升级时轮回第一个文件，通道之间互不影响
-        assert_eq!(install_version(CoreChannel::Alpha, "alpha-1a2b3c4").await, "mihomo-alpha");
-        assert_eq!(install_version(CoreChannel::Stable, "v1.19.15").await, "mihomo");
+        assert_eq!(install_version(CoreChannel::Alpha, "alpha-1a2b3c4").await, "maid-mihomo-alpha");
+        assert_eq!(install_version(CoreChannel::Stable, "v1.19.15").await, "maid-mihomo");
         let manifest = Manifest::load(&layout).unwrap();
         assert_eq!(manifest.verify(&layout, CoreChannel::Stable).unwrap().version, "v1.19.15");
         assert_eq!(manifest.verify(&layout, CoreChannel::Alpha).unwrap().version, "alpha-1a2b3c4");
         let mut names: Vec<_> = fs::read_dir(&layout.cores).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
-        assert_eq!(names, ["manifest.json", "mihomo", "mihomo-alpha", "mihomo-b"]);
+        assert_eq!(names, ["maid-mihomo", "maid-mihomo-alpha", "maid-mihomo-b", "manifest.json"]);
     }
 
     #[tokio::test]
@@ -298,7 +298,7 @@ mod tests {
         let sha = sha256_file(&from).unwrap();
         let e = install(&layout, CoreChannel::Alpha, &from, &sha).await.unwrap_err();
         assert!(e.to_string().contains("not a mihomo binary"), "{e}");
-        assert!(!layout.cores.join("mihomo-alpha").exists());
+        assert!(!layout.cores.join("maid-mihomo-alpha").exists());
         assert_eq!(fs::read_dir(&layout.cores).unwrap().count(), 0);
     }
 }

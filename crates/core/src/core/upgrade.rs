@@ -576,7 +576,7 @@ fn stage(package: &[u8], format: PackageFormat, dir: &Path) -> Result<PathBuf> {
     let context = |e: io::Error| CoreError::from(e).context(format!("writing {}", dir.display()));
     remove_dir(dir).map_err(context)?;
     fs::create_dir_all(dir).map_err(context)?;
-    let path = dir.join(format!("mihomo{EXE_SUFFIX}"));
+    let path = dir.join(format!("maid-mihomo{EXE_SUFFIX}"));
     fs::write(&path, binary).map_err(context)?;
     #[cfg(unix)]
     {

@@ -88,7 +88,7 @@ pub fn fetch_core(options: CoreOptions) -> Result<()> {
     let sha256 = pins.packages.get(build).with_context(|| format!("{PINS} has no {build} package"))?;
     let name = format!("mihomo-{build}-{}.{ext}", pins.version);
     let package = download(&root, &format!("{RELEASES}/download/{}/{name}", pins.version), &name, Some(sha256))?;
-    write_core(&out.join(format!("mihomo{exe}")), &extract(&package, ext)?)?;
+    write_core(&out.join(format!("maid-mihomo{exe}")), &extract(&package, ext)?)?;
     let license = format!("{SOURCE}/{}/LICENSE", pins.version);
     let license = download(&root, &license, &format!("mihomo-{}-LICENSE", pins.version), Some(&pins.license))?;
     fs::write(out.join("LICENSE"), license).context("writing the mihomo license")?;
@@ -98,7 +98,7 @@ pub fn fetch_core(options: CoreOptions) -> Result<()> {
         let version = token(&curl(&format!("{RELEASES}/download/{ALPHA_TAG}/version.txt"))?)?;
         let name = format!("mihomo-{build}-{version}.{ext}");
         let package = download(&root, &format!("{RELEASES}/download/{ALPHA_TAG}/{name}"), &name, None)?;
-        write_core(&out.join(format!("mihomo-alpha{exe}")), &extract(&package, ext)?)?;
+        write_core(&out.join(format!("maid-mihomo-alpha{exe}")), &extract(&package, ext)?)?;
         println!("mihomo {version} ({build}) -> {}", out.display());
     }
     Ok(())

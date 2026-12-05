@@ -354,7 +354,7 @@ async fn runs_the_core_through_the_service() {
     assert_eq!(mode, RunMode::Service);
     assert!(!alive(fourth));
     assert_eq!(client.cores().await.unwrap(), [(CoreChannel::Stable, "v99.0.0".to_owned())]);
-    assert!(service.root.join("cores/mihomo-b").is_file());
+    assert!(service.root.join("cores/maid-mihomo-b").is_file());
     assert_eq!(locator.resolve(CoreChannel::Stable).await.unwrap().version, "v99.0.0");
     assert!(!tmp.path().join("staging").exists());
     assert_eq!(manager.client().configs().await.unwrap().mode.as_str(), "global");

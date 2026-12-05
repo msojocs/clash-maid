@@ -86,5 +86,5 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
         env:
-          CG_TEST_MIHOMO: ${{ github.workspace }}/target/cores/mihomo${{ matrix.exe }}
+          CG_TEST_MIHOMO: ${{ github.workspace }}/target/cores/maid-mihomo${{ matrix.exe }}
           CG_TEST_SERVICE: ${{ github.workspace }}/target/debug/clash-maid-service${{ matrix.exe }}

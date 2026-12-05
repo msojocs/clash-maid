@@ -17,8 +17,8 @@ impl CoreChannel {
     /// 可信内核目录中的文件名（不带扩展名）
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Stable => "mihomo",
-            Self::Alpha => "mihomo-alpha",
+            Self::Stable => "maid-mihomo",
+            Self::Alpha => "maid-mihomo-alpha",
         }
     }
 }

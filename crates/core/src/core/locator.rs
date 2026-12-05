@@ -78,15 +78,15 @@ impl CoreLocator {
         }
     }
 
-    /// `<data>/cores/<channel>/mihomo[.exe]`，内核升级写到这里
+    /// `<data>/cores/<channel>/maid-mihomo[.exe]`，内核升级写到这里
     pub fn user_path(&self, channel: CoreChannel) -> PathBuf {
-        self.cores_dir.join(channel.as_str()).join(format!("mihomo{EXE_SUFFIX}"))
+        self.cores_dir.join(channel.as_str()).join(format!("maid-mihomo{EXE_SUFFIX}"))
     }
 
     fn bundled_path(&self, channel: CoreChannel) -> Option<PathBuf> {
         let name = match channel {
-            CoreChannel::Stable => format!("mihomo{EXE_SUFFIX}"),
-            CoreChannel::Alpha => format!("mihomo-alpha{EXE_SUFFIX}"),
+            CoreChannel::Stable => format!("maid-mihomo{EXE_SUFFIX}"),
+            CoreChannel::Alpha => format!("maid-mihomo-alpha{EXE_SUFFIX}"),
         };
         self.bundled_dirs.iter().map(|d| d.join(&name)).find(|p| is_executable(p))
     }
@@ -210,7 +210,7 @@ mod tests {
         let e = locator.resolve(CoreChannel::Stable).await.unwrap_err();
         assert_eq!(e.kind, ErrorKind::CoreNotFound);
 
-        write_fake(&bundled_dir.join("mihomo"), "v1.19.2");
+        write_fake(&bundled_dir.join("maid-mihomo"), "v1.19.2");
         let b = locator.resolve(CoreChannel::Stable).await.unwrap();
         assert_eq!((b.source, b.version.as_str()), (CoreSource::Bundled, "v1.19.2"));
         assert!(locator.resolve(CoreChannel::Alpha).await.is_err());

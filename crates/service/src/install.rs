@@ -272,7 +272,7 @@ mod systemd {
                 ]
             );
             assert!(AllowedUsers::load(&layout.allowed_users()).unwrap().contains(&UserId::parse("1000").unwrap()));
-            assert!(layout.cores.join("mihomo-alpha").is_file());
+            assert!(layout.cores.join("maid-mihomo-alpha").is_file());
             assert_eq!(fs::read_to_string(layout.geo().join("geoip.metadb")).unwrap(), "ip");
             assert!(!layout.geo().join("unknown.dat").exists());
 
@@ -284,7 +284,7 @@ mod systemd {
             assert_eq!(fs::read_to_string(&binary).unwrap(), "service v2");
             let users = AllowedUsers::load(&layout.allowed_users()).unwrap();
             assert_eq!(users.users.len(), 2);
-            assert!(layout.cores.join("mihomo-alpha").is_file());
+            assert!(layout.cores.join("maid-mihomo-alpha").is_file());
 
             // 从复制后的位置运行也可以
             let mut target = Target::dev(&root, binary.canonicalize().unwrap());

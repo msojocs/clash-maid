@@ -154,6 +154,8 @@ Function ${un}StopRunning
     StrCpy $R0 0
     !insertmacro CHECK_LOCKED "$INSTDIR\${APP_EXE}"
     !insertmacro CHECK_LOCKED "$INSTDIR\${SERVICE_EXE}"
+    !insertmacro CHECK_LOCKED "$INSTDIR\cores\maid-mihomo.exe"
+    !insertmacro CHECK_LOCKED "$INSTDIR\cores\maid-mihomo-alpha.exe"
     !insertmacro CHECK_LOCKED "$INSTDIR\cores\mihomo.exe"
     !insertmacro CHECK_LOCKED "$INSTDIR\cores\mihomo-alpha.exe"
     ${IfThen} $R0 = 0 ${|} ${ExitDo} ${|}
@@ -350,11 +352,13 @@ Section "${APP_NAME}" SecProgram
   File "${SOURCE}\NOTICE.txt"
   File "${SOURCE}\THIRD-PARTY-LICENSES.txt"
   SetOutPath "$INSTDIR\cores"
-  File "${SOURCE}\cores\mihomo.exe"
-  !if /FileExists "${SOURCE}\cores\mihomo-alpha.exe"
-    File "${SOURCE}\cores\mihomo-alpha.exe"
+  Delete "$INSTDIR\cores\mihomo.exe"
+  Delete "$INSTDIR\cores\mihomo-alpha.exe"
+  File "${SOURCE}\cores\maid-mihomo.exe"
+  !if /FileExists "${SOURCE}\cores\maid-mihomo-alpha.exe"
+    File "${SOURCE}\cores\maid-mihomo-alpha.exe"
   !else
-    Delete "$INSTDIR\cores\mihomo-alpha.exe"
+    Delete "$INSTDIR\cores\maid-mihomo-alpha.exe"
   !endif
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -516,6 +520,8 @@ Section "un.${APP_NAME}" UnSecProgram
   Delete "$INSTDIR\LICENSE.mihomo.txt"
   Delete "$INSTDIR\NOTICE.txt"
   Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
+  Delete "$INSTDIR\cores\maid-mihomo.exe"
+  Delete "$INSTDIR\cores\maid-mihomo-alpha.exe"
   Delete "$INSTDIR\cores\mihomo.exe"
   Delete "$INSTDIR\cores\mihomo-alpha.exe"
   RMDir "$INSTDIR\cores"
