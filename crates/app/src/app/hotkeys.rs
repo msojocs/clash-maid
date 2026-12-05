@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(shortcut("Win+Option+pageup").to_string(), "Alt+Super+PageUp");
         assert_eq!(shortcut("CMD+,").to_string(), "Super+,");
         assert_eq!(shortcut("F13").to_string(), "F13");
-        let expected = if cfg!(target_os = "macos") { "Super+Shift+P" } else { "Ctrl+Shift+P" };
+        let expected = if cfg!(target_os = "macos") { "Shift+Super+P" } else { "Ctrl+Shift+P" };
         assert_eq!(normalize("CmdOrCtrl+Shift+P").as_deref(), Some(expected));
         assert_eq!(normalize("Shift+P"), None);
         for bad in ["", "Ctrl", "Ctrl+", "Ctrl++", "Ctrl+A+B", "Ctrl+F25", "Ctrl+Escape", "Ctrl+é"] {
