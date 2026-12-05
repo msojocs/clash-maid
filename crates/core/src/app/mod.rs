@@ -74,6 +74,8 @@ pub struct Bundled {
     pub service: Option<PathBuf>,
     /// 安装服务前先把文件复制出来（AppImage：root 读不到当前用户的 FUSE 挂载目录）
     pub stage_service: bool,
+    /// 是否连接系统级特权服务（正式应用开启，隔离测试关闭以免影响宿主机运行中的服务）
+    pub use_system_service: bool,
 }
 
 impl Bundled {
@@ -84,6 +86,7 @@ impl Bundled {
             core_dirs: vec![install.join("cores")],
             service: Some(install.join(cg_service_ipc::PROGRAM)),
             stage_service: false,
+            use_system_service: true,
         }
     }
 }
@@ -190,6 +193,7 @@ impl AppCore {
             Err(e) => tracing::warn!("cannot remove old log files: {e}"),
         });
 
+        let system_service = bundled.use_system_service.then(ServiceClient::system);
         let core = CoreManager::spawn(
             &rt,
             CoreManagerDeps {
@@ -202,7 +206,7 @@ impl AppCore {
                 output: output.clone(),
                 events: events.clone(),
                 is_elevated: cg_platform::elevation::is_elevated(),
-                service: Some(ServiceClient::system()),
+                service: system_service.clone(),
             },
         )?;
         let runtime = RuntimeService::spawn(
@@ -231,7 +235,7 @@ impl AppCore {
             settings: stores.settings.clone(),
             core: core.clone(),
             config: runtime.subscribe(),
-            service: Some(ServiceClient::system()),
+            service: system_service,
             service_admin: service_admin.clone(),
         }));
         let settings = SettingsService::spawn(

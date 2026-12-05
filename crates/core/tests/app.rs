@@ -43,7 +43,7 @@ async fn app_with_real_core() {
     }
     let install = tmp.path().join("install");
     std::fs::create_dir_all(install.join("cores")).unwrap();
-    std::os::unix::fs::symlink(binary, install.join("cores").join("mihomo")).unwrap();
+    std::os::unix::fs::symlink(binary, install.join("cores").join("maid-mihomo")).unwrap();
     std::fs::write(paths.settings_file(), "core:\n  ports:\n    mixed: false\n").unwrap();
 
     let (store, _) = ConfigStore::<Profiles>::load(paths.profiles_file());
@@ -58,8 +58,9 @@ async fn app_with_real_core() {
     store.update(|p| *p = profiles).await.unwrap();
     drop(store);
 
-    let (app, report) =
-        AppCore::start(paths.clone(), Bundled::in_install_dir(&install), &Handle::current()).await.unwrap();
+    let mut bundled = Bundled::in_install_dir(&install);
+    bundled.use_system_service = false;
+    let (app, report) = AppCore::start(paths.clone(), bundled, &Handle::current()).await.unwrap();
     assert!(!report.first_run);
     assert!(report.loads.is_empty(), "{:?}", report.loads);
 
