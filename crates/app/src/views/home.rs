@@ -1060,16 +1060,17 @@ fn render_site_item(ix: usize, site: &TestSite, running: bool, cx: &App) -> impl
 
 fn open_site_dialog(original: Option<TestSite>, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(if original.is_some() { t!("home.sites.edit") } else { t!("home.sites.add") });
-    let view = cx.new(|cx| SiteDialog::new(original, window, cx));
+    let radial = super::common::RadialDialog::new();
+    let view = cx.new(|cx| SiteDialog::new(original, radial.clone(), window, cx));
     let initial_focus = Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         if initial_focus.replace(false) {
             view.read(cx).name.focus_handle(cx).focus(window, cx);
         }
         let view_ok = view.clone();
-        dialog
+        radial
+            .apply(dialog, SITE_DIALOG_WIDTH, window, cx)
             .title(title.clone())
-            .w(px(SITE_DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, _, cx| view_ok.update(cx, |view, cx| view.save(cx)))
             .child(view.clone())
@@ -1081,16 +1082,22 @@ struct SiteDialog {
     url: Entity<InputState>,
     original: Option<TestSite>,
     error: Option<SharedString>,
+    radial: super::common::RadialDialog,
 }
 
 impl SiteDialog {
-    fn new(original: Option<TestSite>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        original: Option<TestSite>,
+        radial: super::common::RadialDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (name, url) = original.as_ref().map(|s| (s.name.clone(), s.url.clone())).unwrap_or_default();
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.name_placeholder")).default_value(name));
         let url =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.sites.url_placeholder")).default_value(url));
-        Self { name, url, original, error: None }
+        Self { name, url, original, error: None, radial }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1130,7 +1137,7 @@ impl Render for SiteDialog {
                         Button::new("cancel")
                             .cursor_pointer()
                             .label(SharedString::from(t!("common.cancel")))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(cx.listener(|this, _, window, cx| this.radial.close(window, cx))),
                     )
                     .child(
                         Button::new("save")
@@ -1139,7 +1146,7 @@ impl Render for SiteDialog {
                             .label(SharedString::from(t!("common.save")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.save(cx) {
-                                    window.close_dialog(cx);
+                                    this.radial.close(window, cx);
                                 }
                             })),
                     ),

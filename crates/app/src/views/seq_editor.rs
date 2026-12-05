@@ -28,6 +28,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use serde_yaml_ng::Value;
 
+use super::common::RadialDialog;
 use super::group_form::{self, GroupForm};
 use super::profile_editor;
 use super::proxy_form::{self, ProxyForm};
@@ -76,11 +77,12 @@ fn show(uid: Uid, patch: SeqPatch, context: SeqContext, window: &mut Window, cx:
     let label = profile_editor::enhancement_label(&item.kind, &uid).unwrap_or_default();
     let title: SharedString = format!("{label} · {owner}").into();
     let hint: SharedString = t!(format!("seq.{}.hint", kind.key()), name = owner).into();
-    let view = cx.new(|cx| SeqEditor::new(uid, kind, hint, patch, context, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog
+    let radial = RadialDialog::new();
+    let view = cx.new(|cx| SeqEditor::new(uid, kind, hint, patch, context, radial.clone(), window, cx));
+    window.open_dialog(cx, move |dialog, window, cx| {
+        radial
+            .apply(dialog, DIALOG_WIDTH, window, cx)
             .title(title.clone())
-            .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             // 回车留给表单
             .on_ok(|_, _, _| false)
@@ -331,6 +333,7 @@ struct SeqEditor {
     error: Option<SharedString>,
     saving: Option<Task<()>>,
     dirty: bool,
+    radial: RadialDialog,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -341,6 +344,7 @@ impl SeqEditor {
         hint: SharedString,
         patch: SeqPatch,
         context: SeqContext,
+        radial: RadialDialog,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -383,6 +387,7 @@ impl SeqEditor {
             error: None,
             saving: None,
             dirty: false,
+            radial,
             _subscriptions: subscriptions,
         };
         this.sync_deleted();
@@ -594,7 +599,7 @@ impl SeqEditor {
             return;
         }
         if !self.dirty {
-            window.close_dialog(cx);
+            self.radial.close(window, cx);
             return;
         }
         let uid = self.uid.clone();
@@ -607,7 +612,7 @@ impl SeqEditor {
                 match result {
                     Ok(_) => {
                         profile_editor::report_saved(&uid, cx);
-                        window.close_dialog(cx);
+                        this.radial.close(window, cx);
                     }
                     Err(e) => this.error = Some(e.detail.into()),
                 }
@@ -620,7 +625,7 @@ impl SeqEditor {
     /// 换成文本编辑，带着尚未保存的修改
     fn edit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = if self.dirty { self.patch.to_yaml() } else { self.text.clone() };
-        window.close_dialog(cx);
+        self.radial.close(window, cx);
         profile_editor::edit_text(&self.uid, text, window, cx);
     }
 
@@ -889,7 +894,7 @@ impl Render for SeqEditor {
                 Button::new("seq-cancel")
                     .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(cx.listener(|this, _, window, cx| this.radial.close(window, cx))),
             )
             .child(
                 Button::new("seq-save")

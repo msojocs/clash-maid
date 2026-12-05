@@ -22,6 +22,7 @@ use gpui_kit::{
 use rust_i18n::t;
 use serde_yaml_ng::{Mapping, Value};
 
+use super::common::RadialDialog;
 use crate::app;
 
 const DIALOG_WIDTH: f32 = 880.;
@@ -96,12 +97,13 @@ const FIELDS: &[(Group, &str, Kind)] = &[
 
 pub fn open(window: &mut Window, cx: &mut App) {
     let config = app::models(cx).dns.read(cx).get().clone();
-    let view = cx.new(|cx| DnsDialog::new(&config, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
+    let radial = RadialDialog::new();
+    let view = cx.new(|cx| DnsDialog::new(&config, radial.clone(), window, cx));
+    window.open_dialog(cx, move |dialog, window, cx| {
         let view_ok = view.clone();
-        dialog
+        radial
+            .apply(dialog, DIALOG_WIDTH, window, cx)
             .title(SharedString::from(t!("dns.title")))
-            .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             // 编辑框之外按回车也是保存，不直接关闭
             .on_ok(move |_, window, cx| {
@@ -135,10 +137,11 @@ struct DnsDialog {
     yaml: bool,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    radial: RadialDialog,
 }
 
 impl DnsDialog {
-    fn new(config: &DnsConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(config: &DnsConfig, radial: RadialDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let controls = FIELDS
             .iter()
             .map(|(_, key, kind)| match kind {
@@ -153,7 +156,7 @@ impl DnsDialog {
             })
             .collect();
         let editor = cx.new(|cx| EditorState::new(window, cx).language("yaml").line_number(true));
-        let mut this = Self { controls, base: Mapping::new(), editor, yaml: false, error: None, saving: None };
+        let mut this = Self { controls, base: Mapping::new(), editor, yaml: false, error: None, saving: None, radial };
         let root = root_of(config);
         if !this.load(&root, window, cx) {
             this.show_yaml(&root, window, cx);
@@ -276,7 +279,7 @@ impl DnsDialog {
                 this.saving = None;
                 cx.notify();
                 match result {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => this.radial.close(window, cx),
                     Err(e) => this.error = Some(e.detail.into()),
                 }
             });
@@ -375,7 +378,7 @@ impl Render for DnsDialog {
                 Button::new("dns-cancel")
                     .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(cx.listener(|this, _, window, cx| this.radial.close(window, cx))),
             )
             .child(
                 Button::new("dns-save")

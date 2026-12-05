@@ -74,10 +74,39 @@ fn page_icon(page: Page) -> Lucide {
     }
 }
 
+/// 页面切换滑动动画时长与起始垂直位移
+const PAGE_TRANSITION_DURATION: Duration = Duration::from_millis(200);
+const PAGE_SLIDE_PX: f32 = 20.0;
+
+fn sidebar_pages(cx: &App) -> Vec<Page> {
+    let settings = models::settings(cx);
+    let mut pages = if settings.ui.menu.is_empty() { Page::ALL.to_vec() } else { settings.ui.menu.clone() };
+    // 设置页总要能打开
+    if !pages.contains(&Page::Settings) {
+        pages.push(Page::Settings);
+    }
+    pages
+}
+
+/// 根据菜单项顺序计算切换方向：向下切换返回正值（内容从下方上滑），向上切换返回负值（内容从上方下滑）
+fn page_direction(from: Page, to: Page, pages: &[Page]) -> f32 {
+    let order = pages
+        .iter()
+        .position(|&p| p == from)
+        .zip(pages.iter().position(|&p| p == to))
+        .or_else(|| Page::ALL.iter().position(|&p| p == from).zip(Page::ALL.iter().position(|&p| p == to)));
+    match order {
+        Some((old, new)) if new < old => -1.0,
+        _ => 1.0,
+    }
+}
+
 pub struct MainView {
     page: Page,
-    /// 每次切换页面递增，用于触发页面淡入上滑过渡动画
+    /// 每次切换页面递增，用于触发页面滑动过渡动画
     page_epoch: u64,
+    /// 当前切换的起始垂直偏移（正值从下方上滑，负值从上方下滑）
+    page_slide_px: f32,
     quitting: bool,
     focus: FocusHandle,
     proxies: Entity<ProxiesPage>,
@@ -118,6 +147,7 @@ impl MainView {
         let mut view = Self {
             page,
             page_epoch: 0,
+            page_slide_px: 0.0,
             quitting: false,
             focus,
             proxies,
@@ -142,6 +172,8 @@ impl MainView {
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
+            let pages = sidebar_pages(cx);
+            self.page_slide_px = PAGE_SLIDE_PX * page_direction(self.page, page, &pages);
             self.page_epoch = self.page_epoch.wrapping_add(1);
         }
         self.page = page;
@@ -204,13 +236,8 @@ impl MainView {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = models::settings(cx);
-        let collapsed = settings.ui.sidebar_collapsed;
-        let mut pages = if settings.ui.menu.is_empty() { Page::ALL.to_vec() } else { settings.ui.menu.clone() };
-        // 设置页总要能打开
-        if !pages.contains(&Page::Settings) {
-            pages.push(Page::Settings);
-        }
+        let collapsed = models::settings(cx).ui.sidebar_collapsed;
+        let pages = sidebar_pages(cx);
         let items = pages.into_iter().map(|page| {
             SidebarMenuItem::new(page_title(page))
                 .icon(Icon::from(page_icon(page)))
@@ -316,20 +343,20 @@ impl Render for MainView {
             page => SharedString::from(format!("{} — {}", cg_platform::APP_NAME, page_title(page))),
         };
         let page = self.render_page(window, cx);
+        let slide_px = self.page_slide_px;
         let page_body = if self.page_epoch == 0 {
-            div().flex_1().min_w_0().h_full().child(page).into_any_element()
+            div().flex_1().min_w_0().h_full().overflow_hidden().child(page).into_any_element()
         } else {
             div()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .relative()
-                .child(page)
-                .with_animation(
+                .overflow_hidden()
+                .child(div().size_full().relative().child(page).with_animation(
                     ElementId::NamedInteger("page-transition".into(), self.page_epoch),
-                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_cubic),
-                    |this, delta| this.opacity(0.45 + 0.55 * delta).top(px(8.0 * (1.0 - delta))),
-                )
+                    Animation::new(PAGE_TRANSITION_DURATION).with_easing(ease_out_cubic),
+                    move |this, delta| this.opacity(0.25 + 0.75 * delta).top(px(slide_px * (1.0 - delta))),
+                ))
                 .into_any_element()
         };
         v_flex()
@@ -346,5 +373,25 @@ impl Render for MainView {
             )
             .child(h_flex().flex_1().min_h_0().w_full().child(self.render_sidebar(cx)).child(page_body))
             .when(self.quitting, |this| this.child(self.render_quitting(cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_direction_follows_menu_order() {
+        let default = &Page::ALL;
+        assert_eq!(page_direction(Page::Home, Page::Proxies, default), 1.0);
+        assert_eq!(page_direction(Page::Settings, Page::Home, default), -1.0);
+
+        let custom = [Page::Settings, Page::Proxies, Page::Home];
+        assert_eq!(page_direction(Page::Settings, Page::Home, &custom), 1.0);
+        assert_eq!(page_direction(Page::Home, Page::Settings, &custom), -1.0);
+
+        // 页面不在当前侧栏菜单中时，回退到默认顺序
+        assert_eq!(page_direction(Page::Logs, Page::Rules, &custom), -1.0);
+        assert_eq!(page_direction(Page::Rules, Page::Logs, &custom), 1.0);
     }
 }

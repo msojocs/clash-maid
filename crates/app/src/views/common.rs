@@ -1,22 +1,26 @@
 //! 几个页面共用的小部件
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cg_core::core::manager::CoreState;
 use cg_core::geo::GeoProgress;
 use cg_core::proxies::DelayState;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::motion::{Presence, Transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{Dialog, DialogEntrance};
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use rust_i18n::t;
 
@@ -184,5 +188,71 @@ pub fn delay_color(state: &DelayState, cx: &App) -> Hsla {
         DelayGrade::Good => theme.success,
         DelayGrade::Fair => theme.warning,
         DelayGrade::Poor | DelayGrade::Bad => theme.danger,
+    }
+}
+
+/// 径向汇聚/发散弹窗动画：出现时四周向中心靠拢，消失时从中心向四周发散
+const RADIAL_EXPAND_X: f32 = 72.;
+const RADIAL_EXPAND_Y: f32 = 28.;
+const DIALOG_PADDING_Y: f32 = 16.;
+const DIALOG_MARGIN_X: f32 = 48.;
+const DIALOG_MIN_WIDTH: f32 = 320.;
+
+static NEXT_RADIAL_DIALOG_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 计算径向动画某帧的对话框宽度与上下内边距（`progress` 为 0 时发散在四周，1 时靠拢到中心）
+fn radial_frame(preferred_width: f32, viewport_width: f32, progress: f32) -> (f32, f32) {
+    let spread = 1.0 - progress.clamp(0.0, 1.0);
+    let max_width = (viewport_width - DIALOG_MARGIN_X).max(DIALOG_MIN_WIDTH);
+    let rest_width = preferred_width.min((max_width - RADIAL_EXPAND_X).max(DIALOG_MIN_WIDTH));
+    (rest_width + RADIAL_EXPAND_X * spread, DIALOG_PADDING_Y + RADIAL_EXPAND_Y * spread)
+}
+
+/// 径向汇聚/发散弹窗动画控制器，供各编辑弹窗复用
+#[derive(Clone)]
+pub struct RadialDialog {
+    motion_id: ElementId,
+    closing: Rc<Cell<bool>>,
+}
+
+impl RadialDialog {
+    pub fn new() -> Self {
+        let id = NEXT_RADIAL_DIALOG_ID.fetch_add(1, Ordering::Relaxed);
+        Self { motion_id: ElementId::NamedInteger("radial-dialog".into(), id), closing: Rc::new(Cell::new(false)) }
+    }
+
+    /// 标记开始关闭并关闭当前弹窗，确保发散退出动画同步触发
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        self.closing.set(true);
+        window.close_dialog(cx);
+    }
+
+    /// 为弹窗应用居中、淡入淡出和对称宽高汇聚/发散过渡
+    pub fn apply(&self, dialog: Dialog, preferred_width: f32, window: &mut Window, cx: &mut App) -> Dialog {
+        let motion = cx.theme().motion_tokens();
+        let easing = motion.easing_enter.clone();
+        let transition = Transition::new(motion.duration_normal).ease(move |delta| easing.sample(delta).clamp(0., 1.));
+        let sample =
+            Presence::new(self.motion_id.clone(), !self.closing.get()).transition(transition).sample(window, cx);
+        let viewport_w: f32 = window.viewport_size().width.into();
+        let (w, py) = radial_frame(preferred_width, viewport_w, sample.progress);
+        let closing = self.closing.clone();
+        dialog.centered().entrance(DialogEntrance::Fade).w(px(w)).py(px(py)).on_close(move |_, _, _| closing.set(true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radial_frame_converges_and_disperses() {
+        let (start_w, start_py) = radial_frame(960.0, 1000.0, 0.0);
+        let (end_w, end_py) = radial_frame(960.0, 1000.0, 1.0);
+        assert!(start_w > end_w);
+        assert!(start_py > end_py);
+        assert!((start_w - end_w - RADIAL_EXPAND_X).abs() < f32::EPSILON);
+        assert!((start_py - end_py - RADIAL_EXPAND_Y).abs() < f32::EPSILON);
+        assert!(start_w <= 1000.0 - DIALOG_MARGIN_X);
     }
 }

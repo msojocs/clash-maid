@@ -17,10 +17,11 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, Wind
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Task, Window, div, px,
+    Styled as _, Task, Window, div,
 };
 use rust_i18n::t;
 
+use super::common::RadialDialog;
 use crate::app::{self, notify};
 
 const DIALOG_WIDTH: f32 = 520.;
@@ -29,16 +30,17 @@ pub fn open(uid: Uid, window: &mut Window, cx: &mut App) {
     let Some(item) = app::core(cx).profiles().get().find(uid.as_str()).cloned() else {
         return;
     };
-    let view = cx.new(|cx| InfoDialog::new(item, window, cx));
+    let radial = RadialDialog::new();
+    let view = cx.new(|cx| InfoDialog::new(item, radial.clone(), window, cx));
     let initial_focus = Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         if initial_focus.replace(false) {
             view.read(cx).name.focus_handle(cx).focus(window, cx);
         }
         let view_ok = view.clone();
-        dialog
+        radial
+            .apply(dialog, DIALOG_WIDTH, window, cx)
             .title(SharedString::from(t!("profiles.info.title")))
-            .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             // 输入框里按回车也是保存，内容不合法或保存失败时不关闭
             .on_ok(move |_, window, cx| {
@@ -187,10 +189,11 @@ struct InfoDialog {
     insecure: bool,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    radial: RadialDialog,
 }
 
 impl InfoDialog {
-    fn new(item: ProfileItem, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(item: ProfileItem, radial: RadialDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let values = Values::of(&item);
         let mut input = |value: String, placeholder: String, min: Option<f64>| {
             cx.new(|cx| {
@@ -220,6 +223,7 @@ impl InfoDialog {
             insecure: values.insecure,
             error: None,
             saving: None,
+            radial,
         }
     }
 
@@ -251,7 +255,7 @@ impl InfoDialog {
             }
         };
         if is_noop(&patch) {
-            window.close_dialog(cx);
+            self.radial.close(window, cx);
             return;
         }
         let task = app::core(cx).profiles().patch_meta(self.item.uid.clone(), patch);
@@ -262,7 +266,7 @@ impl InfoDialog {
                 this.saving = None;
                 cx.notify();
                 match result {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => this.radial.close(window, cx),
                     Err(e) => this.error = Some(format!("{}: {}", notify::error_title(&e), e.detail).into()),
                 }
             });
@@ -369,7 +373,7 @@ impl Render for InfoDialog {
                 Button::new("profile-info-cancel")
                     .cursor_pointer()
                     .label(SharedString::from(t!("common.cancel")))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(cx.listener(|this, _, window, cx| this.radial.close(window, cx))),
             )
             .child(
                 Button::new("profile-info-save")

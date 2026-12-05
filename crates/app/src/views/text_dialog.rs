@@ -18,6 +18,8 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::common::RadialDialog;
+
 const DIALOG_WIDTH: f32 = 720.;
 const EDITOR_HEIGHT: f32 = 360.;
 /// `large` 对话框的宽度；编辑框的高度随窗口变化，标题、说明和按钮大约占这么高
@@ -129,16 +131,17 @@ impl TextDialog {
     pub fn open(self, window: &mut Window, cx: &mut App) {
         let title = self.title.clone();
         let width = if self.large { LARGE_WIDTH } else { DIALOG_WIDTH };
-        let view = cx.new(|cx| DialogView::new(self, window, cx));
+        let radial = RadialDialog::new();
+        let view = cx.new(|cx| DialogView::new(self, radial.clone(), window, cx));
         let initial_focus = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if initial_focus.replace(false) {
                 view.read(cx).editor.focus_handle(cx).focus(window, cx);
             }
             let view_ok = view.clone();
-            dialog
+            radial
+                .apply(dialog, width, window, cx)
                 .title(title.clone())
-                .w(px(width))
                 .overlay_closable(false)
                 // 编辑框之外按回车也是保存，不直接关闭
                 .on_ok(move |_, window, cx| {
@@ -165,10 +168,11 @@ struct DialogView {
     readonly: bool,
     /// 大文件只读，点击“仍要编辑”后解除
     locked: bool,
+    radial: RadialDialog,
 }
 
 impl DialogView {
-    fn new(options: TextDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(options: TextDialog, radial: RadialDialog, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locked = !options.readonly && options.text.len() > READONLY_BYTES;
         let editor = cx.new(|cx| {
             let state =
@@ -192,12 +196,17 @@ impl DialogView {
             large: options.large,
             readonly: options.readonly,
             locked,
+            radial,
         }
+    }
+
+    fn close(&self, window: &mut Window, cx: &mut App) {
+        self.radial.close(window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.readonly {
-            window.close_dialog(cx);
+            self.close(window, cx);
             return;
         }
         if self.saving.is_some() || self.locked {
@@ -209,7 +218,7 @@ impl DialogView {
             if let Some(apply) = apply {
                 apply(text, cx);
             }
-            window.close_dialog(cx);
+            self.close(window, cx);
             return;
         };
         let task = validate(text.clone(), cx);
@@ -224,7 +233,7 @@ impl DialogView {
                         if let Some(apply) = apply {
                             apply(text, cx);
                         }
-                        window.close_dialog(cx);
+                        this.close(window, cx);
                     }
                     Err(e) => this.error = Some(e.detail.into()),
                 }
@@ -312,7 +321,7 @@ impl Render for DialogView {
                         .primary()
                         .cursor_pointer()
                         .label(SharedString::from(t!("common.close")))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                 )
             })
             .when(!self.readonly, |this| {
@@ -320,7 +329,7 @@ impl Render for DialogView {
                     Button::new("cancel")
                         .cursor_pointer()
                         .label(SharedString::from(t!("common.cancel")))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                 )
                 .child(
                     Button::new("save")
