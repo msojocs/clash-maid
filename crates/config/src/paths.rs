@@ -141,6 +141,11 @@ impl AppPaths {
     pub fn backups_dir(&self) -> PathBuf {
         self.data.join("backups")
     }
+
+    /// 应用更新下载目录，存放已下载的安装包与临时分片
+    pub fn updates_dir(&self) -> PathBuf {
+        self.data.join("updates")
+    }
 }
 
 fn portable_data_dir() -> Option<PathBuf> {

@@ -19,7 +19,7 @@ use cg_core::geo::GeoProgress;
 use cg_core::runtime::service::random_port;
 use cg_core::settings::Timing;
 use cg_core::sysproxy::PORT_PLACEHOLDER;
-use cg_core::updater::{self, AppUpdate};
+use cg_core::updater::{self, AppUpdate, AppUpdateProgress};
 use cg_core::{CoreError, CoreTask, ErrorKind};
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
@@ -2115,21 +2115,111 @@ fn about_page(cx: &App) -> SettingPage {
     )
 }
 
-/// 本应用的版本、检查结果和检查更新按钮
+/// 本应用的版本、检查结果、后台下载进度和检查更新按钮
 fn version_item(cx: &App) -> SettingItem {
-    let description = if app::models(cx).app_update.read(cx).checking() {
-        t!("settings.about.update_checking")
-    } else {
-        match current_app_update(cx) {
+    let app_update = app::models(cx).app_update.read(cx);
+    let current = current_app_update(cx);
+    let description = match app_update.progress() {
+        AppUpdateProgress::Checking => t!("settings.about.update_checking"),
+        AppUpdateProgress::Downloading { version, received, total } => {
+            let progress = match total {
+                Some(total) => format!("{} / {}", fmt::bytes(*received), fmt::bytes(*total)),
+                None => fmt::bytes(*received),
+            };
+            t!("settings.about.update_downloading", version = version, progress = progress)
+        }
+        AppUpdateProgress::Verifying { version } => t!("settings.about.update_verifying", version = version),
+        AppUpdateProgress::Idle => match current {
+            Some(u) if u.available() && app_update.downloaded_for(&u.latest).is_some() => {
+                t!("settings.about.update_ready", version = u.latest)
+            }
             Some(u) if u.available() => t!("settings.about.update_available", version = u.latest),
             Some(_) => t!("update.up_to_date"),
             None => t!("settings.about.update_desc"),
-        }
+        },
     };
     let field = SettingField::render(|_, _, cx| {
         let model = app::models(cx).app_update.clone();
-        let checking = model.read(cx).checking();
+        let app_update = model.read(cx);
         let available = current_app_update(cx).filter(|u| u.available()).cloned();
+        let version_label = div().text_sm().text_color(cx.theme().muted_foreground).child(env!("CARGO_PKG_VERSION"));
+
+        match app_update.progress() {
+            AppUpdateProgress::Downloading { received, total, .. } => {
+                let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
+                return h_flex()
+                    .gap_2()
+                    .child(version_label)
+                    .child(spinner().xsmall())
+                    .child(div().w_32().child(Progress::new("app-update-progress").xsmall().value(percent)))
+                    .when_some(available, |this, update| {
+                        this.child(
+                            Button::new("view-app-update-downloading")
+                                .xsmall()
+                                .ghost()
+                                .cursor_pointer()
+                                .label(SharedString::from(t!("settings.about.update_view")))
+                                .on_click(move |_, _, cx| app::update::show(update.clone(), cx)),
+                        )
+                    })
+                    .child(
+                        Button::new("cancel-app-update-download")
+                            .xsmall()
+                            .ghost()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::Close))
+                            .tooltip(SharedString::from(t!("common.cancel")))
+                            .on_click(move |_, _, cx| model.update(cx, |m, cx| m.cancel(cx))),
+                    )
+                    .into_any_element();
+            }
+            AppUpdateProgress::Verifying { .. } => {
+                return h_flex()
+                    .gap_2()
+                    .child(version_label)
+                    .child(spinner().xsmall())
+                    .child(
+                        Button::new("cancel-app-update-verify")
+                            .xsmall()
+                            .ghost()
+                            .cursor_pointer()
+                            .icon(Icon::from(Lucide::Close))
+                            .tooltip(SharedString::from(t!("common.cancel")))
+                            .on_click(move |_, _, cx| model.update(cx, |m, cx| m.cancel(cx))),
+                    )
+                    .into_any_element();
+            }
+            _ => {}
+        }
+
+        let checking = app_update.checking();
+        let ready_version =
+            available.as_ref().filter(|u| app_update.downloaded_for(&u.latest).is_some()).map(|u| u.latest.clone());
+
+        if let (Some(update), Some(version)) = (available.clone(), ready_version) {
+            return h_flex()
+                .gap_2()
+                .child(version_label)
+                .child(
+                    Button::new("view-app-update-ready")
+                        .small()
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("settings.about.update_view")))
+                        .on_click(move |_, _, cx| app::update::show(update.clone(), cx)),
+                )
+                .child(
+                    Button::new("open-app-update-ready")
+                        .small()
+                        .primary()
+                        .cursor_pointer()
+                        .icon(Icon::from(Lucide::Download))
+                        .label(SharedString::from(t!("settings.about.update_open")))
+                        .on_click(move |_, _, cx| app::update::open_downloaded(&version, cx)),
+                )
+                .into_any_element();
+        }
+
         let button = if available.is_some() {
             Button::new("view-app-update")
                 .primary()
@@ -2143,7 +2233,7 @@ fn version_item(cx: &App) -> SettingItem {
         };
         h_flex()
             .gap_3()
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(env!("CARGO_PKG_VERSION")))
+            .child(version_label)
             .child(
                 button
                     .small()
@@ -2155,6 +2245,7 @@ fn version_item(cx: &App) -> SettingItem {
                         None => model.update(cx, |model, cx| model.check(cx)),
                     }),
             )
+            .into_any_element()
     });
     SettingItem::new(t!("settings.about.version").into_owned(), field).description(description.into_owned())
 }

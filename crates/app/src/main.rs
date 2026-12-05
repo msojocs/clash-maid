@@ -130,6 +130,7 @@ fn run(args: Args) -> anyhow::Result<()> {
 /// 安装目录里的内核和服务程序。开发构建另外查找 `cargo xtask fetch-core` 下载到 `<workspace>/target/cores` 的内核
 fn bundled(install: &Install) -> Bundled {
     let mut bundled = Bundled::in_install_dir(&install.dir);
+    bundled.install_kind = install.kind;
     bundled.stage_service = install.kind == InstallKind::AppImage;
     if cfg!(debug_assertions) {
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

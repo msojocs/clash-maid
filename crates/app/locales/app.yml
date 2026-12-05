@@ -2342,12 +2342,24 @@ settings:
     update_available:
       en: "%{version} is available"
       zh-CN: "有新版本 %{version}"
+    update_downloading:
+      en: "Downloading %{version}: %{progress}"
+      zh-CN: "正在下载 %{version}：%{progress}"
+    update_verifying:
+      en: "Verifying %{version}…"
+      zh-CN: "正在校验 %{version}…"
+    update_ready:
+      en: "%{version} is downloaded and ready"
+      zh-CN: "新版本 %{version} 已下载就绪"
     update_check:
       en: Check for updates
       zh-CN: 检查更新
     update_view:
       en: View
       zh-CN: 查看
+    update_open:
+      en: Install
+      zh-CN: 安装
     license:
       en: License
       zh-CN: 许可证
@@ -2566,6 +2578,45 @@ update:
   download:
     en: Go to download
     zh-CN: 前往下载
+  download_in_app:
+    en: Download update
+    zh-CN: 下载更新
+  open_release:
+    en: Release page
+    zh-CN: 发布页
+  background:
+    en: Download in background
+    zh-CN: 后台下载
+  cancel_download:
+    en: Cancel download
+    zh-CN: 取消下载
+  downloading:
+    en: "Downloading %{version}: %{progress}"
+    zh-CN: "正在下载 %{version}：%{progress}"
+  verifying:
+    en: "Verifying %{version}…"
+    zh-CN: "正在校验 %{version}…"
+  downloaded:
+    en: "Clash Maid %{version} has been downloaded"
+    zh-CN: "新版本 Clash Maid %{version} 已下载完成"
+  ready_file:
+    en: "Downloaded: %{file}"
+    zh-CN: "已下载安装包：%{file}"
+  open_installer:
+    en: Open installer
+    zh-CN: 打开安装包
+  reveal_file:
+    en: Show in folder
+    zh-CN: 打开所在文件夹
+  install_later:
+    en: Install later
+    zh-CN: 稍后安装
+  ready_notification_title:
+    en: "Clash Maid %{version} is ready"
+    zh-CN: "Clash Maid %{version} 已下载完成"
+  ready_notification_body:
+    en: Open the window to install the new version
+    zh-CN: 打开窗口以安装新版本
   up_to_date:
     en: Already the latest version
     zh-CN: 已是最新版本

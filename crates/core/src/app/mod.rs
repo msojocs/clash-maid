@@ -50,7 +50,7 @@ use crate::streams::StreamHub;
 use crate::sysproxy::{SysProxyDeps, SysProxyService};
 use crate::task::CoreTask;
 use crate::unlock::{UnlockDeps, UnlockResult, UnlockService, UnlockTester};
-use crate::updater::{AppUpdate, AppUpdater, UpdateCheckJob, UpdaterDeps};
+use crate::updater::{AppUpdate, AppUpdateProgress, AppUpdater, DownloadedUpdate, UpdateCheckJob, UpdaterDeps};
 
 /// 退出时写入选择、停止内核最多等待的时间
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -66,6 +66,8 @@ pub const APP_UPDATE_JOB: &str = "app-update-check";
 /// 随应用安装的文件
 #[derive(Clone, Debug, Default)]
 pub struct Bundled {
+    /// 安装方式（用于应用更新匹配对应的安装包）
+    pub install_kind: cg_platform::install::InstallKind,
     /// 内置内核所在的目录
     pub core_dirs: Vec<PathBuf>,
     /// 服务程序，用于在应用里安装服务
@@ -78,6 +80,7 @@ impl Bundled {
     /// 标准安装布局：`<install>/cores/` 和同目录的服务程序（docs/07-platform.md §10.3）。geo 数据不随程序安装
     pub fn in_install_dir(install: &Path) -> Self {
         Self {
+            install_kind: cg_platform::install::InstallKind::Unknown,
             core_dirs: vec![install.join("cores")],
             service: Some(install.join(cg_service_ipc::PROGRAM)),
             stage_service: false,
@@ -304,6 +307,9 @@ impl AppCore {
             IconCache::new(IconDeps { dir: paths.icons_dir(), core: core.subscribe(), config: runtime.subscribe() });
         let geo = Arc::new(GeoData::new(paths.mihomo_home()));
         let updater = Arc::new(AppUpdater::new(UpdaterDeps {
+            updates_dir: paths.updates_dir(),
+            install_kind: bundled.install_kind,
+            is_portable: paths.is_portable(),
             settings: stores.settings.clone(),
             state: stores.state.clone(),
             events: events.clone(),
@@ -487,6 +493,16 @@ impl AppCore {
     pub fn check_app_update(&self) -> CoreTask<AppUpdate> {
         let updater = self.inner.updater.clone();
         CoreTask::spawn(&self.inner.rt, async move { updater.check().await })
+    }
+
+    /// 后台下载新版本安装包并校验 SHA-256。drop 返回的任务会取消下载
+    pub fn download_app_update(&self, update: AppUpdate) -> CoreTask<DownloadedUpdate> {
+        let updater = self.inner.updater.clone();
+        CoreTask::spawn_cancellable(&self.inner.rt, move |token| async move { updater.download(&update, &token).await })
+    }
+
+    pub fn app_update_progress(&self) -> watch::Receiver<AppUpdateProgress> {
+        self.inner.updater.subscribe()
     }
 
     /// 定时检查不再提示这个版本，更新的版本照常提示

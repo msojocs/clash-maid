@@ -35,9 +35,7 @@ impl Backend {
         })));
 
         let builder = TrayIconBuilder::new().with_id(cg_platform::APP_ID);
-        let icon = tray_icon(update.icon)?;
-        let builder =
-            if icon::is_template(update.icon) { builder.with_icon_templated(icon) } else { builder.with_icon(icon) };
+        let builder = with_tray_icon(builder, update.icon, tray_icon(update.icon)?);
         let tray = builder
             .with_tooltip(&tooltip)
             .with_menu(Box::new(build_menu(&update)?))
@@ -50,12 +48,7 @@ impl Backend {
         if update.icon != self.icon {
             match tray_icon(update.icon) {
                 Ok(icon) => {
-                    let result = if icon::is_template(update.icon) {
-                        self.tray.set_icon_templated(Some(icon))
-                    } else {
-                        self.tray.set_icon(Some(icon))
-                    };
-                    if let Err(e) = result {
+                    if let Err(e) = set_tray_icon(&self.tray, update.icon, icon) {
                         tracing::warn!("failed to set the tray icon: {e}");
                     }
                 }
@@ -86,6 +79,26 @@ impl Backend {
 
 fn tray_icon(kind: TrayIconKind) -> anyhow::Result<Icon> {
     Ok(Icon::from_rgba_with_scale(icon::rgba(kind, ICON_SIZE), ICON_SIZE, ICON_SIZE, ICON_SCALE)?)
+}
+
+#[cfg(target_os = "macos")]
+fn with_tray_icon(builder: TrayIconBuilder, kind: TrayIconKind, icon: Icon) -> TrayIconBuilder {
+    if icon::is_template(kind) { builder.with_icon_templated(icon) } else { builder.with_icon(icon) }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_tray_icon(builder: TrayIconBuilder, _kind: TrayIconKind, icon: Icon) -> TrayIconBuilder {
+    builder.with_icon(icon)
+}
+
+#[cfg(target_os = "macos")]
+fn set_tray_icon(tray: &TrayIcon, kind: TrayIconKind, icon: Icon) -> tray_icon::Result<()> {
+    if icon::is_template(kind) { tray.set_icon_templated(Some(icon)) } else { tray.set_icon(Some(icon)) }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_tray_icon(tray: &TrayIcon, _kind: TrayIconKind, icon: Icon) -> tray_icon::Result<()> {
+    tray.set_icon(Some(icon))
 }
 
 fn menu_id(generation: u64, index: usize) -> String {

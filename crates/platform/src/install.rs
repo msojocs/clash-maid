@@ -7,7 +7,7 @@ use std::{env, fs, io};
 /// 打包时写进安装目录的标记文件，内容是 [`InstallKind::as_str`]
 pub const INSTALL_KIND_FILE: &str = "install-kind";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InstallKind {
     Nsis,
     Portable,
@@ -20,6 +20,7 @@ pub enum InstallKind {
     /// macOS `.dmg` 里的 `.app` 应用包
     Dmg,
     /// 没有标记：开发构建或者手工复制
+    #[default]
     Unknown,
 }
 

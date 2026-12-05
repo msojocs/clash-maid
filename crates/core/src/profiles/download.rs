@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::error::Error as _;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
+use std::path::Path;
 use std::time::Duration;
 
 use cg_config::profile::SubscriptionUsage;
@@ -11,6 +12,8 @@ use cg_config::subscription::{self, MAX_BODY_BYTES};
 use parking_lot::Mutex;
 use reqwest::header::{CONTENT_DISPOSITION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_yaml_ng::{Mapping, Value};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt as _;
 
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::runtime::RuntimeConfig;
@@ -167,6 +170,34 @@ impl Downloader {
         Ok((body, strategy))
     }
 
+    /// 流式下载到指定文件并同步计算 SHA-256，返回 `(写入字节数, 小写 hex SHA-256, 成功的策略)`。
+    /// 正文超过 `limit` 字节时失败；重试下一种策略时会截断并重写目标文件。
+    pub async fn download_to_file(
+        &self,
+        req: &Request<'_>,
+        dest: &Path,
+        limit: u64,
+        progress: Progress<'_>,
+    ) -> Result<(u64, String, Strategy)> {
+        let masked = subscription::mask_url(req.url);
+        let mut errors = Vec::new();
+        for strategy in self.order(req) {
+            match self.fetch_to_file(strategy, req, dest, limit, progress).await {
+                Ok((bytes, sha256)) => {
+                    self.last_success.lock().insert(req.url.to_owned(), strategy);
+                    tracing::info!(url = %masked, %strategy, bytes, "file downloaded to disk");
+                    return Ok((bytes, sha256, strategy));
+                }
+                Err(Failure::Fatal(e)) => return Err(e),
+                Err(Failure::Retry(e)) => {
+                    tracing::warn!(url = %masked, %strategy, "download failed: {e}");
+                    errors.push(format!("{strategy}: {e}"));
+                }
+            }
+        }
+        Err(CoreError::new(ErrorKind::Download, errors.join("; ")))
+    }
+
     /// 按策略依次尝试，返回响应头、正文和成功的策略
     async fn get(
         &self,
@@ -292,6 +323,69 @@ impl Downloader {
             progress(body.len() as u64, total);
         }
         Ok((headers, body))
+    }
+
+    async fn fetch_to_file(
+        &self,
+        strategy: Strategy,
+        req: &Request<'_>,
+        dest: &Path,
+        limit: u64,
+        progress: Progress<'_>,
+    ) -> Result<(u64, String), Failure> {
+        let client = self.client(strategy, req).map_err(Failure::Fatal)?;
+        let user_agent = match req.user_agent.map(str::trim).filter(|ua| !ua.is_empty()) {
+            Some(ua) => ua.to_owned(),
+            None => subscription::default_user_agent(),
+        };
+        let user_agent = HeaderValue::from_str(&user_agent).map_err(|_| {
+            Failure::Fatal(CoreError::new(ErrorKind::Download, "the User-Agent contains invalid characters"))
+        })?;
+        let retry = |e: reqwest::Error| {
+            if e.is_timeout() {
+                Failure::Retry(format!("timed out after {} s", req.timeout.as_secs()))
+            } else {
+                Failure::Retry(describe(e))
+            }
+        };
+        let mut response =
+            client.get(req.url).header(USER_AGENT, user_agent).timeout(req.timeout).send().await.map_err(retry)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Failure::Retry(format!("HTTP {status}")));
+        }
+        let too_large = || {
+            Failure::Fatal(CoreError::new(
+                ErrorKind::Download,
+                format!("the response is larger than {} MiB", limit >> 20),
+            ))
+        };
+        let total = response.content_length();
+        if total.is_some_and(|len| len > limit) {
+            return Err(too_large());
+        }
+        let mut file = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| Failure::Fatal(CoreError::from(e).context(format!("creating {}", dest.display()))))?;
+        let mut hasher = Sha256::new();
+        let mut written: u64 = 0;
+        progress(0, total);
+        while let Some(chunk) = response.chunk().await.map_err(retry)? {
+            let next = written.saturating_add(chunk.len() as u64);
+            if next > limit {
+                return Err(too_large());
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| Failure::Fatal(CoreError::from(e).context(format!("writing {}", dest.display()))))?;
+            hasher.update(&chunk);
+            written = next;
+            progress(written, total);
+        }
+        file.flush()
+            .await
+            .map_err(|e| Failure::Fatal(CoreError::from(e).context(format!("flushing {}", dest.display()))))?;
+        Ok((written, hex::encode(hasher.finalize())))
     }
 }
 

@@ -1,17 +1,18 @@
-//! 应用更新检查的界面（docs/07-platform.md §9）：发现新版本时弹出对话框，给出更新说明和发布页链接。
-//! 放在全局：定时检查的结果要等窗口打开后再显示
+//! 应用更新检查与软件内后台下载的界面（docs/07-platform.md §9）：
+//! 放在全局：定时检查结果等窗口打开后再显示；后台下载在关闭对话框或主窗口后继续进行。
 
 use std::cell::Cell;
 use std::sync::Arc;
 
 use cg_core::AppCore;
 use cg_core::core::manager::ServiceHealth;
-use cg_core::updater::AppUpdate;
+use cg_core::updater::{AppUpdate, AppUpdateProgress, DownloadedUpdate};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, ImageCacheError, ImageSource, InteractiveElement as _,
@@ -28,21 +29,57 @@ const NOTES_HEIGHT: f32 = 320.;
 
 pub struct AppUpdateModel {
     core: AppCore,
-    /// 正在手动检查
-    checking: Option<Task<()>>,
+    progress: AppUpdateProgress,
+    /// 正在检查或后台下载。drop 会取消下载
+    task: Option<Task<()>>,
     /// 最近一次检查的结果
     latest: Option<AppUpdate>,
+    /// 已经下载并校验通过的安装包
+    downloaded: Option<DownloadedUpdate>,
     /// 定时检查发现新版本时没有窗口，等窗口打开后显示
     pending: Option<AppUpdate>,
 }
 
 impl AppUpdateModel {
     pub fn new(core: &AppCore, cx: &mut App) -> Entity<Self> {
-        cx.new(|_| Self { core: core.clone(), checking: None, latest: None, pending: None })
+        let mut rx = core.app_update_progress();
+        let progress = rx.borrow_and_update().clone();
+        let entity = cx.new(|_| Self {
+            core: core.clone(),
+            progress,
+            task: None,
+            latest: None,
+            downloaded: None,
+            pending: None,
+        });
+        let weak = entity.downgrade();
+        cx.spawn(async move |cx| {
+            while rx.changed().await.is_ok() {
+                let progress = rx.borrow_and_update().clone();
+                let updated = weak.update(cx, |this, cx| {
+                    this.progress = progress;
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        entity
+    }
+
+    pub fn progress(&self) -> &AppUpdateProgress {
+        &self.progress
     }
 
     pub fn checking(&self) -> bool {
-        self.checking.is_some()
+        matches!(self.progress, AppUpdateProgress::Checking)
+    }
+
+    /// 取消之后后台还要一会儿才停下，以进度为准
+    pub fn busy(&self) -> bool {
+        self.task.is_some() || self.progress != AppUpdateProgress::Idle
     }
 
     /// 最近一次检查的结果，只在渠道与检查时相同时有效
@@ -50,16 +87,21 @@ impl AppUpdateModel {
         self.latest.as_ref()
     }
 
+    /// 指定版本是否已经在软件内下载完成
+    pub fn downloaded_for(&self, version: &str) -> Option<&DownloadedUpdate> {
+        self.downloaded.as_ref().filter(|d| d.version == version)
+    }
+
     /// 手动检查：有新版本时总是显示，即使用户跳过过它
     pub fn check(&mut self, cx: &mut Context<Self>) {
-        if self.checking.is_some() {
+        if self.busy() {
             return;
         }
         let task = self.core.check_app_update();
-        self.checking = Some(cx.spawn(async move |this, cx| {
+        self.task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.checking = None;
+                this.task = None;
                 match result {
                     Ok(update) => {
                         if update.available() {
@@ -75,6 +117,65 @@ impl AppUpdateModel {
             });
         }));
         cx.notify();
+    }
+
+    /// 在软件内后台下载安装包；关闭对话框或主窗口不会中断下载
+    pub fn download(&mut self, update: AppUpdate, cx: &mut Context<Self>) {
+        if self.busy() || update.artifact.is_none() {
+            return;
+        }
+        let task = self.core.download_app_update(update.clone());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                match result {
+                    Ok(done) => {
+                        let version = done.version.clone();
+                        this.downloaded = Some(done);
+                        if window::is_active(cx) {
+                            notify::success(t!("update.downloaded", version = version), cx);
+                        } else {
+                            Alert::new("app-update-ready", Level::Info, t!("update.ready_notification_body"))
+                                .title(t!("update.ready_notification_title", version = version))
+                                .show(cx);
+                        }
+                    }
+                    Err(e) if e.is_cancelled() => {}
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 取消正在进行的后台下载
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.progress, AppUpdateProgress::Downloading { .. } | AppUpdateProgress::Verifying { .. }) {
+            tracing::info!("cancelling the app update download");
+            self.task = None;
+            cx.notify();
+        }
+    }
+
+    /// 获取指定版本已下载安装包的本地路径
+    pub fn downloaded_path(&self, version: &str) -> Option<std::path::PathBuf> {
+        self.downloaded_for(version).map(|d| d.path.clone())
+    }
+}
+
+/// 用系统默认方式打开已下载的安装包
+pub fn open_downloaded(version: &str, cx: &mut App) {
+    if let Some(path) = models(cx).app_update.read(cx).downloaded_path(version) {
+        cx.open_with_system(&path);
+    }
+}
+
+/// 在文件管理器中定位已下载的安装包
+pub fn reveal_downloaded(version: &str, cx: &mut App) {
+    if let Some(path) = models(cx).app_update.read(cx).downloaded_path(version) {
+        cx.reveal_path(&path);
     }
 }
 
@@ -114,13 +215,17 @@ pub fn show(update: AppUpdate, cx: &mut App) {
         let Some(handle) = window::handle(cx) else { return };
         let _ = handle.update(cx, move |_, window, cx| {
             let title = SharedString::from(t!("update.title", version = update.latest));
-            let view = cx.new(|cx| UpdateDialog { update, download: cx.focus_handle() });
+            let view = cx.new(|cx| {
+                let model = models(cx).app_update.clone();
+                cx.observe(&model, |_, _, cx| cx.notify()).detach();
+                UpdateDialog { update, primary: cx.focus_handle() }
+            });
             let initial_focus = Cell::new(true);
             window.open_dialog(cx, move |dialog, window, cx| {
-                // 默认聚焦“前往下载”，回车不会误点“跳过此版本”
+                // 默认聚焦主操作按钮，回车不会误点“跳过此版本”
                 if initial_focus.replace(false) {
-                    let download = view.read(cx).download.clone();
-                    download.focus(window, cx);
+                    let primary = view.read(cx).primary.clone();
+                    primary.focus(window, cx);
                 }
                 dialog.title(title.clone()).w(px(DIALOG_WIDTH)).overlay_closable(false).child(view.clone())
             });
@@ -130,11 +235,31 @@ pub fn show(update: AppUpdate, cx: &mut App) {
 
 struct UpdateDialog {
     update: AppUpdate,
-    download: FocusHandle,
+    primary: FocusHandle,
 }
 
 impl UpdateDialog {
-    fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_download(&mut self, cx: &mut Context<Self>) {
+        let update = self.update.clone();
+        models(cx).app_update.clone().update(cx, |model, cx| model.download(update, cx));
+    }
+
+    fn cancel_download(&mut self, cx: &mut Context<Self>) {
+        models(cx).app_update.clone().update(cx, |model, cx| model.cancel(cx));
+    }
+
+    fn open_installer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let version = self.update.latest.clone();
+        open_downloaded(&version, cx);
+        window.close_dialog(cx);
+    }
+
+    fn reveal_installer(&mut self, cx: &mut Context<Self>) {
+        let version = self.update.latest.clone();
+        reveal_downloaded(&version, cx);
+    }
+
+    fn open_release_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.open_url(&self.update.page);
         window.close_dialog(cx);
     }
@@ -176,6 +301,15 @@ impl Render for UpdateDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let update = &self.update;
+        let model = models(cx).app_update.read(cx);
+        let progress = model.progress().clone();
+        let downloaded = model.downloaded_for(&update.latest).cloned();
+        let is_downloading = matches!(
+            &progress,
+            AppUpdateProgress::Downloading { version, .. } | AppUpdateProgress::Verifying { version }
+                if version == &update.latest
+        );
+
         let mut versions = t!("update.versions", current = update.current, latest = update.latest).into_owned();
         if let Some(date) = update.pub_date {
             versions.push_str(" · ");
@@ -199,29 +333,153 @@ impl Render for UpdateDialog {
                 .child(notes_view(&update.notes))
                 .into_any_element()
         };
-        let footer = DialogFooter::new()
-            .child(
-                Button::new("skip-app-update")
-                    .ghost()
-                    .cursor_pointer()
-                    .label(SharedString::from(t!("update.skip")))
-                    .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("remind-app-update")
-                    .cursor_pointer()
-                    .label(SharedString::from(t!("update.later")))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                Button::new("download-app-update")
-                    .primary()
-                    .cursor_pointer()
-                    .track_focus(&self.download)
-                    .label(SharedString::from(t!("update.download")))
-                    .on_click(cx.listener(|this, _, window, cx| this.download(window, cx))),
-            );
+
+        let status_bar = match &progress {
+            AppUpdateProgress::Downloading { version, received, total } if version == &update.latest => {
+                let bytes = match total {
+                    Some(total) => format!("{} / {}", fmt::bytes(*received), fmt::bytes(*total)),
+                    None => fmt::bytes(*received),
+                };
+                let percent = total.filter(|t| *t > 0).map_or(0.0, |t| *received as f32 / t as f32 * 100.0);
+                let label = t!("update.downloading", version = version, progress = bytes);
+                Some(
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(SharedString::from(label))
+                                .when(total.is_some_and(|t| t > 0), |this| {
+                                    this.child(SharedString::from(format!("{:.0}%", percent.min(100.0))))
+                                }),
+                        )
+                        .child(Progress::new("app-update-dialog-progress").xsmall().value(percent))
+                        .into_any_element(),
+                )
+            }
+            AppUpdateProgress::Verifying { version } if version == &update.latest => Some(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(SharedString::from(t!("update.verifying", version = version))),
+                    )
+                    .child(Progress::new("app-update-dialog-progress").xsmall().value(100.0))
+                    .into_any_element(),
+            ),
+            _ => downloaded.as_ref().map(|done| {
+                let file = done.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                div()
+                    .text_sm()
+                    .text_color(theme.success)
+                    .child(SharedString::from(t!("update.ready_file", file = file)))
+                    .into_any_element()
+            }),
+        };
+
+        let footer = if is_downloading {
+            DialogFooter::new()
+                .child(
+                    Button::new("cancel-app-update")
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.cancel_download")))
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_download(cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("background-app-update")
+                        .primary()
+                        .cursor_pointer()
+                        .track_focus(&self.primary)
+                        .label(SharedString::from(t!("update.background")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+        } else if downloaded.is_some() {
+            DialogFooter::new()
+                .child(
+                    Button::new("reveal-app-update")
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.reveal_file")))
+                        .on_click(cx.listener(|this, _, _, cx| this.reveal_installer(cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("install-later-app-update")
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.install_later")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new("open-app-update")
+                        .primary()
+                        .cursor_pointer()
+                        .track_focus(&self.primary)
+                        .label(SharedString::from(t!("update.open_installer")))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_installer(window, cx))),
+                )
+        } else if update.artifact.is_some() {
+            DialogFooter::new()
+                .child(
+                    Button::new("skip-app-update")
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.skip")))
+                        .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
+                )
+                .child(
+                    Button::new("release-page-app-update")
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.open_release")))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_release_page(window, cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("remind-app-update")
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.later")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new("download-app-update")
+                        .primary()
+                        .cursor_pointer()
+                        .track_focus(&self.primary)
+                        .label(SharedString::from(t!("update.download_in_app")))
+                        .on_click(cx.listener(|this, _, _, cx| this.start_download(cx))),
+                )
+        } else {
+            DialogFooter::new()
+                .child(
+                    Button::new("skip-app-update")
+                        .ghost()
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.skip")))
+                        .on_click(cx.listener(|this, _, window, cx| this.skip(window, cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("remind-app-update")
+                        .cursor_pointer()
+                        .label(SharedString::from(t!("update.later")))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new("download-app-update")
+                        .primary()
+                        .cursor_pointer()
+                        .track_focus(&self.primary)
+                        .label(SharedString::from(t!("update.download")))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_release_page(window, cx))),
+                )
+        };
+
         v_flex()
             .gap_3()
             .child(div().text_sm().text_color(theme.muted_foreground).child(SharedString::from(versions)))
@@ -229,6 +487,7 @@ impl Render for UpdateDialog {
             .when(update.service_protocol_changed() && service_installed(cx), |this| {
                 this.child(div().text_sm().text_color(theme.warning).child(SharedString::from(t!("update.service"))))
             })
+            .when_some(status_bar, |this, bar| this.child(bar))
             .child(footer)
     }
 }

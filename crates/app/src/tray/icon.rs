@@ -26,9 +26,9 @@ fn macos_color(kind: TrayIconKind) -> [u8; 3] {
 }
 
 /// macOS 菜单栏是否按模板图标绘制（随系统浅/深色菜单栏自动反色）
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub fn is_template(kind: TrayIconKind) -> bool {
-    cfg!(target_os = "macos") && matches!(kind, TrayIconKind::Idle)
+    matches!(kind, TrayIconKind::Idle)
 }
 
 /// `size × size` 的 RGBA（非预乘）
