@@ -7,8 +7,8 @@ use cg_config::settings::{CloseBehavior, Page};
 use cg_config::state::WindowState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, Window, WindowBounds, WindowDecorations, WindowOptions,
-    point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Entity, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, point, px, size,
 };
 
 use super::AppGlobal;
@@ -173,6 +173,7 @@ fn open(cx: &mut App) {
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(cg_platform::APP_ID.to_owned()),
         icon: window_icon(),
+        titlebar: Some(TitlebarOptions { title: Some(cg_platform::APP_NAME.into()), ..TitleBar::title_bar_options() }),
         ..TitleBar::window_options()
     };
     let page = initial_page(cx);
@@ -193,6 +194,27 @@ fn open(cx: &mut App) {
 /// Linux 上客户端绘制的关闭按钮不经过 `on_window_should_close`
 pub fn on_close_button(window: &mut Window, cx: &mut App) {
     should_close(window, cx);
+}
+
+#[cfg(target_os = "macos")]
+pub fn minimize(cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |_, window, _| window.minimize_window());
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn zoom(cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |_, window, _| window.zoom_window());
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn toggle_fullscreen(cx: &mut App) {
+    if let Some(handle) = handle(cx) {
+        let _ = handle.update(cx, |_, window, _| window.toggle_fullscreen());
+    }
 }
 
 pub fn watch_closed(cx: &mut App) {

@@ -117,6 +117,8 @@ pub fn init(startup: Startup, cx: &mut App) {
     effects::init(cx);
     hotkeys::init(cx);
     bind_keys(cx);
+    #[cfg(target_os = "macos")]
+    init_macos_menus(cx);
     tray_ctl::init(cx);
     window::watch_closed(cx);
     watch_events(core.events(), cx);
@@ -171,7 +173,25 @@ pub fn init(startup: Startup, cx: &mut App) {
 
 gpui_kit::actions!(
     clash_maid,
-    [GoHome, GoProxies, GoProfiles, GoConnections, GoRules, GoLogs, GoTests, GoSettings, Refresh, Quit, CloseWindow]
+    [
+        GoHome,
+        GoProxies,
+        GoProfiles,
+        GoConnections,
+        GoRules,
+        GoLogs,
+        GoTests,
+        GoSettings,
+        Refresh,
+        Quit,
+        CloseWindow,
+        MinimizeWindow,
+        ZoomWindow,
+        ToggleFullScreen,
+        HideApp,
+        HideOthers,
+        ShowAll,
+    ]
 );
 
 fn bind_keys(cx: &mut App) {
@@ -189,6 +209,24 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-w", CloseWindow, None),
     ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-1", GoHome, None),
+        KeyBinding::new("cmd-2", GoProxies, None),
+        KeyBinding::new("cmd-3", GoProfiles, None),
+        KeyBinding::new("cmd-4", GoConnections, None),
+        KeyBinding::new("cmd-5", GoRules, None),
+        KeyBinding::new("cmd-6", GoLogs, None),
+        KeyBinding::new("cmd-7", GoTests, None),
+        KeyBinding::new("cmd-8", GoSettings, None),
+        KeyBinding::new("cmd-,", GoSettings, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", MinimizeWindow, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-h", HideApp, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
+    ]);
     cx.on_action(|_: &GoHome, cx| run(Command::Go(Page::Home), cx));
     cx.on_action(|_: &GoProxies, cx| run(Command::Go(Page::Proxies), cx));
     cx.on_action(|_: &GoProfiles, cx| run(Command::Go(Page::Profiles), cx));
@@ -200,6 +238,45 @@ fn bind_keys(cx: &mut App) {
     cx.on_action(|_: &Refresh, cx| core(cx).proxies().refresh().detach());
     cx.on_action(|_: &Quit, cx| run(Command::Quit, cx));
     cx.on_action(|_: &CloseWindow, cx| run(Command::CloseMainWindow, cx));
+    #[cfg(target_os = "macos")]
+    {
+        cx.on_action(|_: &MinimizeWindow, cx| window::minimize(cx));
+        cx.on_action(|_: &ZoomWindow, cx| window::zoom(cx));
+        cx.on_action(|_: &ToggleFullScreen, cx| window::toggle_fullscreen(cx));
+        cx.on_action(|_: &HideApp, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    }
+}
+
+/// 注册 macOS 原生应用菜单与 Window 菜单。
+/// 没有 `NSApp.mainMenu` 时，全屏下鼠标移至屏幕顶部无法滑出系统菜单栏与窗口控制顶栏。
+#[cfg(target_os = "macos")]
+fn init_macos_menus(cx: &mut App) {
+    use gpui_kit::{Menu, MenuItem, SystemMenuType};
+
+    cx.set_menus([
+        Menu::new(cg_platform::APP_NAME).items([
+            MenuItem::action(t!("nav.settings").into_owned(), GoSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(format!("Hide {}", cg_platform::APP_NAME), HideApp),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action(t!("tray.quit").into_owned(), Quit),
+        ]),
+        // gpui-pre-macos 识别名称为 "Window" 的菜单并调用 `setWindowsMenu:`
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", MinimizeWindow),
+            MenuItem::action("Zoom", ZoomWindow),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+            MenuItem::separator(),
+            MenuItem::action("Close", CloseWindow),
+        ]),
+    ]);
 }
 
 /// 执行一个应用级命令。快捷键等回调里窗口正被借用，所以推迟到当前更新结束
