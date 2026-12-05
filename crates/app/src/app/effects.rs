@@ -111,7 +111,12 @@ pub fn apply_theme(cx: &mut App) {
     let installed = theme::installed_fonts(cx);
     let registry = ThemeRegistry::global(cx);
     let config = |name: Option<&str>, mode| {
-        Rc::new(theme::customize(&theme::selected(registry, name, mode), &overrides, installed))
+        let base = theme::selected(registry, name, mode);
+        let mut overrides = overrides.clone();
+        if overrides.accent.is_none() && theme::is_default_theme(registry, &base, mode) {
+            overrides.accent = Some(theme::default_accent());
+        }
+        Rc::new(theme::customize(&base, &overrides, installed))
     };
     let light = config(general.light_theme.as_deref(), ThemeMode::Light);
     let dark = config(general.dark_theme.as_deref(), ThemeMode::Dark);

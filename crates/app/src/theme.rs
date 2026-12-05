@@ -24,11 +24,23 @@ pub fn choices(registry: &ThemeRegistry, mode: ThemeMode) -> Vec<Rc<ThemeConfig>
     registry.sorted_themes().into_iter().filter(|t| t.mode == mode).cloned().collect()
 }
 
+/// 应用默认主题色：与程序图标的粉色（`cg_platform::icon::APP_COLOR`）一致
+pub fn default_accent() -> Hsla {
+    let [r, g, b] = cg_platform::icon::APP_COLOR;
+    Rgba { r: f32::from(r) / 255., g: f32::from(g) / 255., b: f32::from(b) / 255., a: 1. }.into()
+}
+
 /// 设置里选的主题，找不到或深浅不符时用内置的
 pub fn selected(registry: &ThemeRegistry, name: Option<&str>, mode: ThemeMode) -> Rc<ThemeConfig> {
     let found = name.and_then(|name| registry.themes().get(name)).filter(|t| t.mode == mode);
     let default = if mode.is_dark() { registry.default_dark_theme() } else { registry.default_light_theme() };
     found.unwrap_or(default).clone()
+}
+
+/// 该主题是否是 GPUI Kit 内置默认主题
+pub fn is_default_theme(registry: &ThemeRegistry, config: &ThemeConfig, mode: ThemeMode) -> bool {
+    let default = if mode.is_dark() { registry.default_dark_theme() } else { registry.default_light_theme() };
+    config.name == default.name
 }
 
 /// 设置里叠加在主题上的部分
@@ -121,15 +133,12 @@ fn set_accent(config: &mut ThemeConfig, accent: Hsla) {
     }
 }
 
-fn text_on(background: Hsla) -> &'static str {
-    let ratio = |text: &str| try_parse_color(text).map(|t| contrast(background, t)).unwrap_or_default();
-    if ratio(LIGHT_TEXT) >= ratio(DARK_TEXT) { LIGHT_TEXT } else { DARK_TEXT }
-}
+/// 感知明度阈值：高于该值的浅色背景用深色文字，其余（含粉色、天蓝、橙色、翠绿等高饱和主色）统一用纯白文字。
+/// 相比单纯按 WCAG 2.x 对比度二选一（阈值仅 ~0.179），更符合现代 UI 的视觉可读性。
+const DARK_TEXT_LUMINANCE_THRESHOLD: f32 = 0.45;
 
-/// WCAG 的对比度
-fn contrast(a: Hsla, b: Hsla) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+fn text_on(background: Hsla) -> &'static str {
+    if luminance(background) > DARK_TEXT_LUMINANCE_THRESHOLD { DARK_TEXT } else { LIGHT_TEXT }
 }
 
 fn luminance(color: Hsla) -> f32 {
@@ -149,6 +158,11 @@ mod tests {
     }
 
     #[test]
+    fn default_accent_matches_app_icon() {
+        assert_eq!(accent_text(default_accent()), "#EC4899");
+    }
+
+    #[test]
     fn parses_accents() {
         assert_eq!(parse_accent(Some(" #2563eb ")), Some(color("#2563EB")));
         // 不要透明度
@@ -159,10 +173,12 @@ mod tests {
 
     #[test]
     fn picks_readable_text() {
-        assert_eq!(text_on(color("#2563EB")), LIGHT_TEXT);
-        assert_eq!(text_on(color("#171717")), LIGHT_TEXT);
-        assert_eq!(text_on(color("#FACC15")), DARK_TEXT);
-        assert_eq!(text_on(color("#FAFAFA")), DARK_TEXT);
+        for hex in ["#EC4899", "#2563EB", "#0EA5E9", "#F97316", "#059669", "#171717"] {
+            assert_eq!(text_on(color(hex)), LIGHT_TEXT, "{hex}");
+        }
+        for hex in ["#FACC15", "#FBCFE8", "#FAFAFA"] {
+            assert_eq!(text_on(color(hex)), DARK_TEXT, "{hex}");
+        }
     }
 
     #[test]

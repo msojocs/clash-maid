@@ -205,10 +205,11 @@ impl MainView {
             SidebarMenuItem::new(page_title(page))
                 .icon(Icon::from(page_icon(page)))
                 .active(self.page == page)
+                .min_h_9()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
         });
-        Sidebar::new("nav").collapsed(collapsed).child(SidebarMenu::new().children(items)).footer(
+        Sidebar::new("nav").collapsed(collapsed).child(SidebarMenu::new().gap_3().children(items)).footer(
             v_flex().w_full().gap_2().when(!collapsed, |this| this.child(self.render_status(cx))).child(
                 SidebarToggleButton::new().collapsed(collapsed).on_click(move |_, _, cx| {
                     models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {

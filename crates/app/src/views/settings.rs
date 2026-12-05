@@ -1891,16 +1891,15 @@ fn accent_field(state: &Entity<ColorPickerState>) -> SettingField<SharedString> 
 
 fn featured_accents() -> Vec<Hsla> {
     use gpui_kit::component::{
-        amber_500, blue_600, cyan_600, emerald_600, indigo_600, orange_500, pink_600, rose_600, sky_500, teal_600,
-        violet_600,
+        amber_500, blue_600, cyan_600, emerald_600, indigo_600, orange_500, rose_600, sky_500, teal_600, violet_600,
     };
     vec![
+        theme::default_accent(),
+        rose_600(),
         blue_600(),
         sky_500(),
         indigo_600(),
         violet_600(),
-        pink_600(),
-        rose_600(),
         orange_500(),
         amber_500(),
         emerald_600(),
