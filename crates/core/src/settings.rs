@@ -347,7 +347,7 @@ mod tests {
         std::mem::take(&mut *recorder.calls.lock())
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn debounced_changes_share_one_batch() {
         let (_tmp, service, recorder, _) = setup();
         let started = Instant::now();
