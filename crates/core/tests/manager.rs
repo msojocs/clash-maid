@@ -88,7 +88,7 @@ async fn lifecycle_with_real_core() {
     paths.ensure().unwrap();
     let bundled = tmp.path().join("install");
     std::fs::create_dir_all(&bundled).unwrap();
-    std::os::unix::fs::symlink(binary, bundled.join("mihomo")).unwrap();
+    std::os::unix::fs::symlink(binary, bundled.join("maid-mihomo")).unwrap();
 
     let (settings, _) = ConfigStore::<AppSettings>::load(paths.settings_file());
     let settings = Arc::new(settings);
