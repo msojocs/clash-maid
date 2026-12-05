@@ -2,7 +2,7 @@
 //! 判断当前节点是否支持解锁以及识别到的地区。
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use cg_config::{AppSettings, ConfigStore};
 use parking_lot::Mutex;
@@ -199,10 +199,23 @@ impl UnlockTester {
 
     /// 经内核代理端口检测单项服务的解锁状态。内核没有运行时返回 `CoreNotRunning`。
     pub async fn check(&self, service: UnlockService) -> Result<UnlockResult> {
-        let clients = self.clients()?;
+        let clients = self.clients().inspect_err(|e| {
+            tracing::warn!(?service, "unlock check skipped: {e}");
+        })?;
         let timeout_ms = u64::from(self.inner.deps.settings.get().latency.timeout_ms).max(MIN_TIMEOUT_MS);
         let timeout = Duration::from_millis(timeout_ms);
+        tracing::debug!(?service, timeout_ms, "unlock check started");
+        let started = Instant::now();
         let status = check_service(&clients, service, &Endpoints::default(), timeout).await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match &status {
+            UnlockStatus::Failed(_) | UnlockStatus::Timeout => {
+                tracing::warn!(?service, elapsed_ms, ?status, "unlock check finished");
+            }
+            _ => {
+                tracing::info!(?service, elapsed_ms, ?status, "unlock check finished");
+            }
+        }
         Ok(UnlockResult::completed(status))
     }
 
@@ -314,15 +327,33 @@ async fn fetch(
     for (name, value) in headers {
         req = req.header(*name, *value);
     }
-    let response = req.send().await.map_err(map_reqwest_err)?;
+    let response = req.send().await.map_err(|e| {
+        let status = map_reqwest_err(e);
+        tracing::debug!(url, ?status, "unlock probe request failed");
+        status
+    })?;
     let status = response.status();
     if matches!(status, StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT) {
+        tracing::debug!(url, %status, "unlock probe gateway error");
         return Err(UnlockStatus::Failed(format!("HTTP {status}")));
     }
     let final_url = response.url().clone();
     let location = header_str(&response, &LOCATION);
     let cf_mitigated = header_str(&response, &reqwest::header::HeaderName::from_static("cf-mitigated"));
-    let body = read_body(response).await.map_err(map_reqwest_err)?;
+    let body = read_body(response).await.map_err(|e| {
+        let status = map_reqwest_err(e);
+        tracing::debug!(url, ?status, "unlock probe body read failed");
+        status
+    })?;
+    tracing::debug!(
+        url,
+        %status,
+        %final_url,
+        location = location.as_deref(),
+        cf_mitigated = cf_mitigated.as_deref(),
+        body_bytes = body.len(),
+        "unlock probe response"
+    );
     Ok(PageReply { status, final_url, location, cf_mitigated, body })
 }
 
