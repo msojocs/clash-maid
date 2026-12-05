@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cg_config::cvr::{self, FileOutcome, Note, Part, Report};
+use cm_config::cvr::{self, FileOutcome, Note, Part, Report};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

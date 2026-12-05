@@ -1,6 +1,6 @@
 //! 应用级命令（docs/06-ui.md §6）：托盘、快捷键、`--action` 都转成 [`Command`] 再执行
 
-use cg_config::settings::Page;
+use cm_config::settings::Page;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {

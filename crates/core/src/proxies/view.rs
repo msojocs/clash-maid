@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use cg_mihomo::{Proxy, ProxyProvider, TunnelMode};
+use cm_mihomo::{Proxy, ProxyProvider, TunnelMode};
 
 /// mihomo 内置的全局组
 pub const GLOBAL: &str = "GLOBAL";

@@ -81,7 +81,7 @@ pub struct SysProxyRecord {
     pub applied: SavedProxy,
 }
 
-/// 系统代理设置的副本，字段与 `cg_platform::sysproxy::OsProxyState` 一一对应
+/// 系统代理设置的副本，字段与 `cm_platform::sysproxy::OsProxyState` 一一对应
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct SavedProxy {

@@ -29,7 +29,7 @@ clash-maid-service status                  # 供排障使用，输出可读文�
 
 所有子命令都接受 `--root <dir>`，供开发和测试使用：所有目录都放在 `<dir>` 下，以普通用户身份运行，不检查目录所有者，也不设置 ACL；`install` / `uninstall` 只放置文件，systemctl 和服务管理器的步骤只打印出来。主程序通过 UAC（`ShellExecuteExW`，`verb = "runas"`）或 `pkexec` 调用这些子命令。
 
-依赖保持最小：`tokio`、`serde`、`ciborium`、`tokio-util`（codec）、`sha2`、`tracing`；Windows 额外依赖 `windows-service` 和 `windows-sys`；Unix 上只额外依赖 `libc`（POSIX ACL 直接写 `system.posix_acl_access` 扩展属性）。服务**不依赖** `cg-core` 和 `cg-config`，也不发起任何网络请求，以保证代码易于审计。
+依赖保持最小：`tokio`、`serde`、`ciborium`、`tokio-util`（codec）、`sha2`、`tracing`；Windows 额外依赖 `windows-service` 和 `windows-sys`；Unix 上只额外依赖 `libc`（POSIX ACL 直接写 `system.posix_acl_access` 扩展属性）。服务**不依赖** `cm-core` 和 `cm-config`，也不发起任何网络请求，以保证代码易于审计。
 
 ## 3. 平台落地
 
@@ -117,7 +117,7 @@ clash-maid-service status                  # 供排障使用，输出可读文�
 - 命名管道的 DACL 为 `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12018b;;;AU)`：Authenticated Users 只能读写，没有创建新服务端实例的权限。客户端以 `GENERIC_READ | FILE_WRITE_DATA` 打开管道，并带 `SECURITY_IDENTIFICATION`，服务只能识别客户端身份，不能冒用。
 - 帧格式：`tokio_util::codec::LengthDelimitedCodec`，4 字节大端长度前缀，单帧最大 80 MiB；服务在连接通过授权之前只接受 64 KiB 以内的帧。
 - 编码用 CBOR（`ciborium`）。选择它是因为能原生承载二进制文件内容，又与 serde 兼容。
-- 协议类型定义在 `cg-service-ipc` 中，主程序和服务共用同一份代码。
+- 协议类型定义在 `cm-service-ipc` 中，主程序和服务共用同一份代码。
 
 ### 6.2 消息
 
@@ -176,7 +176,7 @@ pub enum ErrorCode {
 - Windows 上客户端连上默认管道后先检查管道对象的所有者是 SYSTEM 或 Administrators，防止普通用户抢先创建同名管道冒充服务、收走配置中的节点密码；服务创建管道时也带 `FILE_FLAG_FIRST_PIPE_INSTANCE`。`--root` 开发模式的管道由普通用户创建，不做这项检查。Linux 上 `/run/clash-maid-service/` 只有 root 能创建，不存在这个问题。
 - `StartCore` 在控制器能连上之后才返回，主程序拿到 `Started` 就可以直接使用控制器。
 - `GetCoreLogs` 只返回给最近一次启动内核的用户。换所有者时服务清空日志，新所有者看不到上一个人的日志（其中可能有节点地址）。
-- bundle 的路径规则（`cg-service-ipc::bundle`）：每段都是普通文件名，不能有 `.`、`..`、空段、盘符、反斜杠、控制字符和 Windows 设备名；按不区分大小写去重；`config.yaml`、`check.yaml` 由服务自己写，bundle 不能占用。
+- bundle 的路径规则（`cm-service-ipc::bundle`）：每段都是普通文件名，不能有 `.`、`..`、空段、盘符、反斜杠、控制字符和 Windows 设备名；按不区分大小写去重；`config.yaml`、`check.yaml` 由服务自己写，bundle 不能占用。
 - 配置校验（`mihomo -t`）在服务侧也会执行一次，使用可信内核和所有者工作目录。服务不信任客户端给出的校验结果。
 
 ### 6.3 租约
@@ -206,7 +206,7 @@ sequenceDiagram
     A->>A: ServiceHealth = Ready → CoreManager 把内核迁到服务
 ```
 
-**应用一侧**（`cg-core::core::service_admin`，入口 `AppCore::manage_service`）
+**应用一侧**（`cm-core::core::service_admin`，入口 `AppCore::manage_service`）
 
 - 交给服务的内核是设置中所选通道当前解析到的那个（用户升级的副本或内置内核，见 [02-core.md](02-core.md#11-分发与定位)），附上它的 sha256 和 `--channel`；geo 数据所在的内核工作目录用 `--geo` 传入，之前先把缺少的文件下载好（[02-core.md](02-core.md#101-geo-数据)）；服务只复制认识的文件名。卸载不带文件。
 - AppImage：root 读不到当前用户的 FUSE 挂载目录，所以先把服务程序、内核和 geo 数据复制到 `$XDG_RUNTIME_DIR/clash-maid/service-install/`（0700），提权运行那里的副本，结束后删除。

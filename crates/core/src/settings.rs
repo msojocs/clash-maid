@@ -8,8 +8,8 @@ use std::future::Future;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use cg_config::store::Persist;
-use cg_config::{AppSettings, Change, ClashBase, ConfigStore, DnsConfig, Effects};
+use cm_config::store::Persist;
+use cm_config::{AppSettings, Change, ClashBase, ConfigStore, DnsConfig, Effects};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_yaml_ng::Mapping;
@@ -182,7 +182,7 @@ impl Inner {
         timing: Timing,
         slot: fn(&mut Batch) -> &mut Option<Change<T>>,
         effects: fn(&T, &T) -> Effects,
-        op: impl Future<Output = cg_config::Result<Change<T>>>,
+        op: impl Future<Output = cm_config::Result<Change<T>>>,
     ) -> Result<()> {
         let done = {
             let mut batch = self.batch.lock().await;
@@ -307,7 +307,7 @@ async fn sleep_until(at: Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
-    use cg_config::settings::{CoreChannel, Theme};
+    use cm_config::settings::{CoreChannel, Theme};
 
     use super::*;
     use crate::error::ErrorKind;

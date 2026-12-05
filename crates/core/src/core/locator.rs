@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
-use cg_config::settings::CoreChannel;
+use cm_config::settings::CoreChannel;
 use parking_lot::Mutex;
 use tokio::process::Command;
 
@@ -116,8 +116,8 @@ impl CoreLocator {
 pub async fn query_version(path: &Path) -> Result<String> {
     let mut cmd = Command::new(path);
     cmd.arg("-v").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
-    cg_platform::process::harden_sidecar(&mut cmd);
-    let run = async { cg_platform::process::spawn(&mut cmd).await?.wait_with_output().await };
+    cm_platform::process::harden_sidecar(&mut cmd);
+    let run = async { cm_platform::process::spawn(&mut cmd).await?.wait_with_output().await };
     let output = tokio::time::timeout(VERSION_TIMEOUT, run)
         .await
         .map_err(|_| CoreError::new(ErrorKind::CoreNotFound, format!("{} -v timed out", path.display())))??;

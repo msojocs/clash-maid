@@ -1,5 +1,5 @@
 [package]
-name = "cg-config"
+name = "cm-config"
 description = "Settings model, persistence, migrations and the runtime config enhance pipeline"
 version.workspace = true
 edition.workspace = true

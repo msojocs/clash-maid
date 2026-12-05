@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cg_service_ipc::CoreChannel;
+use cm_service_ipc::CoreChannel;
 
 use crate::users::UserId;
 

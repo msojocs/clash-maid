@@ -89,7 +89,7 @@ fn manifest(dir: &Path, version: &str, notes: &str, pub_date: &str) -> Result<Va
         "channel": channel(version),
         "pub_date": pub_date,
         "notes": notes,
-        "service_protocol": cg_service_ipc::PROTOCOL_VERSION,
+        "service_protocol": cm_service_ipc::PROTOCOL_VERSION,
         "artifacts": found,
     }))
 }
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn collects_the_packages_of_this_version() {
-        let dir = std::env::temp_dir().join(format!("cg-xtask-manifest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cm-xtask-manifest-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("clash-maid_0.2.0~alpha.1_amd64.deb"), "deb").unwrap();
         fs::write(dir.join("clash-maid_0.2.0-alpha.1_linux-aarch64.tar.gz"), "tar!").unwrap();
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(m["channel"], "alpha");
         assert_eq!(m["pub_date"], "2027-03-01T08:00:00Z");
         assert_eq!(m["notes"], "## 新功能");
-        assert_eq!(m["service_protocol"], cg_service_ipc::PROTOCOL_VERSION);
+        assert_eq!(m["service_protocol"], cm_service_ipc::PROTOCOL_VERSION);
         let artifacts = m["artifacts"].as_object().unwrap();
         let keys = [
             "linux-x86_64-appimage",

@@ -1,7 +1,7 @@
 //! mihomo 控制器的 REST + WebSocket 客户端。
 //!
 //! 客户端默认通过 unix socket（Linux）或命名管道（Windows）访问内核，见 `docs/02-core.md` §7–§8。
-//! 本 crate 不做任何缓存或聚合，那些在 `cg-core` 中完成。
+//! 本 crate 不做任何缓存或聚合，那些在 `cm-core` 中完成。
 
 mod client;
 mod endpoint;

@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use cg_config::settings::SysProxySettings;
-use cg_config::state::{SavedProxy, SysProxyRecord};
-use cg_config::{AppSettings, AppState, ConfigStore, Effects};
-use cg_platform::sysproxy::{self as os, OsProxyState, ProxyBackend, SystemProxy};
+use cm_config::settings::SysProxySettings;
+use cm_config::state::{SavedProxy, SysProxyRecord};
+use cm_config::{AppSettings, AppState, ConfigStore, Effects};
+use cm_platform::sysproxy::{self as os, OsProxyState, ProxyBackend, SystemProxy};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_yaml_ng::Value;
@@ -42,7 +42,7 @@ pub const CONTENDED_NOTICE: &str = "notice.sysproxy_contended";
 pub type Detect = Box<dyn FnOnce() -> Arc<dyn SystemProxy> + Send>;
 
 pub struct SysProxyDeps {
-    /// 通常是 [`cg_platform::sysproxy::detect`]
+    /// 通常是 [`cm_platform::sysproxy::detect`]
     pub detect: Detect,
     pub settings: Arc<ConfigStore<AppSettings>>,
     pub state: Arc<ConfigStore<AppState>>,

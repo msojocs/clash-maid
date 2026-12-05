@@ -126,11 +126,11 @@ impl<const MENU_ON_ACTIVATE: bool> ksni::Tray for KsniTray<MENU_ON_ACTIVATE> {
     const MENU_ON_ACTIVATE: bool = MENU_ON_ACTIVATE;
 
     fn id(&self) -> String {
-        cg_platform::APP_ID.to_owned()
+        cm_platform::APP_ID.to_owned()
     }
 
     fn title(&self) -> String {
-        cg_platform::APP_NAME.to_owned()
+        cm_platform::APP_NAME.to_owned()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {

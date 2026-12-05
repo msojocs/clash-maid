@@ -9,8 +9,8 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-cg-platform.workspace = true
-cg-service-ipc.workspace = true
+cm-platform.workspace = true
+cm-service-ipc.workspace = true
 flate2.workspace = true
 hex.workspace = true
 jiff.workspace = true

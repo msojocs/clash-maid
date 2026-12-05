@@ -10,9 +10,9 @@ use std::net::{IpAddr, Ipv4Addr, TcpListener, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use cg_config::enhance::{LocalController, ScriptTrial};
-use cg_config::settings::{CoreChannel, parse_listen};
-use cg_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
+use cm_config::enhance::{LocalController, ScriptTrial};
+use cm_config::settings::{CoreChannel, parse_listen};
+use cm_config::{AppSettings, ClashBase, ConfigStore, DnsConfig, Effects, Profiles, Uid, yaml};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use rand::Rng as _;
@@ -455,7 +455,7 @@ where
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use cg_config::{AppPaths, ProfileItem, ProfileKind};
+    use cm_config::{AppPaths, ProfileItem, ProfileKind};
 
     use super::*;
     use crate::controller::Controller;
@@ -624,7 +624,7 @@ pub(crate) mod tests {
         assert!(!changed.is_noop());
         assert_eq!(report.strategy, ApplyStrategy::Deferred);
         assert_eq!(f.service.current().unwrap().profile_uid.as_ref(), Some(&uid));
-        assert_eq!(f.service.current().unwrap().dns_override, cg_config::enhance::DnsOverrideState::Applied);
+        assert_eq!(f.service.current().unwrap().dns_override, cm_config::enhance::DnsOverrideState::Applied);
         let events = drain(&mut f.events);
         assert!(matches!(events.as_slice(), [CoreEvent::ConfigApplied(_)]), "{events:?}");
         f.service.refresh().await.unwrap();
@@ -649,7 +649,7 @@ pub(crate) mod tests {
     }
 
     async fn spawn_mock_service(dir: &std::path::Path, support_check: bool) -> (String, tokio::task::JoinHandle<()>) {
-        use cg_service_ipc::{
+        use cm_service_ipc::{
             Connection, CoreInfo, ErrorCode, Owner, PROTOCOL_VERSION, Request, Response, ServiceStatus,
         };
 
@@ -670,7 +670,7 @@ pub(crate) mod tests {
                         core: None,
                     }),
                     Request::ListCores => Response::Cores(vec![CoreInfo {
-                        channel: cg_service_ipc::CoreChannel::Stable,
+                        channel: cm_service_ipc::CoreChannel::Stable,
                         version: "v1.19.13".into(),
                         sha256: "0".repeat(64),
                     }]),

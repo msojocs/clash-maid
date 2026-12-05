@@ -7,8 +7,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::time::Duration;
 
-use cg_config::profile::SubscriptionUsage;
-use cg_config::subscription::{self, MAX_BODY_BYTES};
+use cm_config::profile::SubscriptionUsage;
+use cm_config::subscription::{self, MAX_BODY_BYTES};
 use parking_lot::Mutex;
 use reqwest::header::{CONTENT_DISPOSITION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_yaml_ng::{Mapping, Value};
@@ -583,7 +583,7 @@ pub(crate) mod tests {
     #[test]
     fn core_proxy_address() {
         let config = |text: &str| {
-            let config = cg_config::yaml::parse_mapping(text).unwrap();
+            let config = cm_config::yaml::parse_mapping(text).unwrap();
             RuntimeConfig {
                 yaml: String::new(),
                 config,
@@ -591,7 +591,7 @@ pub(crate) mod tests {
                 chain_logs: Default::default(),
                 discarded_keys: Vec::new(),
                 warnings: Vec::new(),
-                dns_override: cg_config::enhance::DnsOverrideState::Disabled,
+                dns_override: cm_config::enhance::DnsOverrideState::Disabled,
                 profile_uid: None,
                 generated_at: std::time::SystemTime::now(),
                 fingerprint: String::new(),

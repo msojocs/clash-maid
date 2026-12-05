@@ -13,12 +13,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cg_config::enhance::{
+use cm_config::enhance::{
     ChainItem, DnsOverrideState, EnhanceInput, GlobalChain, LoadedProfile, LocalController, ProfileChain, ScriptLimits,
     enhance,
 };
-use cg_config::yaml::parse_mapping;
-use cg_config::{AppSettings, DnsConfig};
+use cm_config::yaml::parse_mapping;
+use cm_config::{AppSettings, DnsConfig};
 use serde_json::json;
 
 fn read(dir: &Path, name: &str) -> Option<String> {

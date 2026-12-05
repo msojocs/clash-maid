@@ -5,10 +5,10 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use cg_config::enhance::seq::{SeqPatch, item_name, rule_key};
-use cg_config::rule::Rule;
-use cg_config::{ProfileKind, Uid};
-use cg_core::profiles::SeqContext;
+use cm_config::enhance::seq::{SeqPatch, item_name, rule_key};
+use cm_config::rule::Rule;
+use cm_config::{ProfileKind, Uid};
+use cm_core::profiles::SeqContext;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;

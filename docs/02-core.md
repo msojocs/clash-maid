@@ -1,6 +1,6 @@
 # 02 · mihomo 内核管理
 
-本章描述 `cg-core::core_manager` 和 `cg-mihomo` 两部分：内核以什么方式运行、如何启停与恢复、配置如何下发，以及客户端如何与内核控制器通信。
+本章描述 `cm-core::core_manager` 和 `cm-mihomo` 两部分：内核以什么方式运行、如何启停与恢复、配置如何下发，以及客户端如何与内核控制器通信。
 
 ## 1. 内核二进制
 
@@ -52,7 +52,7 @@ pub enum RunMode {
 
 服务可用时默认用服务模式，这样开关 TUN 只需重载配置，不用在两种模式之间切换，也就不会造成连接中断。
 
-服务健康状态（`ServiceHealth`）：`Unknown`、`NotInstalled`、`Ready`、`Unauthorized`（服务在运行，但当前用户不在允许列表里）、`VersionMismatch { service, expected }`、`Unavailable(reason)`。每次启动内核前检查一次，之后每 30 秒检查一次，结果作为 `RunState` 快照的一部分发布给 UI。客户端一侧的实现在 `cg-core::core::service::ServiceClient`：每个请求单独连接，租约（`Watch`）是一条长连接；服务侧的内核输出每 0.5 秒拉取一次，并入本地的内核输出缓冲。
+服务健康状态（`ServiceHealth`）：`Unknown`、`NotInstalled`、`Ready`、`Unauthorized`（服务在运行，但当前用户不在允许列表里）、`VersionMismatch { service, expected }`、`Unavailable(reason)`。每次启动内核前检查一次，之后每 30 秒检查一次，结果作为 `RunState` 快照的一部分发布给 UI。客户端一侧的实现在 `cm-core::core::service::ServiceClient`：每个请求单独连接，租约（`Watch`）是一条长连接；服务侧的内核输出每 0.5 秒拉取一次，并入本地的内核输出缓冲。
 
 ## 3. 生命周期状态机（CoreManager actor）
 
@@ -216,7 +216,7 @@ TCP 控制器只用于第三方 Web 面板（metacubexd、zashboard、yacd），
 
 无论 TCP 控制器是否开启，客户端自己始终通过本地 socket 或管道通信。
 
-## 8. cg-mihomo：API 客户端
+## 8. cm-mihomo：API 客户端
 
 ### 8.1 结构
 
@@ -273,7 +273,7 @@ pub struct ConnectionsSnapshot { pub download_total: u64, pub upload_total: u64,
 
 ### 8.3 ProxyView：给 UI 用的代理视图
 
-`GET /proxies` 返回的是无序的 map。CVR 为此专门实现了 `get_proxy_view`。我们在 `cg-core::proxies` 中做同样的聚合：
+`GET /proxies` 返回的是无序的 map。CVR 为此专门实现了 `get_proxy_view`。我们在 `cm-core::proxies` 中做同样的聚合：
 
 1. 组的顺序取自 `GLOBAL.all`。mihomo 会按配置文件中 `proxy-groups` 的顺序填充这个列表。
 2. 组成员分三类：`Group`（引用另一个组）、`Node`（普通节点，可能来自 provider）、`Unresolved`。
@@ -337,7 +337,7 @@ impl StreamHub {
 
 安装包**不内置** geo 数据。其中的 GeoLite 数据要求使用者在新版本发布后 30 天内换用新版本并销毁旧版本，转交给他人也有限制；冻结在安装包里的副本做不到这些，所以改为每台电脑自己下载，本项目不再分发这些数据。
 
-`cg-core::geo::GeoData` 管理 `<home>` 中的四个文件。本地文件名与 mihomo 默认的 `geox-url` 对应，内核之后自动更新时换上的是同一份数据，所以不需要改写 `geox-url`：
+`cm-core::geo::GeoData` 管理 `<home>` 中的四个文件。本地文件名与 mihomo 默认的 `geox-url` 对应，内核之后自动更新时换上的是同一份数据，所以不需要改写 `geox-url`：
 
 | 本地文件 | meta-rules-dat 中的文件 | 格式检查 |
 | --- | --- | --- |

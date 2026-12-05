@@ -1069,113 +1069,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
-name = "cg-config"
-version = "0.1.0"
-dependencies = [
- "arc-swap",
- "base64 0.22.1",
- "bitflags 2.13.2",
- "boa_engine",
- "dirs 6.0.0",
- "jiff",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "cg-core"
-version = "0.1.0"
-dependencies = [
- "arc-swap",
- "base64 0.22.1",
- "bitflags 2.13.2",
- "cg-config",
- "cg-mihomo",
- "cg-platform",
- "cg-service-ipc",
- "flate2",
- "futures",
- "hex",
- "jiff",
- "libc",
- "parking_lot",
- "rand 0.9.5",
- "reqwest",
- "rustls",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
-name = "cg-mihomo"
-version = "0.1.0"
-dependencies = [
- "arc-swap",
- "bytes",
- "futures",
- "jiff",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "cg-platform"
-version = "0.1.0"
-dependencies = [
- "dirs 6.0.0",
- "hex",
- "libc",
- "png",
- "resvg",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tracing",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "cg-service-ipc"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "ciborium",
- "futures",
- "serde",
- "serde_bytes",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "chacha20"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1244,10 +1137,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
- "cg-config",
- "cg-core",
- "cg-mihomo",
- "cg-platform",
+ "cm-config",
+ "cm-core",
+ "cm-mihomo",
+ "cm-platform",
  "dirs 6.0.0",
  "embed-resource",
  "futures",
@@ -1273,7 +1166,7 @@ dependencies = [
 name = "clash-maid-service"
 version = "0.1.0"
 dependencies = [
- "cg-service-ipc",
+ "cm-service-ipc",
  "hex",
  "libc",
  "serde",
@@ -1285,6 +1178,113 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows-service",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cm-config"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "base64 0.22.1",
+ "bitflags 2.13.2",
+ "boa_engine",
+ "dirs 6.0.0",
+ "jiff",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "cm-core"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "base64 0.22.1",
+ "bitflags 2.13.2",
+ "cm-config",
+ "cm-mihomo",
+ "cm-platform",
+ "cm-service-ipc",
+ "flate2",
+ "futures",
+ "hex",
+ "jiff",
+ "libc",
+ "parking_lot",
+ "rand 0.9.5",
+ "reqwest",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "cm-mihomo"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "bytes",
+ "futures",
+ "jiff",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "cm-platform"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "hex",
+ "libc",
+ "png",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cm-service-ipc"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "ciborium",
+ "futures",
+ "serde",
+ "serde_bytes",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
  "windows-sys 0.61.2",
 ]
 
@@ -9434,8 +9434,8 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cg-platform",
- "cg-service-ipc",
+ "cm-platform",
+ "cm-service-ipc",
  "flate2",
  "hex",
  "jiff",

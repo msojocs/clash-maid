@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
-use cg_service_ipc::{ControllerAddr, CoreChannel, RuntimeBundle};
+use cm_service_ipc::{ControllerAddr, CoreChannel, RuntimeBundle};
 use tokio::net::UnixListener;
 
 use crate::layout::Layout;

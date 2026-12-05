@@ -1,6 +1,6 @@
 # 05 · 订阅与增强项
 
-本章介绍 `cg-core::profiles`（ProfileService、UpdateScheduler）和 `cg-config::profile`（数据模型、下载、解析）。文件格式与 CVR 的 `profiles.yaml` 保持兼容，这样从 CVR 迁移时可以直接沿用订阅和增强项文件（按 uid 合并，见 [04-config.md](04-config.md#82-从-clash-verge-rev-迁移)），也方便用户回退到 CVR。
+本章介绍 `cm-core::profiles`（ProfileService、UpdateScheduler）和 `cm-config::profile`（数据模型、下载、解析）。文件格式与 CVR 的 `profiles.yaml` 保持兼容，这样从 CVR 迁移时可以直接沿用订阅和增强项文件（按 uid 合并，见 [04-config.md](04-config.md#82-从-clash-verge-rev-迁移)），也方便用户回退到 CVR。
 
 ## 1. 概念
 
@@ -195,7 +195,7 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 
 - **规则**：
   - **表单**：类型、payload、目标，以及 `no-resolve`（只在 IP 类、`GEOIP`、`RULE-SET` 中显示）。
-    - 类型下拉框可以搜索，内容为 mihomo 的规则类型：`DOMAIN*`、`GEOSITE`、`GEOIP`、`IP-CIDR*`、`IP-SUFFIX`、`IP-ASN`、`SRC-*`、`DST-PORT`、`IN-*`、`PROCESS-*`、`UID`、`NETWORK`、`DSCP`、`RULE-SET`、`AND`/`OR`/`NOT`、`SUB-RULE`、`MATCH`。类型表和校验在 `cg-config::rule`。
+    - 类型下拉框可以搜索，内容为 mihomo 的规则类型：`DOMAIN*`、`GEOSITE`、`GEOIP`、`IP-CIDR*`、`IP-SUFFIX`、`IP-ASN`、`SRC-*`、`DST-PORT`、`IN-*`、`PROCESS-*`、`UID`、`NETWORK`、`DSCP`、`RULE-SET`、`AND`/`OR`/`NOT`、`SUB-RULE`、`MATCH`。类型表和校验在 `cm-config::rule`。
     - payload 按类型校验：CIDR 的地址和前缀长度、AS 号、`/` 分隔的端口或范围、DSCP 的取值、`tcp`/`udp`、逻辑规则的括号配对，其余只检查非空和不含逗号。更细的检查交给内核。
     - `RULE-SET` 的 payload 从 rule-provider 中选。
     - 目标从代理组、节点和内置策略中选，`SUB-RULE` 则从子规则中选。名字取自所属订阅生成的配置（不校验、不下发），所以包含 Merge、Script 等增强项加入的组。修改的规则指向配置中不存在的名字时，放在“不在配置中”一组里，保留原值。
@@ -228,7 +228,7 @@ Proxy Provider 和 Rule Provider 由 mihomo 根据各自的 `interval` 自行更
 
 ### 7.3 分享链接解析
 
-在 `cg-config::share_uri` 中实现，依据各协议的分享链接格式和 mihomo 的节点字段文档自行编写。支持 `ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`（`hy2`）、`tuic`、`wireguard`（`wg`）、`anytls`、`socks5`（`socks`）、`http(s)`，输出 mihomo 的 proxy Mapping。测试用例同样自行编写（[08-roadmap.md](08-roadmap.md#21-单元测试)）。
+在 `cm-config::share_uri` 中实现，依据各协议的分享链接格式和 mihomo 的节点字段文档自行编写。支持 `ss`、`ssr`、`vmess`、`vless`、`trojan`、`hysteria`、`hysteria2`（`hy2`）、`tuic`、`wireguard`（`wg`）、`anytls`、`socks5`（`socks`）、`http(s)`，输出 mihomo 的 proxy Mapping。测试用例同样自行编写（[08-roadmap.md](08-roadmap.md#21-单元测试)）。
 
 - `parse` 解析一条，`parse_lines` 每行一条；`is_link` 用来区分粘贴的是链接还是 YAML。
 - 字段顺序固定为 `name`、`type`、`server`、`port`，然后是各协议的字段。没有名字时用 `地址:端口`。

@@ -4,9 +4,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cg_core::core::manager::CoreState;
-use cg_core::geo::GeoProgress;
-use cg_core::proxies::DelayState;
+use cm_core::core::manager::CoreState;
+use cm_core::geo::GeoProgress;
+use cm_core::proxies::DelayState;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::motion::{Presence, Transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};

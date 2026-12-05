@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_mihomo::{Connection, ConnectionsSnapshot};
+use cm_mihomo::{Connection, ConnectionsSnapshot};
 use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;

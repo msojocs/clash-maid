@@ -1,4 +1,4 @@
-//! AppCore：组装所有服务，是 UI 使用 cg-core 的入口（docs/01-overview.md §5、§7）。
+//! AppCore：组装所有服务，是 UI 使用 cm-core 的入口（docs/01-overview.md §5、§7）。
 //!
 //! 启动分两步：[`AppCore::start`] 读取配置、创建服务，之后就可以显示窗口；
 //! [`AppCore::boot`] 生成运行时配置，并按上次退出时的状态启动内核。
@@ -12,13 +12,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use cg_config::enhance::{ScriptLimits, check_pac};
-use cg_config::fs::write_atomic;
-use cg_config::store::Persist;
-use cg_config::{
+use cm_config::enhance::{ScriptLimits, check_pac};
+use cm_config::fs::write_atomic;
+use cm_config::store::Persist;
+use cm_config::{
     AppPaths, AppSettings, AppState, ClashBase, ConfigStore, DnsConfig, Effects, LoadReport, LoadSource, Profiles,
 };
-use cg_mihomo::{MihomoClient, TunnelMode};
+use cm_mihomo::{MihomoClient, TunnelMode};
 use futures::future::BoxFuture;
 use serde_yaml_ng::Mapping;
 use tokio::runtime::Handle;
@@ -67,7 +67,7 @@ pub const APP_UPDATE_JOB: &str = "app-update-check";
 #[derive(Clone, Debug, Default)]
 pub struct Bundled {
     /// 安装方式（用于应用更新匹配对应的安装包）
-    pub install_kind: cg_platform::install::InstallKind,
+    pub install_kind: cm_platform::install::InstallKind,
     /// 内置内核所在的目录
     pub core_dirs: Vec<PathBuf>,
     /// 服务程序，用于在应用里安装服务
@@ -82,9 +82,9 @@ impl Bundled {
     /// 标准安装布局：`<install>/cores/` 和同目录的服务程序（docs/07-platform.md §10.3）。geo 数据不随程序安装
     pub fn in_install_dir(install: &Path) -> Self {
         Self {
-            install_kind: cg_platform::install::InstallKind::Unknown,
+            install_kind: cm_platform::install::InstallKind::Unknown,
             core_dirs: vec![install.join("cores")],
-            service: Some(install.join(cg_service_ipc::PROGRAM)),
+            service: Some(install.join(cm_service_ipc::PROGRAM)),
             stage_service: false,
             use_system_service: true,
         }
@@ -205,7 +205,7 @@ impl AppCore {
                 controller: controller.clone(),
                 output: output.clone(),
                 events: events.clone(),
-                is_elevated: cg_platform::elevation::is_elevated(),
+                is_elevated: cm_platform::elevation::is_elevated(),
                 service: system_service.clone(),
             },
         )?;
@@ -286,7 +286,7 @@ impl AppCore {
         let sysproxy = SysProxyService::spawn(
             &rt,
             SysProxyDeps {
-                detect: Box::new(cg_platform::sysproxy::detect),
+                detect: Box::new(cm_platform::sysproxy::detect),
                 settings: stores.settings.clone(),
                 state: stores.state.clone(),
                 core: core.subscribe(),
@@ -684,7 +684,7 @@ impl AppCore {
     where
         T: Send + 'static,
         F: FnOnce(MihomoClient) -> Fut,
-        Fut: Future<Output = cg_mihomo::Result<T>> + Send + 'static,
+        Fut: Future<Output = cm_mihomo::Result<T>> + Send + 'static,
     {
         let request = f(self.inner.core.client().clone());
         let state = self.inner.core.subscribe();

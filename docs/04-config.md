@@ -1,6 +1,6 @@
 # 04 · 配置模型与运行时配置生成
 
-本章介绍 `cg-config` 和 `cg-core::settings`，内容包括：数据放在哪里、设置项如何建模，修改设置后如何生效，以及怎样从“订阅 + 增强项 + 用户设置”得到最终交给 mihomo 的运行时配置。
+本章介绍 `cm-config` 和 `cm-core::settings`，内容包括：数据放在哪里、设置项如何建模，修改设置后如何生效，以及怎样从“订阅 + 增强项 + 用户设置”得到最终交给 mihomo 的运行时配置。
 
 ## 1. 数据目录
 
@@ -186,7 +186,7 @@ pub struct EnhanceOutput {
 }
 ```
 
-增强管道 `enhance(input) -> EnhanceOutput` 是一个**纯函数**，除了执行 JS 之外没有 IO，并且总能产出配置：任何一个增强项失败都只跳过它自己。订阅文件和增强项文件由调用方预先读好，这样可以直接对它做黄金样本测试（golden test）。第 13 步（服务模式路径改写，§6.4）需要读文件，不属于这个纯函数，由 cg-core 在其后执行。
+增强管道 `enhance(input) -> EnhanceOutput` 是一个**纯函数**，除了执行 JS 之外没有 IO，并且总能产出配置：任何一个增强项失败都只跳过它自己。订阅文件和增强项文件由调用方预先读好，这样可以直接对它做黄金样本测试（golden test）。第 13 步（服务模式路径改写，§6.4）需要读文件，不属于这个纯函数，由 cm-core 在其后执行。
 
 ### 6.2 阶段
 
@@ -295,7 +295,7 @@ function main(config, profileName) {
 首次启动（数据目录是新建的）时，如果检测到 CVR 的数据目录，就询问用户是否导入，可以选“以后再说”。设置页“高级”中也有“从 Clash Verge Rev 导入”的入口：检测到默认目录时直接确认，否则让用户选择目录（目录中要有 `verge.yaml` 或 `profiles.yaml`）。同一时间只进行一次导入；导入前先提交设置页中尚未保存的修改。
 
 - **CVR 数据目录**：Linux 为 `~/.local/share/io.github.clash-verge-rev.clash-verge-rev`，Windows 为 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev`。
-- **只读导入**：绝不修改 CVR 的目录。实现分两层：`cg-config::cvr` 只读取 CVR 的文件并算出导入计划，不写文件；`cg-core` 负责备份、写入和生效。
+- **只读导入**：绝不修改 CVR 的目录。实现分两层：`cm-config::cvr` 只读取 CVR 的文件并算出导入计划，不写文件；`cm-core` 负责备份、写入和生效。
 - **先备份**：把本应用会被改动的文件（`settings.yaml`、`clash-base.yaml`、`dns.yaml`、`profiles.yaml`、`profiles/`，以及上次导入生成的 `themes/clash-verge-rev.json`）复制到 `backups/cvr-import-<时间>/`。备份失败就不导入。
 - **分开生效**：订阅、DNS、基础配置、主题、设置、内核、快捷键、图标各自生效，某一部分失败不影响其他部分，失败原因写进报告。
 

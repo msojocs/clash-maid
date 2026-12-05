@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use cg_config::settings::TrayClickAction;
-use cg_core::proxies::{GLOBAL, ProxyView};
-use cg_mihomo::TunnelMode;
+use cm_config::settings::TrayClickAction;
+use cm_core::proxies::{GLOBAL, ProxyView};
+use cm_mihomo::TunnelMode;
 use gpui_kit::App;
 
 use super::{AppGlobal, notify};

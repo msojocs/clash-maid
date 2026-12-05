@@ -8,8 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cg_service_ipc::RuntimeBundle;
-use cg_service_ipc::bundle::{self, BundleError};
+use cm_service_ipc::RuntimeBundle;
+use cm_service_ipc::bundle::{self, BundleError};
 
 use crate::fsutil;
 use crate::layout::Layout;
@@ -142,7 +142,7 @@ pub fn prune(layout: &Layout) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use cg_service_ipc::BundleFile;
+    use cm_service_ipc::BundleFile;
 
     use super::*;
 

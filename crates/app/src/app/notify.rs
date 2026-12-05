@@ -1,7 +1,7 @@
 //! 提示：主窗口打开时显示在窗口里，否则交给系统通知（docs/07-platform.md §7.1）
 
-use cg_core::events::NoticeLevel;
-use cg_core::{CoreError, ErrorKind};
+use cm_core::events::NoticeLevel;
+use cm_core::{CoreError, ErrorKind};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, SharedString, SystemNotification, SystemNotificationAction};
@@ -54,7 +54,7 @@ fn show_now(level: Level, title: Option<SharedString>, message: SharedString, cx
     if toast(level, title.clone(), message.clone(), cx) || level == Level::Success {
         return;
     }
-    let tag = title.clone().unwrap_or_else(|| cg_platform::APP_NAME.into());
+    let tag = title.clone().unwrap_or_else(|| cm_platform::APP_NAME.into());
     system(tag, title, message, Vec::new(), cx);
 }
 
@@ -84,7 +84,7 @@ fn system(
     actions: Vec<SystemNotificationAction>,
     cx: &mut App,
 ) {
-    let title = title.unwrap_or_else(|| cg_platform::APP_NAME.into());
+    let title = title.unwrap_or_else(|| cm_platform::APP_NAME.into());
     cx.show_system_notification(SystemNotification { tag, title, body, actions });
 }
 

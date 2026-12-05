@@ -1,7 +1,7 @@
 //! 解锁测试页（docs/06-ui.md §4）：经内核代理端口检测主流流媒体与 AI 服务的区域解锁状态。
 
-use cg_core::core::manager::CoreState;
-use cg_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
+use cm_core::core::manager::CoreState;
+use cm_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;

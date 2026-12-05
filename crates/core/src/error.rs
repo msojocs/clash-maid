@@ -4,8 +4,8 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::sync::Arc;
 
-use cg_config::ConfigError;
-use cg_mihomo::MihomoError;
+use cm_config::ConfigError;
+use cm_mihomo::MihomoError;
 
 pub type Result<T, E = CoreError> = std::result::Result<T, E>;
 

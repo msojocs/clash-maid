@@ -6,7 +6,7 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cg_service_ipc::{
+use cm_service_ipc::{
     Connection, CoreChannel, ErrorCode, IpcError, Owner, PROTOCOL_VERSION, Request, Response, RuntimeBundle,
     ServiceStatus,
 };
@@ -141,7 +141,7 @@ where
     };
     tracing::debug!(%user, authorized, client_version, "client connected");
     if authorized {
-        conn.set_max_frame(cg_service_ipc::MAX_FRAME);
+        conn.set_max_frame(cm_service_ipc::MAX_FRAME);
     }
 
     loop {
@@ -414,8 +414,8 @@ mod windows {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use cg_service_ipc::client::Client;
-    use cg_service_ipc::{CoreChannel, Event, LogLine};
+    use cm_service_ipc::client::Client;
+    use cm_service_ipc::{CoreChannel, Event, LogLine};
     use tokio::net::UnixStream;
 
     use super::*;

@@ -7,10 +7,10 @@
 
 use std::time::Duration;
 
-use cg_config::{AppPaths, ConfigStore, ProfileItem, ProfileKind, Profiles};
-use cg_core::core::manager::CoreState;
-use cg_core::{AppCore, Bundled};
-use cg_mihomo::TunnelMode;
+use cm_config::{AppPaths, ConfigStore, ProfileItem, ProfileKind, Profiles};
+use cm_core::core::manager::CoreState;
+use cm_core::{AppCore, Bundled};
+use cm_mihomo::TunnelMode;
 use tokio::runtime::Handle;
 
 const PROFILE: &str = "mode: rule\nproxies: []\n\

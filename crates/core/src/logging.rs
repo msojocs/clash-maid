@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, SystemTime};
 
-use cg_config::fs::with_suffix;
-use cg_config::settings::{LogLevel, LoggingSettings};
+use cm_config::fs::with_suffix;
+use cm_config::settings::{LogLevel, LoggingSettings};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::format::Writer;
@@ -30,7 +30,7 @@ const QUEUE: usize = 4096;
 const MIB: u64 = 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// 本项目的 crate 按设置的级别记录，依赖只记录警告以上
-const OWN_TARGETS: &[&str] = &["clash_maid", "cg_core", "cg_config", "cg_mihomo", "cg_platform", "cg_service_ipc"];
+const OWN_TARGETS: &[&str] = &["clash_maid", "cm_core", "cm_config", "cm_mihomo", "cm_platform", "cm_service_ipc"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -475,7 +475,7 @@ mod tests {
         let directives = |level| filter(level).to_string().split(',').map(str::to_owned).collect::<Vec<_>>();
         let debug = directives(LogLevel::Debug);
         assert_eq!(debug.len(), OWN_TARGETS.len() + 1, "{debug:?}");
-        assert!(debug.iter().any(|d| d == "warn") && debug.iter().any(|d| d == "cg_core=debug"), "{debug:?}");
+        assert!(debug.iter().any(|d| d == "warn") && debug.iter().any(|d| d == "cm_core=debug"), "{debug:?}");
         let error = directives(LogLevel::Error);
         assert!(error.iter().any(|d| d == "error") && error.iter().any(|d| d == "clash_maid=error"), "{error:?}");
     }

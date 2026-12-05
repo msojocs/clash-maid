@@ -1,7 +1,7 @@
 //! 表格的列宽和隐藏的列，记在 state.yaml 里，下次打开时恢复（docs/06-ui.md §2）
 
-use cg_config::state::TableLayout;
-use cg_core::AppCore;
+use cm_config::state::TableLayout;
+use cm_core::AppCore;
 use gpui_kit::{Pixels, px};
 
 pub struct TableColumns {

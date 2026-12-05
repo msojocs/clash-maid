@@ -7,9 +7,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
-# 特权服务：依赖保持最小，不依赖 cg-core / cg-config，不发起网络请求（docs/03-service.md §2）
+# 特权服务：依赖保持最小，不依赖 cm-core / cm-config，不发起网络请求（docs/03-service.md §2）
 [dependencies]
-cg-service-ipc.workspace = true
+cm-service-ipc.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

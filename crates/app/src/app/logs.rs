@@ -5,9 +5,9 @@
 
 use std::collections::VecDeque;
 
-use cg_core::AppCore;
-use cg_core::streams::{LogBatch, LogEntry};
-use cg_mihomo::LogLevel;
+use cm_core::AppCore;
+use cm_core::streams::{LogBatch, LogEntry};
+use cm_mihomo::LogLevel;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 
 pub const CAPACITY: usize = 5000;

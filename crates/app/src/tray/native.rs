@@ -34,7 +34,7 @@ impl Backend {
             }
         })));
 
-        let builder = TrayIconBuilder::new().with_id(cg_platform::APP_ID);
+        let builder = TrayIconBuilder::new().with_id(cm_platform::APP_ID);
         let builder = with_tray_icon(builder, update.icon, tray_icon(update.icon)?);
         let tray = builder
             .with_tooltip(&tooltip)

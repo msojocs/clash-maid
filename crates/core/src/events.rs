@@ -1,6 +1,6 @@
 //! 广播给 UI 的一次性事件（通知、提示）。持续的状态走各服务的 `watch` 快照。
 
-use cg_config::Uid;
+use cm_config::Uid;
 
 use crate::core::manager::ApplyReport;
 use crate::error::CoreError;

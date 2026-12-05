@@ -105,7 +105,7 @@ pub fn workspace_root() -> Result<PathBuf> {
 fn golden(bless: bool) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.args(["test", "-p", "cg-config", "--test", "golden"]);
+    cmd.args(["test", "-p", "cm-config", "--test", "golden"]);
     if bless {
         cmd.env("CG_GOLDEN_BLESS", "1");
     }

@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cg_config::profile::Selected;
-use cg_config::yaml;
-use cg_mihomo::{Proxy, ProxyKind};
+use cm_config::profile::Selected;
+use cm_config::yaml;
+use cm_mihomo::{Proxy, ProxyKind};
 use serde_yaml_ng::{Mapping, Value};
 
 #[derive(Clone, Debug, PartialEq)]

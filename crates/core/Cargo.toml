@@ -1,5 +1,5 @@
 [package]
-name = "cg-core"
+name = "cm-core"
 description = "Application services: core lifecycle, runtime config, profiles, proxies and streams"
 version.workspace = true
 edition.workspace = true
@@ -9,10 +9,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-cg-config.workspace = true
-cg-mihomo.workspace = true
-cg-platform.workspace = true
-cg-service-ipc.workspace = true
+cm-config.workspace = true
+cm-mihomo.workspace = true
+cm-platform.workspace = true
+cm-service-ipc.workspace = true
 
 arc-swap.workspace = true
 # 代理组图标的 data URI

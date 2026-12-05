@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use cg_config::yaml;
-use cg_service_ipc::bundle::{self as rules, BundleError, MAX_BUNDLE};
-use cg_service_ipc::{BundleFile, RuntimeBundle};
+use cm_config::yaml;
+use cm_service_ipc::bundle::{self as rules, BundleError, MAX_BUNDLE};
+use cm_service_ipc::{BundleFile, RuntimeBundle};
 use serde_yaml_ng::{Mapping, Value};
 use sha2::{Digest, Sha256};
 

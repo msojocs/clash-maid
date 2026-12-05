@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use cg_config::{AppSettings, ConfigStore};
-use cg_mihomo::{
+use cm_config::{AppSettings, ConfigStore};
+use cm_mihomo::{
     ClashConfigs, ConnectionsSnapshot, Delay, DelayTest, MihomoClient, MihomoError, Proxy, ProxyKind, ProxyProvider,
 };
 use futures::StreamExt;
@@ -37,7 +37,7 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
 /// 切换节点后同时关闭的连接数
 const CLOSE_CONCURRENCY: usize = 8;
 
-type ApiResult<'a, T> = BoxFuture<'a, cg_mihomo::Result<T>>;
+type ApiResult<'a, T> = BoxFuture<'a, cm_mihomo::Result<T>>;
 
 /// 用到的控制器接口。测试中用假的实现代替内核。
 pub trait ProxyApi: Send + Sync + 'static {

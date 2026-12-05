@@ -157,7 +157,7 @@ fn on_script_thread<T: Send + 'static>(
 ) -> Result<T, ScriptError> {
     let (tx, rx) = mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("cg-script".into())
+        .name("cm-script".into())
         .stack_size(SCRIPT_STACK_BYTES)
         .spawn(move || {
             let _ = tx.send(job());

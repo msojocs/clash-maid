@@ -166,5 +166,5 @@ clash-maid [选项] [链接]
 | 变量 | 作用 |
 | --- | --- |
 | `CLASH_MAID_DATA_DIR` | 使用指定的数据目录 |
-| `CLASH_MAID_LOG` | 应用日志的过滤规则，格式与 `RUST_LOG` 相同（例如 `debug`、`cg_core=trace`），优先于设置中的日志级别 |
+| `CLASH_MAID_LOG` | 应用日志的过滤规则，格式与 `RUST_LOG` 相同（例如 `debug`、`cm_core=trace`），优先于设置中的日志级别 |
 | `ZED_DEVICE_ID` | Linux 多显卡时指定用于渲染的显卡（GPUI 读取） |

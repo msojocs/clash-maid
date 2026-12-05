@@ -1,7 +1,7 @@
 //! 可视化编辑中新增和修改节点的表单（docs/05-profiles.md §7.2）：粘贴分享链接（每行一个），
 //! 或者写节点的 YAML。修改已有节点时填入它的 YAML。
 
-use cg_config::share_uri::{self, ShareUriError};
+use cm_config::share_uri::{self, ShareUriError};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::{App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, px};
 use rust_i18n::t;

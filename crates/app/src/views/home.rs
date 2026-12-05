@@ -6,16 +6,16 @@ use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use cg_config::profile::{ProfileItem, ProfileKind};
-use cg_config::settings::{HomeCard, Page, TestSite, UiSettings};
-use cg_config::{AppSettings, Profiles};
-use cg_core::CoreError;
-use cg_core::core::manager::{CoreState, RunMode, RunState};
-use cg_core::ipinfo::IpInfo;
-use cg_core::proxies::{ProxyView, test_url};
-use cg_core::settings::Timing;
-use cg_core::streams::ConnectionsView;
-use cg_mihomo::TunnelMode;
+use cm_config::profile::{ProfileItem, ProfileKind};
+use cm_config::settings::{HomeCard, Page, TestSite, UiSettings};
+use cm_config::{AppSettings, Profiles};
+use cm_core::CoreError;
+use cm_core::core::manager::{CoreState, RunMode, RunState};
+use cm_core::ipinfo::IpInfo;
+use cm_core::proxies::{ProxyView, test_url};
+use cm_core::settings::Timing;
+use cm_core::streams::ConnectionsView;
+use cm_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::chart::AreaChart;
@@ -107,7 +107,7 @@ fn sync_ip(cx: &mut App) {
 
 fn os_name() -> SharedString {
     static NAME: OnceLock<SharedString> = OnceLock::new();
-    NAME.get_or_init(|| cg_platform::os::name().into()).clone()
+    NAME.get_or_init(|| cm_platform::os::name().into()).clone()
 }
 
 pub struct HomePage {
@@ -348,7 +348,7 @@ fn profile_card(cx: &App) -> (Option<AnyElement>, AnyElement) {
     (Some(open), profile_body(item, status.as_ref(), cx).into_any_element())
 }
 
-fn profile_body(item: &ProfileItem, status: Option<&cg_core::profiles::TaskStatus>, cx: &App) -> impl IntoElement {
+fn profile_body(item: &ProfileItem, status: Option<&cm_core::profiles::TaskStatus>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let remote = item.kind == ProfileKind::Remote;
     let running = status.is_some_and(|s| s.running);

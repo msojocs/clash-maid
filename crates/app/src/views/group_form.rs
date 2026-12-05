@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use cg_config::ConfigNames;
-use cg_config::rule::BUILTIN_TARGETS;
+use cm_config::ConfigNames;
+use cm_config::rule::BUILTIN_TARGETS;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;

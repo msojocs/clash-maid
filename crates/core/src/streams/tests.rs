@@ -2,8 +2,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::SystemTime;
 
-use cg_config::settings::CoreChannel;
-use cg_mihomo::{Connection, Endpoint, MihomoError};
+use cm_config::settings::CoreChannel;
+use cm_mihomo::{Connection, Endpoint, MihomoError};
 use futures::channel::mpsc as chan;
 use jiff::Timestamp;
 use parking_lot::Mutex;
@@ -14,7 +14,7 @@ use crate::core::manager::{CoreState, RunMode, ServiceHealth};
 
 /// 假的 WebSocket：每次连接给出一个由测试控制的流
 struct Pipe<T> {
-    senders: Mutex<Vec<chan::UnboundedSender<cg_mihomo::Result<T>>>>,
+    senders: Mutex<Vec<chan::UnboundedSender<cm_mihomo::Result<T>>>>,
     connects: Mutex<Vec<Instant>>,
     refuse: AtomicBool,
 }

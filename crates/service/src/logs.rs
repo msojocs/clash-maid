@@ -6,7 +6,7 @@ use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use cg_service_ipc::LogLine;
+use cm_service_ipc::LogLine;
 
 const CAPACITY: usize = 2000;
 const MAX_LINE: usize = 4096;

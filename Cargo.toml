@@ -20,11 +20,11 @@ repository = "https://github.com/msojocs/clash-maid"
 rust-version = "1.100"
 
 [workspace.dependencies]
-cg-core = { path = "crates/core" }
-cg-mihomo = { path = "crates/mihomo" }
-cg-config = { path = "crates/config" }
-cg-platform = { path = "crates/platform" }
-cg-service-ipc = { path = "crates/service-ipc" }
+cm-core = { path = "crates/core" }
+cm-mihomo = { path = "crates/mihomo" }
+cm-config = { path = "crates/config" }
+cm-platform = { path = "crates/platform" }
+cm-service-ipc = { path = "crates/service-ipc" }
 
 gpui-kit = { version = "0.12", features = ["tree-sitter-yaml", "tree-sitter-javascript"] }
 
@@ -46,7 +46,7 @@ libc = "0.2"
 parking_lot = "0.12"
 png = "0.18"
 rand = "0.9"
-# 只放公共特性；TLS、socks、gzip 等由需要的 crate 自己追加（cg-mihomo 只走本地 socket，不需要 TLS）
+# 只放公共特性；TLS、socks、gzip 等由需要的 crate 自己追加（cm-mihomo 只走本地 socket，不需要 TLS）
 reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
 # 只画内置的图标，不需要文字和位图
 resvg = { version = "0.49", default-features = false }

@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use cg_config::enhance::ScriptTrial;
-use cg_config::fs::{remove_if_exists, with_suffix, write_atomic};
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, SubscriptionUsage};
-use cg_config::subscription::{self, MAX_BODY_BYTES};
-use cg_config::{AppPaths, ConfigNames, ConfigStore, ProfileItem, ProfileKind, ProfileOption, Profiles, Uid, yaml};
+use cm_config::enhance::ScriptTrial;
+use cm_config::fs::{remove_if_exists, with_suffix, write_atomic};
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, SubscriptionUsage};
+use cm_config::subscription::{self, MAX_BODY_BYTES};
+use cm_config::{AppPaths, ConfigNames, ConfigStore, ProfileItem, ProfileKind, ProfileOption, Profiles, Uid, yaml};
 use futures::StreamExt;
 use parking_lot::Mutex;
 use serde_yaml_ng::Value;

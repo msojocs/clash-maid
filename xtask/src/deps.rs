@@ -11,16 +11,16 @@ use serde::Deserialize;
 
 /// 成员 → 它可以直接依赖的成员。新增成员时要加在这里
 const ALLOWED: [(&str, &[&str]); 8] = [
-    ("clash-maid", &["cg-core", "cg-config", "cg-mihomo", "cg-platform"]),
-    ("cg-core", &["cg-config", "cg-mihomo", "cg-platform", "cg-service-ipc"]),
-    ("cg-config", &[]),
-    ("cg-mihomo", &[]),
-    ("cg-platform", &[]),
-    ("cg-service-ipc", &[]),
+    ("clash-maid", &["cm-core", "cm-config", "cm-mihomo", "cm-platform"]),
+    ("cm-core", &["cm-config", "cm-mihomo", "cm-platform", "cm-service-ipc"]),
+    ("cm-config", &[]),
+    ("cm-mihomo", &[]),
+    ("cm-platform", &[]),
+    ("cm-service-ipc", &[]),
     // 特权服务保持小而可审计，不依赖内核管理和配置
-    ("clash-maid-service", &["cg-service-ipc"]),
+    ("clash-maid-service", &["cm-service-ipc"]),
     // 开发工具，不打包
-    ("xtask", &["cg-platform", "cg-service-ipc"]),
+    ("xtask", &["cm-platform", "cm-service-ipc"]),
 ];
 /// 只有它可以依赖 GPUI
 const UI_MEMBER: &str = "clash-maid";
@@ -136,7 +136,7 @@ fn check(meta: &Metadata) -> Result<Vec<String>> {
 mod tests {
     use super::*;
 
-    /// `edges` 是“依赖方 依赖 [dev]”，以 `cg-`、`clash-maid` 开头的是成员
+    /// `edges` 是“依赖方 依赖 [dev]”，以 `cm-`、`clash-maid` 开头的是成员
     fn meta(edges: &[&str]) -> Metadata {
         let mut names = BTreeSet::new();
         let mut deps: HashMap<&str, Vec<NodeDep>> = HashMap::new();
@@ -146,7 +146,7 @@ mod tests {
             let kind = parts.get(2).map(|k| k.to_string());
             deps.entry(parts[0]).or_default().push(NodeDep { pkg: parts[1].into(), dep_kinds: vec![DepKind { kind }] });
         }
-        let is_member = |n: &&&str| n.starts_with("cg-") || n.starts_with("clash-maid");
+        let is_member = |n: &&&str| n.starts_with("cm-") || n.starts_with("clash-maid");
         Metadata {
             packages: names.iter().map(|n| Package { id: n.to_string(), name: n.to_string() }).collect(),
             workspace_members: names.iter().filter(is_member).map(|n| n.to_string()).collect(),
@@ -162,31 +162,31 @@ mod tests {
     #[test]
     fn checks_the_direction() {
         let ok = meta(&[
-            "clash-maid cg-core",
+            "clash-maid cm-core",
             "clash-maid gpui-kit",
             "gpui-kit gpui-pre",
-            "cg-core cg-config",
-            "cg-core cg-service-ipc",
-            "cg-core tokio",
-            "clash-maid-service cg-service-ipc",
-            "cg-config gpui-kit dev",
+            "cm-core cm-config",
+            "cm-core cm-service-ipc",
+            "cm-core tokio",
+            "clash-maid-service cm-service-ipc",
+            "cm-config gpui-kit dev",
         ]);
         assert_eq!(check(&ok).unwrap(), Vec::<String>::new());
 
         let bad = meta(&[
-            "cg-config cg-core dev",
-            "clash-maid-service cg-service-ipc",
-            "cg-service-ipc helper",
+            "cm-config cm-core dev",
+            "clash-maid-service cm-service-ipc",
+            "cm-service-ipc helper",
             "helper gpui-pre",
-            "cg-extra cg-config",
+            "cm-extra cm-config",
         ]);
         assert_eq!(
             check(&bad).unwrap(),
             [
-                "cg-config must not depend on cg-core",
-                "cg-extra is not listed in xtask/src/deps.rs",
-                "cg-service-ipc pulls in gpui-pre; only clash-maid may depend on GPUI",
                 "clash-maid-service pulls in gpui-pre; only clash-maid may depend on GPUI",
+                "cm-config must not depend on cm-core",
+                "cm-extra is not listed in xtask/src/deps.rs",
+                "cm-service-ipc pulls in gpui-pre; only clash-maid may depend on GPUI",
             ]
         );
     }

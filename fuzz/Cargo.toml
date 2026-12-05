@@ -13,7 +13,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-cg-service-ipc = { path = "../crates/service-ipc" }
+cm-service-ipc = { path = "../crates/service-ipc" }
 libfuzzer-sys = "0.4"
 
 # 服务收到的消息

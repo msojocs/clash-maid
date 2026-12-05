@@ -3,8 +3,8 @@
 //! 表单中留空的字段不写入，沿用订阅自己的设置；表单之外的键原样保留。表单表示不了的内容（例如列表中有非字符串）
 //! 只能在 YAML 中修改。
 
-use cg_config::{DnsConfig, yaml};
-use cg_core::settings::Timing;
+use cm_config::{DnsConfig, yaml};
+use cm_core::settings::Timing;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::form::{Field, Form};

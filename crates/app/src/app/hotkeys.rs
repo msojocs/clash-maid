@@ -9,10 +9,10 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use cg_config::settings::HotkeySettings;
-use cg_config::{AppSettings, Effects};
-use cg_core::settings::{EffectHandler, Timing};
-use cg_core::{CoreError, ErrorKind};
+use cm_config::settings::HotkeySettings;
+use cm_config::{AppSettings, Effects};
+use cm_core::settings::{EffectHandler, Timing};
+use cm_core::{CoreError, ErrorKind};
 use futures::future::BoxFuture;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -255,7 +255,7 @@ impl Hotkeys {
 
     /// 按新设置注册。`strict` 时修改过的绑定注册失败会恢复原来的注册并返回错误，由设置服务回滚这次修改；
     /// 其余失败只记在 `problems` 里
-    fn sync(&mut self, settings: &HotkeySettings, strict: bool) -> cg_core::Result<()> {
+    fn sync(&mut self, settings: &HotkeySettings, strict: bool) -> cm_core::Result<()> {
         let previous = std::mem::replace(&mut self.applied, settings.clone());
         if let Err(e) = self.register(settings, &previous, strict) {
             let _ = self.register(&previous, &previous, false);
@@ -271,7 +271,7 @@ impl Hotkeys {
         let _ = self.register(&settings, &settings, false);
     }
 
-    fn register(&mut self, settings: &HotkeySettings, previous: &HotkeySettings, strict: bool) -> cg_core::Result<()> {
+    fn register(&mut self, settings: &HotkeySettings, previous: &HotkeySettings, strict: bool) -> cm_core::Result<()> {
         self.problems.clear();
         let mut wanted = HashMap::new();
         for (name, text) in &settings.bindings {
@@ -375,11 +375,11 @@ fn flush(manager: &GlobalHotKeyManager, removed: Option<HotKey>) {
 /// 设置变化后交给 GPUI 线程重新注册，等注册的结果
 struct HotkeyEffect {
     settings: watch::Receiver<Arc<AppSettings>>,
-    ui: async_channel::Sender<(HotkeySettings, oneshot::Sender<cg_core::Result<()>>)>,
+    ui: async_channel::Sender<(HotkeySettings, oneshot::Sender<cm_core::Result<()>>)>,
 }
 
 impl EffectHandler for HotkeyEffect {
-    fn run(&self, _: Effects) -> BoxFuture<'_, cg_core::Result<()>> {
+    fn run(&self, _: Effects) -> BoxFuture<'_, cm_core::Result<()>> {
         Box::pin(async move {
             let settings = self.settings.borrow().hotkeys.clone();
             let (tx, rx) = oneshot::channel();

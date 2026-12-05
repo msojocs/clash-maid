@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cg_config::settings::Theme as ThemeSetting;
-use cg_config::{AppSettings, Effects};
-use cg_core::settings::EffectHandler;
-use cg_core::{CoreError, ErrorKind};
+use cm_config::settings::Theme as ThemeSetting;
+use cm_config::{AppSettings, Effects};
+use cm_core::settings::EffectHandler;
+use cm_core::{CoreError, ErrorKind};
 use futures::future::BoxFuture;
 use gpui_kit::App;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
@@ -24,7 +24,7 @@ struct UiEffects {
 }
 
 impl EffectHandler for UiEffects {
-    fn run(&self, effect: Effects) -> BoxFuture<'_, cg_core::Result<()>> {
+    fn run(&self, effect: Effects) -> BoxFuture<'_, cm_core::Result<()>> {
         Box::pin(async move {
             if effect == Effects::AUTOSTART {
                 let enabled = self.settings.borrow().general.autostart;
@@ -36,8 +36,8 @@ impl EffectHandler for UiEffects {
     }
 }
 
-async fn sync_autostart(enabled: bool, launcher: PathBuf) -> cg_core::Result<()> {
-    let result = tokio::task::spawn_blocking(move || cg_platform::autostart::sync(enabled, &launcher))
+async fn sync_autostart(enabled: bool, launcher: PathBuf) -> cm_core::Result<()> {
+    let result = tokio::task::spawn_blocking(move || cm_platform::autostart::sync(enabled, &launcher))
         .await
         .map_err(|e| CoreError::internal(e.to_string()))?;
     match result {

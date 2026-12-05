@@ -1,7 +1,7 @@
 //! 从 Clash Verge Rev 的数据目录导入（docs/04-config.md §8.2）。
 //!
 //! 这里只读取 CVR 的文件并算出导入计划，不写任何文件，也绝不修改 CVR 的目录；
-//! 备份、落盘和生效由 cg-core 完成。
+//! 备份、落盘和生效由 cm-core 完成。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -156,7 +156,7 @@ pub enum Note {
     UnknownHotkey(String),
     /// dns_config.yaml 的 hosts 不是映射
     HostsInvalid,
-    // 以下由 cg-core 在执行导入时加入
+    // 以下由 cm-core 在执行导入时加入
     /// 导入前的数据已备份到这个目录
     BackedUp(PathBuf),
     /// 切换到 CVR 的当前订阅失败

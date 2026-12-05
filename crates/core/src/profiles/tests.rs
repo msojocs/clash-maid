@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use cg_config::fs::with_suffix;
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
+use cm_config::fs::with_suffix;
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
 use parking_lot::Mutex;
 use serde_yaml_ng::Value;
 

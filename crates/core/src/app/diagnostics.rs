@@ -1,7 +1,7 @@
 //! 导出诊断信息（docs/01-overview.md §8）：系统和版本、内核与系统代理的状态、脱敏后的设置和运行配置、
 //! 最近的日志，打成一个 zip。
 //!
-//! 所有内容都经过 [`cg_config::redact`]，用户目录换成 `~`；内核日志里记录访问了哪些网站的行整行去掉。
+//! 所有内容都经过 [`cm_config::redact`]，用户目录换成 `~`；内核日志里记录访问了哪些网站的行整行去掉。
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cg_config::fs::{with_suffix, write_atomic};
-use cg_config::{AppSettings, ClashBase, DnsConfig, Profiles, redact};
+use cm_config::fs::{with_suffix, write_atomic};
+use cm_config::{AppSettings, ClashBase, DnsConfig, Profiles, redact};
 use jiff::ZonedDateTime;
 use serde::Serialize;
 use serde_yaml_ng::{Mapping, Value};
@@ -159,7 +159,7 @@ impl Snapshot {
             (
                 "system",
                 map([
-                    ("os", cg_platform::os::name().into()),
+                    ("os", cm_platform::os::name().into()),
                     ("arch", std::env::consts::ARCH.into()),
                     ("kernel", optional(kernel_release())),
                     ("desktop", env("XDG_CURRENT_DESKTOP")),
@@ -370,7 +370,7 @@ mod tests {
                 service_version: None,
                 is_elevated: false,
                 tun_capable: false,
-                controller: cg_mihomo::Endpoint::Tcp {
+                controller: cm_mihomo::Endpoint::Tcp {
                     base: "http://127.0.0.1:9097/".parse().unwrap(),
                     secret: Some("s3cret".into()),
                 },

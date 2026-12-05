@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use cg_core::proxies::DelayState;
+use cm_core::proxies::DelayState;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rust_i18n::t;

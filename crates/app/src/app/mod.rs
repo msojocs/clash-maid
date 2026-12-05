@@ -25,16 +25,16 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cg_config::settings::{EnvType, Page};
-use cg_config::{AppSettings, ClashBase, Uid};
-use cg_core::core::service_admin::ServiceAction;
-use cg_core::events::CoreEvent;
-use cg_core::profiles::download::Strategy;
-use cg_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
-use cg_core::settings::Timing;
-use cg_core::{AppCore, CoreTask, ErrorKind};
-use cg_mihomo::TunnelMode;
-use cg_platform::install::Install;
+use cm_config::settings::{EnvType, Page};
+use cm_config::{AppSettings, ClashBase, Uid};
+use cm_core::core::service_admin::ServiceAction;
+use cm_core::events::CoreEvent;
+use cm_core::profiles::download::Strategy;
+use cm_core::profiles::{ImportOptions, ImportOutcome, UpdateOptions};
+use cm_core::settings::Timing;
+use cm_core::{AppCore, CoreTask, ErrorKind};
+use cm_mihomo::TunnelMode;
+use cm_platform::install::Install;
 use gpui_kit::{App, ClipboardItem, Global, KeyBinding, SharedString, Task};
 use rust_i18n::t;
 use tokio::sync::{broadcast, mpsc};
@@ -97,7 +97,7 @@ pub fn init(startup: Startup, cx: &mut App) {
     gpui_kit::component::set_icon_resolver(cx, |path, _| {
         (path == "icons/loader.svg").then(|| "icons/loader-circle.svg".into())
     });
-    cx.set_app_identity(cg_platform::APP_ID, cg_platform::APP_NAME);
+    cx.set_app_identity(cm_platform::APP_ID, cm_platform::APP_NAME);
 
     let models = Models::new(&core, cx);
     cx.set_global(AppGlobal {
@@ -256,12 +256,12 @@ fn init_macos_menus(cx: &mut App) {
     use gpui_kit::{Menu, MenuItem, SystemMenuType};
 
     cx.set_menus([
-        Menu::new(cg_platform::APP_NAME).items([
+        Menu::new(cm_platform::APP_NAME).items([
             MenuItem::action(t!("nav.settings").into_owned(), GoSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action(format!("Hide {}", cg_platform::APP_NAME), HideApp),
+            MenuItem::action(format!("Hide {}", cm_platform::APP_NAME), HideApp),
             MenuItem::action("Hide Others", HideOthers),
             MenuItem::action("Show All", ShowAll),
             MenuItem::separator(),
@@ -346,7 +346,7 @@ fn run_now(command: Command, shortcut: bool, cx: &mut App) {
 }
 
 /// 在前台等待一个 CoreTask：成功时显示返回的消息，失败时显示错误
-fn spawn_result(cx: &mut App, task: impl Future<Output = cg_core::Result<Option<String>>> + 'static) {
+fn spawn_result(cx: &mut App, task: impl Future<Output = cm_core::Result<Option<String>>> + 'static) {
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| match result {
@@ -621,7 +621,7 @@ fn on_event(event: CoreEvent, cx: &mut App) {
                 alert.show(cx);
             }
         }
-        CoreEvent::Notice(notice) if notice.key == cg_core::sysproxy::CONTENDED_NOTICE => {
+        CoreEvent::Notice(notice) if notice.key == cm_core::sysproxy::CONTENDED_NOTICE => {
             Alert::new("sysproxy-guard", Level::Warning, t!("notify.guard_paused_body"))
                 .title(t!(notice.key))
                 .action(Command::ResumeSysproxyGuard, t!("notify.resume_guard"))
@@ -643,7 +643,7 @@ fn on_event(event: CoreEvent, cx: &mut App) {
 
 /// 定时更新的结果只在没有窗口时发系统通知（有窗口时订阅卡片上能看到）。
 /// 失败只通知一次，重试时不重复；之后成功时再通知一次
-fn on_scheduled_update(uid: Uid, result: cg_core::Result<()>, cx: &mut App) {
+fn on_scheduled_update(uid: Uid, result: cm_core::Result<()>, cx: &mut App) {
     let has_window = window::handle(cx).is_some();
     let name = core(cx).profiles().get().find(uid.as_str()).map(|p| p.name.clone());
     let name = name.unwrap_or_else(|| uid.to_string());
@@ -725,7 +725,7 @@ fn handle_url(link: &str, cx: &mut App) {
         return;
     };
     let scheme = parsed.scheme();
-    if !(scheme == cg_platform::scheme::SHARED_SCHEME || scheme == cg_platform::scheme::OWN_SCHEME)
+    if !(scheme == cm_platform::scheme::SHARED_SCHEME || scheme == cm_platform::scheme::OWN_SCHEME)
         || parsed.host_str() != Some("install-config")
     {
         tracing::warn!(link, "unsupported link");
@@ -752,14 +752,14 @@ fn handle_url(link: &str, cx: &mut App) {
 /// 集成到桌面，程序换了位置时更新桌面文件
 fn register_scheme(cx: &mut App) {
     let install = &cx.global::<AppGlobal>().install;
-    if install.kind == cg_platform::install::InstallKind::Unknown || install.kind.is_packaged() {
+    if install.kind == cm_platform::install::InstallKind::Unknown || install.kind.is_packaged() {
         return;
     }
     let launcher = install.launcher.clone();
     core(cx).rt().spawn_blocking(move || {
         #[cfg(target_os = "linux")]
         {
-            use cg_platform::scheme::{self, Integration};
+            use cm_platform::scheme::{self, Integration};
             match scheme::integration(&launcher) {
                 Integration::None => return,
                 Integration::Current => {}
@@ -771,7 +771,7 @@ fn register_scheme(cx: &mut App) {
                 }
             }
         }
-        if let Err(e) = cg_platform::scheme::ensure_registered(&launcher) {
+        if let Err(e) = cm_platform::scheme::ensure_registered(&launcher) {
             tracing::warn!("cannot register the URL schemes: {e}");
         }
     });

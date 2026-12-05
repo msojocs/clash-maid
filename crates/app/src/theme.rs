@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use cg_config::settings::GeneralSettings;
+use cm_config::settings::GeneralSettings;
 use gpui_kit::base::TypographyTokens;
 use gpui_kit::component::{Colorize as _, ThemeConfig, ThemeMode, ThemeRegistry, try_parse_color};
 use gpui_kit::{App, Hsla, Rgba, SharedString};
@@ -24,9 +24,9 @@ pub fn choices(registry: &ThemeRegistry, mode: ThemeMode) -> Vec<Rc<ThemeConfig>
     registry.sorted_themes().into_iter().filter(|t| t.mode == mode).cloned().collect()
 }
 
-/// 应用默认主题色：与程序图标的粉色（`cg_platform::icon::APP_COLOR`）一致
+/// 应用默认主题色：与程序图标的粉色（`cm_platform::icon::APP_COLOR`）一致
 pub fn default_accent() -> Hsla {
-    let [r, g, b] = cg_platform::icon::APP_COLOR;
+    let [r, g, b] = cm_platform::icon::APP_COLOR;
     Rgba { r: f32::from(r) / 255., g: f32::from(g) / 255., b: f32::from(b) / 255., a: 1. }.into()
 }
 
@@ -240,11 +240,11 @@ mod tests {
 
     #[test]
     fn loads_themes_imported_from_cvr() {
-        use cg_config::cvr::{self, Current, Source};
+        use cm_config::cvr::{self, Current, Source};
         use gpui_kit::component::ThemeSet;
 
         let verge =
-            cg_config::yaml::parse_mapping("theme_setting: { primary_text: '#1c1917', success_color: '#15803d' }");
+            cm_config::yaml::parse_mapping("theme_setting: { primary_text: '#1c1917', success_color: '#15803d' }");
         let source = Source { verge: verge.unwrap(), ..Default::default() };
         let (settings, base, dns, profiles) = Default::default();
         let current = Current { settings: &settings, base: &base, dns: &dns, profiles: &profiles };

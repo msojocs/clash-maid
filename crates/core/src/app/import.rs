@@ -10,9 +10,9 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cg_config::cvr::{self, Current, Note, Part, Plan, ProfilesPlan, Report};
-use cg_config::fs::{create_private_dir, with_suffix, write_atomic};
-use cg_config::{AppPaths, Profiles};
+use cm_config::cvr::{self, Current, Note, Part, Plan, ProfilesPlan, Report};
+use cm_config::fs::{create_private_dir, with_suffix, write_atomic};
+use cm_config::{AppPaths, Profiles};
 
 use super::AppCore;
 use crate::error::{CoreError, Result};

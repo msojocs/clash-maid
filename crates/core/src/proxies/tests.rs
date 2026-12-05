@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use cg_config::settings::CoreChannel;
-use cg_mihomo::{Connection, Endpoint, TunnelMode};
+use cm_config::settings::CoreChannel;
+use cm_mihomo::{Connection, Endpoint, TunnelMode};
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -180,7 +180,7 @@ fn delay_map_prefers_the_newer_result() {
 
 #[test]
 fn test_url_priority() {
-    let mut settings = cg_config::settings::LatencySettings::default();
+    let mut settings = cm_config::settings::LatencySettings::default();
     let group: Proxy = from_json(json!({"name": "Fast", "type": "URLTest", "testUrl": FAST_URL}));
     let plain: Proxy = from_json(json!({"name": "Main", "type": "Selector"}));
     assert_eq!(test_url(Some(" http://custom/ "), Some(&group), &settings), "http://custom/");
@@ -286,7 +286,7 @@ impl Fake {
         MihomoError::Api { status, message: "fake".into() }
     }
 
-    async fn measure(&self, name: &str) -> cg_mihomo::Result<Delay> {
+    async fn measure(&self, name: &str) -> cm_mihomo::Result<Delay> {
         let testing = self.testing.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(testing, Ordering::SeqCst);
         tokio::time::sleep(TEST_TIME).await;

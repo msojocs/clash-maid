@@ -11,24 +11,24 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use cg_config::enhance::DnsOverrideState;
-use cg_config::settings::CoreChannel;
-use cg_config::{AppPaths, AppSettings, ConfigStore, Profiles};
-use cg_core::ErrorKind;
-use cg_core::controller::Controller;
-use cg_core::core::locator::CoreLocator;
-use cg_core::core::manager::{
+use cm_config::enhance::DnsOverrideState;
+use cm_config::settings::CoreChannel;
+use cm_config::{AppPaths, AppSettings, ConfigStore, Profiles};
+use cm_core::ErrorKind;
+use cm_core::controller::Controller;
+use cm_core::core::locator::CoreLocator;
+use cm_core::core::manager::{
     ApplyStrategy, CoreManager, CoreManagerDeps, CoreState, RunMode, RunState, ServiceHealth,
 };
-use cg_core::core::output::CoreOutput;
-use cg_core::core::service::ServiceClient;
-use cg_core::core::service_admin::{Ran, ServiceAction, ServiceAdmin, ServiceFiles};
-use cg_core::core::upgrade::{CoreUpdate, CoreUpgrader, Upgraded, UpgraderDeps};
-use cg_core::core::validator::Validator;
-use cg_core::events::CoreEvent;
-use cg_core::runtime::RuntimeConfig;
-use cg_mihomo::Endpoint;
-use cg_service_ipc::RuntimeBundle;
+use cm_core::core::output::CoreOutput;
+use cm_core::core::service::ServiceClient;
+use cm_core::core::service_admin::{Ran, ServiceAction, ServiceAdmin, ServiceFiles};
+use cm_core::core::upgrade::{CoreUpdate, CoreUpgrader, Upgraded, UpgraderDeps};
+use cm_core::core::validator::Validator;
+use cm_core::events::CoreEvent;
+use cm_core::runtime::RuntimeConfig;
+use cm_mihomo::Endpoint;
+use cm_service_ipc::RuntimeBundle;
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, watch};
@@ -39,7 +39,7 @@ const BASE: &str = "mode: rule\nlog-level: info\nproxies: []\n\
                     rules: ['MATCH,Select']\n";
 
 fn runtime(text: &str) -> Arc<RuntimeConfig> {
-    let config = cg_config::yaml::parse_mapping(text).unwrap();
+    let config = cm_config::yaml::parse_mapping(text).unwrap();
     Arc::new(RuntimeConfig {
         yaml: serde_yaml_ng::to_string(&config).unwrap(),
         config,

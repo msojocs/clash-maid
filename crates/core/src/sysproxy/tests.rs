@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicUsize;
 use std::time::SystemTime;
 
-use cg_config::settings::CoreChannel;
+use cm_config::settings::CoreChannel;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::sleep;
@@ -85,7 +85,7 @@ fn run_state(core: CoreState) -> Arc<RunState> {
         service_version: None,
         is_elevated: false,
         tun_capable: false,
-        controller: cg_mihomo::Endpoint::Tcp { base: "http://127.0.0.1:9090".parse().unwrap(), secret: None },
+        controller: cm_mihomo::Endpoint::Tcp { base: "http://127.0.0.1:9090".parse().unwrap(), secret: None },
         core_version: None,
         core_path: None,
         channel: CoreChannel::Stable,
@@ -99,12 +99,12 @@ fn running() -> CoreState {
 fn runtime_config(text: &str) -> Arc<RuntimeConfig> {
     Arc::new(RuntimeConfig {
         yaml: text.into(),
-        config: cg_config::yaml::parse_mapping(text).unwrap(),
+        config: cm_config::yaml::parse_mapping(text).unwrap(),
         exists_keys: Default::default(),
         chain_logs: Default::default(),
         discarded_keys: Vec::new(),
         warnings: Vec::new(),
-        dns_override: cg_config::enhance::DnsOverrideState::Disabled,
+        dns_override: cm_config::enhance::DnsOverrideState::Disabled,
         profile_uid: None,
         generated_at: SystemTime::now(),
         fingerprint: String::new(),

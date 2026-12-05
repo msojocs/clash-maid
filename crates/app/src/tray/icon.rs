@@ -6,7 +6,7 @@ use super::model::TrayIconKind;
 #[cfg(not(target_os = "macos"))]
 fn color(kind: TrayIconKind) -> [u8; 3] {
     match kind {
-        TrayIconKind::Idle => cg_platform::icon::APP_COLOR,
+        TrayIconKind::Idle => cm_platform::icon::APP_COLOR,
         TrayIconKind::SysProxy => [0x25, 0x63, 0xeb],
         TrayIconKind::Tun => [0x16, 0xa3, 0x4a],
         TrayIconKind::Error => [0xdc, 0x26, 0x26],
@@ -35,11 +35,11 @@ pub fn is_template(kind: TrayIconKind) -> bool {
 pub fn rgba(kind: TrayIconKind, size: u32) -> Vec<u8> {
     #[cfg(target_os = "macos")]
     {
-        cg_platform::icon::glyph_rgba(macos_color(kind), size)
+        cm_platform::icon::glyph_rgba(macos_color(kind), size)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        cg_platform::icon::rgba(color(kind), size)
+        cm_platform::icon::rgba(color(kind), size)
     }
 }
 

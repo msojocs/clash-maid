@@ -22,8 +22,8 @@ mod winsec;
 use std::path::Path;
 use std::process::ExitCode;
 
-use cg_service_ipc::{Owner, Request, Response};
 use cli::Command;
+use cm_service_ipc::{Owner, Request, Response};
 use layout::Layout;
 use users::AllowedUsers;
 
@@ -129,12 +129,12 @@ fn edit_users(layout: &Layout, edit: impl FnOnce(&mut AllowedUsers) -> bool) -> 
 }
 
 async fn status(layout: &Layout) -> Result<(), String> {
-    let mut client = cg_service_ipc::client::Client::connect(&layout.endpoint, VERSION)
+    let mut client = cm_service_ipc::client::Client::connect(&layout.endpoint, VERSION)
         .await
         .map_err(|e| format!("cannot connect to {}: {e}", layout.endpoint))?;
     let status = match client.call(&Request::GetStatus).await.map_err(|e| e.to_string())? {
         Response::Status(status) => status,
-        other => return Err(cg_service_ipc::client::unexpected(other).to_string()),
+        other => return Err(cm_service_ipc::client::unexpected(other).to_string()),
     };
     println!("service {} (protocol {})", status.service_version, status.protocol);
     println!("authorized: {}", if status.authorized { "yes" } else { "no" });

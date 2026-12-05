@@ -42,7 +42,7 @@ impl Validator {
 
         let file = self.check_file.clone();
         let data = yaml.as_bytes().to_vec();
-        tokio::task::spawn_blocking(move || cg_config::fs::write_atomic(&file, &data, false)).await??;
+        tokio::task::spawn_blocking(move || cm_config::fs::write_atomic(&file, &data, false)).await??;
 
         let mut cmd = Command::new(&core.path);
         cmd.arg("-t")
@@ -55,10 +55,10 @@ impl Validator {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        cg_platform::process::harden_sidecar(&mut cmd);
-        let run = async { cg_platform::process::spawn(&mut cmd).await?.wait_with_output().await };
+        cm_platform::process::harden_sidecar(&mut cmd);
+        let run = async { cm_platform::process::spawn(&mut cmd).await?.wait_with_output().await };
         let output = tokio::time::timeout(CHECK_TIMEOUT, run).await;
-        let _ = cg_config::fs::remove_if_exists(&self.check_file);
+        let _ = cm_config::fs::remove_if_exists(&self.check_file);
         let output = output
             .map_err(|_| CoreError::new(ErrorKind::ConfigInvalid, "config validation timed out"))?
             .map_err(|e| {

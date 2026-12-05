@@ -220,7 +220,7 @@ mod systemd {
     mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use cg_service_ipc::CoreChannel;
+        use cm_service_ipc::CoreChannel;
 
         use super::*;
         use crate::testutil;
@@ -436,7 +436,7 @@ mod launchd {
 
     async fn wait_ready(layout: &Layout) -> Result<(), String> {
         for _ in 0..50 {
-            if cg_service_ipc::client::Client::connect(&layout.endpoint, crate::VERSION).await.is_ok() {
+            if cm_service_ipc::client::Client::connect(&layout.endpoint, crate::VERSION).await.is_ok() {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -483,7 +483,7 @@ mod launchd {
     mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use cg_service_ipc::CoreChannel;
+        use cm_service_ipc::CoreChannel;
 
         use super::*;
         use crate::testutil;
@@ -537,7 +537,7 @@ mod scm {
     use std::process::Command;
     use std::time::Duration;
 
-    use cg_service_ipc::CoreChannel;
+    use cm_service_ipc::CoreChannel;
     use windows_service::service::{
         Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceErrorControl, ServiceFailureActions,
         ServiceFailureResetPeriod, ServiceInfo, ServiceStartType, ServiceState, ServiceType,

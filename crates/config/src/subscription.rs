@@ -1,4 +1,4 @@
-//! 订阅下载结果的解析（docs/05-profiles.md §4.2）。下载本身由 cg-core 负责。
+//! 订阅下载结果的解析（docs/05-profiles.md §4.2）。下载本身由 cm-core 负责。
 
 use base64::Engine;
 use base64::alphabet;

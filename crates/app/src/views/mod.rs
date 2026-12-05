@@ -21,9 +21,9 @@ mod unlock;
 
 use std::time::Duration;
 
-use cg_config::AppSettings;
-use cg_config::settings::Page;
-use cg_core::settings::Timing;
+use cm_config::AppSettings;
+use cm_config::settings::Page;
+use cm_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
@@ -340,7 +340,7 @@ impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = match self.page {
             Page::Settings => page_title(Page::Settings),
-            page => SharedString::from(format!("{} — {}", cg_platform::APP_NAME, page_title(page))),
+            page => SharedString::from(format!("{} — {}", cm_platform::APP_NAME, page_title(page))),
         };
         let page = self.render_page(window, cx);
         let slide_px = self.page_slide_px;

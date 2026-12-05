@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{fs, io};
 
-use cg_config::fs::create_private_dir;
-use cg_config::settings::CoreChannel;
-use cg_platform::elevation::{self, Elevated, ElevationError};
+use cm_config::fs::create_private_dir;
+use cm_config::settings::CoreChannel;
+use cm_platform::elevation::{self, Elevated, ElevationError};
 use sha2::{Digest, Sha256};
 
 use crate::error::{CoreError, ErrorKind, Result};
@@ -249,7 +249,7 @@ fn current_user() -> Result<String> {
 
 #[cfg(windows)]
 fn current_user() -> Result<String> {
-    cg_platform::identity::current_user_sid()
+    cm_platform::identity::current_user_sid()
         .map_err(|e| CoreError::with_source(ErrorKind::Internal, format!("cannot read the current user: {e}"), e))
 }
 

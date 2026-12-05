@@ -98,27 +98,27 @@ clash-verge-rev（下称 **CVR**）是目前最流行的 mihomo 桌面客户端�
 ┌───────────────────────────────────────────────────────────────────┐
 │ 表现层  crates/app  (唯一依赖 gpui-kit 的 crate)                    │
 │   Window / TitleBar / Sidebar / Pages / Widgets                    │
-│   Models (Entity<...>)：订阅 cg-core 的快照与事件，驱动重绘          │
+│   Models (Entity<...>)：订阅 cm-core 的快照与事件，驱动重绘          │
 │   托盘、快捷键、单实例消息 → 转成 Action                             │
 ├───────────────────────────────────────────────────────────────────┤
-│ 应用服务层  crates/core  (cg-core, 无 UI)                           │
+│ 应用服务层  crates/core  (cm-core, 无 UI)                           │
 │   AppCore：对外门面；命令 API + 事件总线 + 快照                       │
 │   CoreManager(actor) · ProfileService · UpdateScheduler            │
 │   SysProxyService · StreamHub(traffic/logs/conns) · BackupService  │
 ├───────────────────────────────────────────────────────────────────┤
 │ 领域与基础设施层                                                     │
-│   cg-config  配置模型 / 持久化 / 迁移 / 增强管道 / JS 脚本             │
-│   cg-mihomo  mihomo REST + WebSocket 客户端与数据模型                │
-│   cg-platform 系统代理 / 自启 / 单实例 / URL scheme / 托盘 / 热键 / 权限 │
-│   cg-service-ipc  与特权服务通信的协议与客户端                        │
+│   cm-config  配置模型 / 持久化 / 迁移 / 增强管道 / JS 脚本             │
+│   cm-mihomo  mihomo REST + WebSocket 客户端与数据模型                │
+│   cm-platform 系统代理 / 自启 / 单实例 / URL scheme / 托盘 / 热键 / 权限 │
+│   cm-service-ipc  与特权服务通信的协议与客户端                        │
 └───────────────────────────────────────────────────────────────────┘
-            独立进程：clash-maid-service（cg-service）、mihomo
+            独立进程：clash-maid-service（cm-service）、mihomo
 ```
 
 ### 5.2 设计原则
 
-1. **UI 与业务分离**：`cg-core` 及以下的 crate 都不依赖 GPUI，可以无界面运行和测试，也给将来做 CLI 或无头模式留了余地。
-2. **单一事实来源**：设置、订阅、运行时配置只存在于 `cg-core` 中。UI 拿到的是只读快照（`Arc<T>`），要修改只能发命令。
+1. **UI 与业务分离**：`cm-core` 及以下的 crate 都不依赖 GPUI，可以无界面运行和测试，也给将来做 CLI 或无头模式留了余地。
+2. **单一事实来源**：设置、订阅、运行时配置只存在于 `cm-core` 中。UI 拿到的是只读快照（`Arc<T>`），要修改只能发命令。
 3. **串行化有状态操作**：内核生命周期、配置应用、系统代理这类有状态操作，各由一个 actor（单个 tokio 任务加命令队列）负责，避免锁顺序问题。
 4. **最小权限**：主程序以普通用户权限运行。只有 TUN 需要特权，由独立服务承担，且该服务只执行可信位置中的内核（见 [03-service.md](03-service.md)）。
 5. **不监听 TCP**：内核控制器、单实例通信、服务 IPC 一律走本地 socket 或命名管道。只有两处例外，且都由用户显式开启：PAC 服务，以及供第三方面板使用的外部控制器。
@@ -139,12 +139,12 @@ clash-maid/
 │   │   ├── src/widgets/        # 复用组件：DelayBadge、TrafficChart、ProxyCard、ProfileCard、YamlEditor ...
 │   │   ├── src/tray.rs         # 状态 → TrayModel；TrayEvent → Action
 │   │   └── locales/            # rust-i18n：zh-CN.yml / en.yml ...
-│   ├── core/                   # cg-core：AppCore、CoreManager、ProfileService、调度、StreamHub
-│   ├── mihomo/                 # cg-mihomo：REST/WS 客户端（纯库）
-│   ├── config/                 # cg-config：模型、ConfigStore、迁移、enhance、script
-│   ├── platform/               # cg-platform：sysproxy / autostart / single_instance / scheme / tray / hotkey / elevation / paths
+│   ├── core/                   # cm-core：AppCore、CoreManager、ProfileService、调度、StreamHub
+│   ├── mihomo/                 # cm-mihomo：REST/WS 客户端（纯库）
+│   ├── config/                 # cm-config：模型、ConfigStore、迁移、enhance、script
+│   ├── platform/               # cm-platform：sysproxy / autostart / single_instance / scheme / tray / hotkey / elevation / paths
 │   ├── service/                # [bin] clash-maid-service
-│   └── service-ipc/            # cg-service-ipc：协议类型 + 客户端
+│   └── service-ipc/            # cm-service-ipc：协议类型 + 客户端
 ├── assets/                     # 应用图标、托盘图标（ico/png）、内置主题 json、默认 PAC、第三方许可证清单
 ├── packaging/                  # NSIS 脚本、deb/rpm 元数据、.desktop、systemd unit 模板
 ├── xtask/                      # cargo xtask：golden、licenses、deps、fetch-core、bundle、release-manifest
@@ -182,12 +182,12 @@ app ──▶ core ──▶ config
 
 GPUI 有自己的执行器，不提供 tokio reactor。如果在 `cx.spawn` 里直接 `await` 一个 reqwest 的 future，会 panic（`there is no reactor running`）。约定如下：
 
-1. **`cg-core` 的公开 async API 一律在内部 `spawn` 到 tokio 上，然后返回 `JoinHandle`**（与执行器无关的 future）。这样 UI 侧可以在任意执行器里安全地 `await`。
+1. **`cm-core` 的公开 async API 一律在内部 `spawn` 到 tokio 上，然后返回 `JoinHandle`**（与执行器无关的 future）。这样 UI 侧可以在任意执行器里安全地 `await`。
 2. `tokio::sync`（`watch`、`broadcast`、`mpsc`、`oneshot`）与执行器无关，可以直接在 GPUI 任务里 `await`。
 3. 时间相关的逻辑（防抖、轮询）放在 tokio 侧。UI 侧只用 `cx.background_executor().timer()` 做纯 UI 动画或节流。
 
 ```rust
-// cg-core：对外 API 的统一模式
+// cm-core：对外 API 的统一模式
 impl AppCore {
     pub fn import_profile(&self, url: Url, opts: ImportOptions) -> CoreTask<ProfileUid> {
         let svc = self.profiles.clone();
@@ -244,7 +244,7 @@ UI 侧的 `app::models` 为每类快照维护一个 `Entity<XxxModel>`。启动�
 
 ## 8. 错误处理与日志
 
-- 库 crate 用 `thiserror` 定义错误；`cg-core` 对外统一成 `CoreError { kind: ErrorKind, detail: String, source: Option<...> }`。
+- 库 crate 用 `thiserror` 定义错误；`cm-core` 对外统一成 `CoreError { kind: ErrorKind, detail: String, source: Option<...> }`。
 - `ErrorKind` 对应一个 i18n key（例如 `error.core.start_failed`），UI 通过 `e.localized()` 显示，`detail` 放进可展开的详情。
 - 错误展示：窗口存在时用 `window.push_notification`（应用内 toast）；没有窗口时，重要错误（内核崩溃、订阅更新失败）用系统通知，其余只写日志。
 - 日志文件放在 `<data>/logs/`：
@@ -253,10 +253,10 @@ UI 侧的 `app::models` 为每类快照维护一个 `Entity<XxxModel>`。启动�
   - 启动时删除超过保留天数（默认 7 天）的旧文件，正在写的文件不删；
   - `service.log`：只由服务写入，保存在服务自己的目录中，UI 通过 IPC 读取。
 - 内存里保留最近 200 行内核输出。内核启动失败时把它们附在错误详情里，避免用户还要去翻日志文件。
-- 设置页提供**导出诊断信息**：系统信息、版本、脱敏后的设置、最近日志，打成一个 zip（`cg-core::app::diagnostics`，只写自己需要的最小 zip）。
+- 设置页提供**导出诊断信息**：系统信息、版本、脱敏后的设置、最近日志，打成一个 zip（`cm-core::app::diagnostics`，只写自己需要的最小 zip）。
   - 默认存到下载目录；没有文件选择门户时直接存到那里，提示保存位置；
   - `info.yaml`：系统（OS、架构、内核版本、桌面、代理环境变量）、界面补充的版本 / GPU / 缩放、内核与系统代理的状态、运行配置的生成结果；
   - `settings.yaml`、`clash-base.yaml`、`dns.yaml`、`profiles.yaml`，以及运行配置（节点只留名字和类型，规则和内联 provider 只留条数）；
   - 日志：`app.log` 最后 2 MB、`core.log` 最后 1 MB（不够时接着取滚动出去的旧文件），最近 5 份崩溃记录；
-  - 脱敏（`cg-config::redact`）：`secret`、`password`、`uuid`、`*-key` 这类键的值换成 `***`（空值保留，看得出有没有设置）；文本中的链接隐藏用户信息、查询参数和像 token 的路径段，分享链接（`vmess://` 等）整个隐藏；用户目录换成 `~`；
+  - 脱敏（`cm-config::redact`）：`secret`、`password`、`uuid`、`*-key` 这类键的值换成 `***`（空值保留，看得出有没有设置）；文本中的链接隐藏用户信息、查询参数和像 token 的路径段，分享链接（`vmess://` 等）整个隐藏；用户目录换成 `~`；
   - `core.log` 中记录连接、DNS 查询、嗅探的行整行去掉，文件开头写明去掉了多少行，避免泄露访问过的网站。

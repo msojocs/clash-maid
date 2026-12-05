@@ -1,5 +1,5 @@
 [package]
-name = "cg-mihomo"
+name = "cm-mihomo"
 description = "mihomo REST + WebSocket client over unix socket / named pipe"
 version.workspace = true
 edition.workspace = true
@@ -23,7 +23,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-# 与整个工作区一起测试时 reqwest 带有 cg-core 打开的 `rustls-no-provider`，构造客户端前要装好后端
+# 与整个工作区一起测试时 reqwest 带有 cm-core 打开的 `rustls-no-provider`，构造客户端前要装好后端
 rustls.workspace = true
 tempfile.workspace = true
 

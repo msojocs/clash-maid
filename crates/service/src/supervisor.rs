@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cg_service_ipc::{ControllerAddr, CoreChannel, ErrorCode, Event, Response, RunningCore, RuntimeBundle};
+use cm_service_ipc::{ControllerAddr, CoreChannel, ErrorCode, Event, Response, RunningCore, RuntimeBundle};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::check::{self, CheckError};

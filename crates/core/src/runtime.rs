@@ -5,12 +5,12 @@ use std::io;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cg_config::enhance::{
+use cm_config::enhance::{
     ChainItem, ChainLog, ChainLogLevel, DnsOverrideState, EnhanceInput, GlobalChain, LoadedProfile, LocalController,
     ProfileChain, ScriptLimits, ScriptTrial,
 };
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
-use cg_config::{AppPaths, AppSettings, ClashBase, DnsConfig, ProfileKind, Profiles, Uid, enhance, yaml};
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
+use cm_config::{AppPaths, AppSettings, ClashBase, DnsConfig, ProfileKind, Profiles, Uid, enhance, yaml};
 use serde_yaml_ng::{Mapping, Value};
 use sha2::{Digest, Sha256};
 
@@ -226,7 +226,7 @@ fn read_text(paths: &AppPaths, input: &GenerateInput, uid: &Uid, file: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use cg_config::ProfileItem;
+    use cm_config::ProfileItem;
 
     use super::*;
 

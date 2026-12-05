@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use cg_config::{AppSettings, ConfigStore, Effects, ProfileItem, ProfileKind, Uid};
+use cm_config::{AppSettings, ConfigStore, Effects, ProfileItem, ProfileKind, Uid};
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::runtime::Handle;
@@ -343,7 +343,7 @@ fn unix_now() -> u64 {
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use cg_config::ProfileOption;
+    use cm_config::ProfileOption;
 
     use super::*;
     use crate::profiles::download::tests::{response, serve};

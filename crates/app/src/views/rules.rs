@@ -3,7 +3,7 @@
 
 use std::time::SystemTime;
 
-use cg_mihomo::{Rule, RuleProvider};
+use cm_mihomo::{Rule, RuleProvider};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};

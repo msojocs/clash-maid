@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cg_config::{AppSettings, ConfigStore};
+use cm_config::{AppSettings, ConfigStore};
 use parking_lot::Mutex;
 use reqwest::StatusCode;
 use tokio::sync::watch;
@@ -115,8 +115,8 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::SystemTime;
 
-    use cg_config::settings::CoreChannel;
-    use cg_mihomo::Endpoint;
+    use cm_config::settings::CoreChannel;
+    use cm_mihomo::Endpoint;
     use tokio::net::TcpListener;
 
     use super::*;
@@ -201,12 +201,12 @@ mod tests {
         let config = |text: &str| {
             Some(Arc::new(RuntimeConfig {
                 yaml: text.into(),
-                config: cg_config::yaml::parse_mapping(text).unwrap(),
+                config: cm_config::yaml::parse_mapping(text).unwrap(),
                 exists_keys: Default::default(),
                 chain_logs: Default::default(),
                 discarded_keys: Vec::new(),
                 warnings: Vec::new(),
-                dns_override: cg_config::enhance::DnsOverrideState::Disabled,
+                dns_override: cm_config::enhance::DnsOverrideState::Disabled,
                 profile_uid: None,
                 generated_at: SystemTime::now(),
                 fingerprint: String::new(),

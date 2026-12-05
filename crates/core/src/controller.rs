@@ -1,12 +1,12 @@
 //! 应用自己连接内核所用的本地控制器（docs/02-core.md §7.1）。
 //!
 //! mihomo 对 unix socket 和命名管道上的请求不校验 secret，访问控制完全依赖
-//! socket 父目录的权限（Linux）或管道的 ACL（Windows）。命名规则见 `cg_platform::ipc`。
+//! socket 父目录的权限（Linux）或管道的 ACL（Windows）。命名规则见 `cm_platform::ipc`。
 
-use cg_config::AppPaths;
-use cg_config::enhance::LocalController;
-use cg_mihomo::Endpoint;
-use cg_platform::ipc;
+use cm_config::AppPaths;
+use cm_config::enhance::LocalController;
+use cm_mihomo::Endpoint;
+use cm_platform::ipc;
 use tokio::process::Command;
 
 use crate::error::{CoreError, ErrorKind, Result};
@@ -28,7 +28,7 @@ impl Controller {
         }
         #[cfg(windows)]
         {
-            let sid = cg_platform::identity::current_user_sid().map_err(|e| {
+            let sid = cm_platform::identity::current_user_sid().map_err(|e| {
                 CoreError::with_source(ErrorKind::Internal, format!("cannot determine the current user SID: {e}"), e)
             })?;
             let name = ipc::pipe_name("mihomo", &sid, paths.data_dir());
@@ -57,7 +57,7 @@ impl Controller {
             ipc::prepare_socket_dir(dir).map_err(|e| {
                 CoreError::with_source(ErrorKind::Io, format!("cannot prepare {}: {e}", dir.display()), e)
             })?;
-            cg_config::fs::remove_if_exists(path)?;
+            cm_config::fs::remove_if_exists(path)?;
         }
         Ok(())
     }

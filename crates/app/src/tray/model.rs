@@ -1,10 +1,10 @@
 //! 托盘内容（docs/07-platform.md §1.1–1.2）：由各快照纯函数地计算，平台后端只负责显示
 
-use cg_config::settings::{Page, TrayClickAction, TrayProxyGroups};
-use cg_config::{AppSettings, ClashBase, Profiles, Uid};
-use cg_core::core::manager::{CoreState, RunState};
-use cg_core::proxies::{DelayMap, GroupView, ProxyView, test_url};
-use cg_mihomo::ProxyKind;
+use cm_config::settings::{Page, TrayClickAction, TrayProxyGroups};
+use cm_config::{AppSettings, ClashBase, Profiles, Uid};
+use cm_core::core::manager::{CoreState, RunState};
+use cm_core::proxies::{DelayMap, GroupView, ProxyView, test_url};
+use cm_mihomo::ProxyKind;
 use rust_i18n::t;
 
 use crate::command::Command;
@@ -135,7 +135,7 @@ pub fn build(inputs: &TrayInputs<'_>) -> TrayModel {
     let mode = base.mode();
     let mut menu = Vec::new();
 
-    let mut title = format!("{} · {}", cg_platform::APP_NAME, mode_label(mode));
+    let mut title = format!("{} · {}", cm_platform::APP_NAME, mode_label(mode));
     if let Some(current) = profiles.current_item() {
         title.push_str(" · ");
         title.push_str(&current.name);
@@ -273,7 +273,7 @@ fn profiles_menu(profiles: &Profiles) -> MenuEntry {
 
 /// 第一行是应用名和当前订阅，其后是当前节点和速率，截断到 Windows 的长度上限
 pub fn tooltip(profile: Option<&str>, node: Option<&str>, up: u64, down: u64) -> String {
-    let mut text = cg_platform::APP_NAME.to_owned();
+    let mut text = cm_platform::APP_NAME.to_owned();
     if let Some(profile) = profile {
         text.push_str(" · ");
         text.push_str(profile);
@@ -301,9 +301,9 @@ fn truncate_utf16(text: &str, limit: usize) -> &str {
 mod tests {
     use std::collections::HashMap;
 
-    use cg_config::{ProfileItem, ProfileKind};
-    use cg_core::core::manager::{RunMode, ServiceHealth};
-    use cg_mihomo::{Endpoint, Proxy, TunnelMode};
+    use cm_config::{ProfileItem, ProfileKind};
+    use cm_core::core::manager::{RunMode, ServiceHealth};
+    use cm_mihomo::{Endpoint, Proxy, TunnelMode};
     use serde_json::json;
 
     use super::*;
@@ -423,7 +423,7 @@ mod tests {
         let base = ClashBase::default();
         let pick = MenuId::SelectProxy { group: "Pick".into(), node: "node-0".into() };
 
-        let failed = CoreState::Failed { error: cg_core::CoreError::internal("x"), last_output: Vec::new() };
+        let failed = CoreState::Failed { error: cm_core::CoreError::internal("x"), last_output: Vec::new() };
         let run = run_state(failed, true);
         let model = build(&TrayInputs {
             settings: &settings,

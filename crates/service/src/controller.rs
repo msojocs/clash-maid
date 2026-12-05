@@ -6,7 +6,7 @@
 
 use std::io;
 
-use cg_service_ipc::ControllerAddr;
+use cm_service_ipc::ControllerAddr;
 
 use crate::layout::Layout;
 use crate::users::UserId;

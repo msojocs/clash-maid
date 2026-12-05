@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use cg_core::AppCore;
-use cg_core::streams::{ConnectionEntry, ConnectionsView};
+use cm_core::AppCore;
+use cm_core::streams::{ConnectionEntry, ConnectionsView};
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use jiff::Timestamp;
 
@@ -218,7 +218,7 @@ fn compare(a: &ConnectionEntry, b: &ConnectionEntry, key: SortKey, now: Timestam
 
 #[cfg(test)]
 mod tests {
-    use cg_mihomo::{ConnMetadata, Connection};
+    use cm_mihomo::{ConnMetadata, Connection};
 
     use super::*;
 

@@ -1,4 +1,4 @@
-//! 系统代理的读写（docs/07-platform.md §2.2–2.3）。何时写、守护和恢复原设置由 cg-core 负责。
+//! 系统代理的读写（docs/07-platform.md §2.2–2.3）。何时写、守护和恢复原设置由 cm-core 负责。
 //!
 //! 所有方法都是阻塞调用（WinINet 或外部命令），在异步代码中要放进 `spawn_blocking`。
 

@@ -7,15 +7,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::{AppSettings, ClashBase, DnsConfig, Profiles, Uid};
-use cg_core::core::manager::RunState;
-use cg_core::profiles::TaskStatus;
-use cg_core::proxies::{DelayMap, ProxyView};
-use cg_core::runtime::RuntimeConfig;
-use cg_core::settings::Timing;
-use cg_core::sysproxy::SysProxyStatus;
-use cg_core::{AppCore, CoreTask};
-use cg_mihomo::Traffic;
+use cm_config::{AppSettings, ClashBase, DnsConfig, Profiles, Uid};
+use cm_core::core::manager::RunState;
+use cm_core::profiles::TaskStatus;
+use cm_core::proxies::{DelayMap, ProxyView};
+use cm_core::runtime::RuntimeConfig;
+use cm_core::settings::Timing;
+use cm_core::sysproxy::SysProxyStatus;
+use cm_core::{AppCore, CoreTask};
+use cm_mihomo::Traffic;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use tokio::sync::watch;
 

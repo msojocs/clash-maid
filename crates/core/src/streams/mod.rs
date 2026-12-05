@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use cg_mihomo::{ConnectionsSnapshot, EventStream, LogLevel, LogMessage, Memory, MihomoClient, Traffic};
+use cm_mihomo::{ConnectionsSnapshot, EventStream, LogLevel, LogMessage, Memory, MihomoClient, Traffic};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::runtime::Handle;
@@ -32,7 +32,7 @@ const BACKOFF_MAX: Duration = Duration::from_secs(5);
 /// 连接快照的推送间隔
 pub const CONNECTIONS_INTERVAL: Duration = Duration::from_secs(1);
 
-type Connect<T> = BoxFuture<'static, cg_mihomo::Result<EventStream<T>>>;
+type Connect<T> = BoxFuture<'static, cm_mihomo::Result<EventStream<T>>>;
 
 /// 实时流的来源。测试中用假的实现代替内核。
 pub trait Source: Send + Sync + 'static {

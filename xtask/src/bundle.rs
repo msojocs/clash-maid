@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
-use cg_platform::install::{INSTALL_KIND_FILE, InstallKind};
-use cg_platform::{APP_ID, APP_NAME, icon};
+use cm_platform::install::{INSTALL_KIND_FILE, InstallKind};
+use cm_platform::{APP_ID, APP_NAME, icon};
 use flate2::{Compression, GzBuilder};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,7 +20,7 @@ const HOMEPAGE: &str = env!("CARGO_PKG_REPOSITORY");
 const LINUX: &str = "packaging/linux";
 const NOTICE: &str = "packaging/NOTICE";
 const NSIS_SCRIPT: &str = "packaging/windows/clash-maid.nsi";
-/// 与 `cg_config::paths::PORTABLE_MARKER` 相同；不为一个常量依赖 cg-config
+/// 与 `cm_config::paths::PORTABLE_MARKER` 相同；不为一个常量依赖 cm-config
 const PORTABLE_MARKER: &str = ".portable";
 const UNIT_TEMPLATE: &str = "crates/service/dist/clash-maid-service.service.in";
 const RPM_SPEC: &str = "packaging/linux/rpm/clash-maid.spec.in";
@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn tree_sets_modes_and_lists_files() {
-        let dir = std::env::temp_dir().join(format!("cg-xtask-tree-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cm-xtask-tree-{}", std::process::id()));
         let tree = Tree { root: dir.join("pkg") };
         tree.put("usr/bin/a", "a", 0o755).unwrap();
         tree.put("usr/share/b", vec![0; 1025], 0o644).unwrap();

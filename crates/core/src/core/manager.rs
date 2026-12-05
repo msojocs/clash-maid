@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use cg_config::settings::CoreChannel;
-use cg_config::{AppPaths, AppSettings, ConfigStore, Profiles};
-use cg_mihomo::{Endpoint, MihomoClient};
-use cg_service_ipc::client::Watcher;
-use cg_service_ipc::{Event as ServiceEvent, IpcError, RuntimeBundle};
+use cm_config::settings::CoreChannel;
+use cm_config::{AppPaths, AppSettings, ConfigStore, Profiles};
+use cm_mihomo::{Endpoint, MihomoClient};
+use cm_service_ipc::client::Watcher;
+use cm_service_ipc::{Event as ServiceEvent, IpcError, RuntimeBundle};
 use futures::future::BoxFuture;
 use parking_lot::Mutex;
 use serde_yaml_ng::Value;
@@ -867,7 +867,7 @@ impl Actor {
     async fn write_config(&self, yaml: &str) -> Result<()> {
         let path = self.deps.paths.runtime_config_file();
         let data = yaml.as_bytes().to_vec();
-        tokio::task::spawn_blocking(move || cg_config::fs::write_atomic(&path, &data, false)).await??;
+        tokio::task::spawn_blocking(move || cm_config::fs::write_atomic(&path, &data, false)).await??;
         Ok(())
     }
 

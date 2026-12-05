@@ -4,9 +4,9 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use cg_core::AppCore;
-use cg_core::core::manager::ServiceHealth;
-use cg_core::updater::{AppUpdate, AppUpdateProgress, DownloadedUpdate};
+use cm_core::AppCore;
+use cm_core::core::manager::ServiceHealth;
+use cm_core::updater::{AppUpdate, AppUpdateProgress, DownloadedUpdate};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::progress::Progress;

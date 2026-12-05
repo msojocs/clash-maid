@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
-use cg_config::enhance::{ChainLog, ChainLogLevel, Delta, KeyChange, ScriptTrial, Shape};
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
-use cg_config::{Profiles, Uid};
-use cg_core::CoreTask;
+use cm_config::enhance::{ChainLog, ChainLogLevel, Delta, KeyChange, ScriptTrial, Shape};
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
+use cm_config::{Profiles, Uid};
+use cm_core::CoreTask;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;

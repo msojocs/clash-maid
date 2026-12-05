@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::settings::CoreChannel;
-use cg_mihomo::Endpoint;
-use cg_service_ipc::client::{self, Client, Watcher};
-use cg_service_ipc::{self as ipc, ControllerAddr, ErrorCode, IpcError, Request, Response, RuntimeBundle};
+use cm_config::settings::CoreChannel;
+use cm_mihomo::Endpoint;
+use cm_service_ipc::client::{self, Client, Watcher};
+use cm_service_ipc::{self as ipc, ControllerAddr, ErrorCode, IpcError, Request, Response, RuntimeBundle};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::manager::{RunMode, ServiceHealth};

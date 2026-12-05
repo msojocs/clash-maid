@@ -11,7 +11,7 @@ use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use cg_config::subscription::percent_decode;
+use cm_config::subscription::percent_decode;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -166,7 +166,7 @@ fn cached(dir: &Path, stem: &str) -> Option<PathBuf> {
 fn store(dir: &Path, stem: &str, bytes: &[u8]) -> Result<PathBuf> {
     let ext = image_ext(bytes).ok_or_else(|| CoreError::new(ErrorKind::Unsupported, "the icon is not an image"))?;
     let path = dir.join(format!("{stem}.{ext}"));
-    cg_config::fs::write_atomic(&path, bytes, false)?;
+    cm_config::fs::write_atomic(&path, bytes, false)?;
     Ok(path)
 }
 

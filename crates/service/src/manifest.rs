@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use cg_service_ipc::{CoreChannel, CoreInfo};
+use cm_service_ipc::{CoreChannel, CoreInfo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

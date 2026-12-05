@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use cg_core::ipinfo::IpInfo;
-use cg_core::proxies::{DelayState, GroupView, ProxyView};
-use cg_core::{AppCore, CoreError};
-use cg_mihomo::Traffic;
+use cm_core::ipinfo::IpInfo;
+use cm_core::proxies::{DelayState, GroupView, ProxyView};
+use cm_core::{AppCore, CoreError};
+use cm_mihomo::Traffic;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
 
 use crate::app::notify;
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn picks_a_visible_group() {
-        use cg_mihomo::{Proxy, TunnelMode};
+        use cm_mihomo::{Proxy, TunnelMode};
         use serde_json::json;
 
         let proxies = [

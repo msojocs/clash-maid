@@ -2,7 +2,7 @@
 
 #![no_main]
 
-use cg_service_ipc::{Request, bundle, decode, encode};
+use cm_service_ipc::{Request, bundle, decode, encode};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|frame: &[u8]| {

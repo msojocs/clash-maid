@@ -4,11 +4,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use cg_config::Uid;
-use cg_config::enhance::ChainLog;
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
-use cg_core::profiles::download::Strategy;
-use cg_core::profiles::{ImportOptions, TaskStatus};
+use cm_config::Uid;
+use cm_config::enhance::ChainLog;
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
+use cm_core::profiles::download::Strategy;
+use cm_core::profiles::{ImportOptions, TaskStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};

@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use cg_config::ConfigNames;
-use cg_config::rule::{self, BUILTIN_TARGETS, NO_RESOLVE, Payload, RULE_TYPES, Rule, RuleError, RuleType};
+use cm_config::ConfigNames;
+use cm_config::rule::{self, BUILTIN_TARGETS, NO_RESOLVE, Payload, RULE_TYPES, Rule, RuleError, RuleType};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectGroup, SelectState};

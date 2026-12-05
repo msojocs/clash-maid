@@ -1,6 +1,6 @@
 //! 设置模型、持久化、迁移，以及生成内核运行配置的增强管线（docs/04-config.md）。
 //!
-//! 这个 crate 不依赖 cg-mihomo / cg-core，除 tokio 外不含平台相关代码。
+//! 这个 crate 不依赖 cm-mihomo / cm-core，除 tokio 外不含平台相关代码。
 
 mod error;
 

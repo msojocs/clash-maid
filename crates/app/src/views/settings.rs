@@ -6,22 +6,22 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use cg_config::base::LINUX_ONLY_PORTS;
-use cg_config::settings::{
+use cm_config::base::LINUX_ONLY_PORTS;
+use cm_config::settings::{
     CloseBehavior, CoreChannel, CoreSettings, DEFAULT_PAC, EnvType, ExternalController, GeneralSettings, LogLevel,
     Page, PortSwitches, Theme, TrayClickAction, TrayProxyGroups, UpdateChannel, generate_secret, parse_listen,
 };
-use cg_config::{AppSettings, ClashBase, DnsConfig, yaml};
-use cg_core::core::manager::{CoreState, ServiceHealth};
-use cg_core::core::service_admin::ServiceAction;
-use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress};
-use cg_core::geo::GeoProgress;
-use cg_core::runtime::service::random_port;
-use cg_core::settings::Timing;
-use cg_core::sysproxy::PORT_PLACEHOLDER;
-use cg_core::updater::{self, AppUpdate, AppUpdateProgress};
-use cg_core::{CoreError, CoreTask, ErrorKind};
-use cg_platform::sysproxy::split_bypass;
+use cm_config::{AppSettings, ClashBase, DnsConfig, yaml};
+use cm_core::core::manager::{CoreState, ServiceHealth};
+use cm_core::core::service_admin::ServiceAction;
+use cm_core::core::upgrade::{CoreUpdate, UpgradeProgress};
+use cm_core::geo::GeoProgress;
+use cm_core::runtime::service::random_port;
+use cm_core::settings::Timing;
+use cm_core::sysproxy::PORT_PLACEHOLDER;
+use cm_core::updater::{self, AppUpdate, AppUpdateProgress};
+use cm_core::{CoreError, CoreTask, ErrorKind};
+use cm_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -386,7 +386,7 @@ impl SettingsPage {
         match &self.lan {
             Some((at, addrs)) if at.elapsed() < LAN_REFRESH => addrs.clone(),
             _ => {
-                let addrs = cg_platform::net::lan_ipv4();
+                let addrs = cm_platform::net::lan_ipv4();
                 self.lan = Some((Instant::now(), addrs.clone()));
                 addrs
             }
@@ -429,8 +429,8 @@ impl SettingsPage {
 fn desktop_integrated(cx: &App) -> Option<bool> {
     #[cfg(target_os = "linux")]
     {
-        use cg_platform::install::InstallKind;
-        use cg_platform::scheme::{self, Integration};
+        use cm_platform::install::InstallKind;
+        use cm_platform::scheme::{self, Integration};
         let install = &cx.global::<app::AppGlobal>().install;
         if matches!(install.kind, InstallKind::AppImage | InstallKind::Tar) {
             return Some(scheme::integration(&install.launcher) != Integration::None);
@@ -442,7 +442,7 @@ fn desktop_integrated(cx: &App) -> Option<bool> {
 
 #[cfg(target_os = "linux")]
 fn set_desktop_integration(enable: bool, launcher: &Path) -> std::io::Result<()> {
-    use cg_platform::scheme;
+    use cm_platform::scheme;
     if !enable {
         return scheme::remove_integration();
     }
@@ -1022,7 +1022,7 @@ fn route_exclude_presets() -> Vec<Preset> {
         Preset { label: "Docker".into(), lines: vec!["172.17.0.0/16".into()] },
         Preset { label: "Tailscale".into(), lines: vec!["100.64.0.0/10".into(), "fd7a:115c:a1e0::/48".into()] },
     ];
-    let lan = cg_platform::net::lan_ipv4_networks();
+    let lan = cm_platform::net::lan_ipv4_networks();
     if !lan.is_empty() {
         presets.push(Preset { label: t!("settings.tun.preset_lan").into_owned().into(), lines: lan });
     }
@@ -2263,7 +2263,7 @@ fn about_page(anim: PageAnim, cx: &App) -> SettingPage {
             .label(SharedString::from(t!("common.open")))
             .disabled(disabled)
             .when(!disabled, |this| this.cursor_pointer())
-            .on_click(|_, _, cx| cx.open_url(cg_core::geo::PROJECT_URL))
+            .on_click(|_, _, cx| cx.open_url(cm_core::geo::PROJECT_URL))
     });
     anim.group(
         SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)),
@@ -2282,7 +2282,7 @@ fn about_page(anim: PageAnim, cx: &App) -> SettingPage {
             SettingItem::new(t!("settings.about.source").into_owned(), source)
                 .description(env!("CARGO_PKG_REPOSITORY")),
             SettingItem::new(t!("settings.about.geo").into_owned(), geo_source)
-                .description(t!("settings.about.geo_desc", url = cg_core::geo::PROJECT_URL).into_owned()),
+                .description(t!("settings.about.geo_desc", url = cm_core::geo::PROJECT_URL).into_owned()),
         ]),
         cx,
     )

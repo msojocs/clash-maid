@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cg_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
+use cm_core::unlock::{UnlockResult, UnlockService, UnlockStatus};
 use gpui_kit::{App, AppContext as _, Context, Entity};
 
 use crate::app::{self, notify};

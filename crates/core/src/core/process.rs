@@ -44,7 +44,7 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
-    /// 必须在 tokio 工作线程上调用（见 `cg_platform::process::harden_sidecar`）
+    /// 必须在 tokio 工作线程上调用（见 `cm_platform::process::harden_sidecar`）
     pub async fn spawn(spec: SidecarSpec<'_>, output: Arc<CoreOutput>) -> Result<Self> {
         let mut cmd = Command::new(&spec.binary);
         cmd.arg("-d")
@@ -58,9 +58,9 @@ impl Sidecar {
             // 兜底：监视任务异常结束时也不留下进程
             .kill_on_drop(true);
         spec.controller.configure(&mut cmd);
-        cg_platform::process::harden_sidecar(&mut cmd);
+        cm_platform::process::harden_sidecar(&mut cmd);
 
-        let mut child = cg_platform::process::spawn(&mut cmd).await.map_err(|e| {
+        let mut child = cm_platform::process::spawn(&mut cmd).await.map_err(|e| {
             CoreError::with_source(
                 ErrorKind::CoreStartFailed,
                 format!("cannot start {}: {e}", spec.binary.display()),
@@ -68,7 +68,7 @@ impl Sidecar {
             )
         })?;
         #[cfg(windows)]
-        if let Err(e) = cg_platform::process::assign_to_kill_on_exit_job(&child) {
+        if let Err(e) = cm_platform::process::assign_to_kill_on_exit_job(&child) {
             tracing::warn!("cannot assign the core to a job object: {e}");
         }
         let pid = child.id();
@@ -201,7 +201,7 @@ fn describe(status: std::io::Result<ExitStatus>) -> String {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use cg_config::AppPaths;
+    use cm_config::AppPaths;
 
     use super::*;
 

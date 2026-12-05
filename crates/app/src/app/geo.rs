@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use cg_core::AppCore;
-use cg_core::core::manager::{CoreState, RunMode};
-use cg_core::geo::{GeoFileStatus, GeoProgress};
+use cm_core::AppCore;
+use cm_core::core::manager::{CoreState, RunMode};
+use cm_core::geo::{GeoFileStatus, GeoProgress};
 use gpui_kit::{App, AppContext as _, Context, Entity, PathPromptOptions, Task};
 use rust_i18n::t;
 

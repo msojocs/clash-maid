@@ -7,9 +7,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cg_config::Uid;
-use cg_core::proxies::{DelayMap, DelayState, GLOBAL, GroupView, Member, SortMode, arrange, test_url};
-use cg_mihomo::TunnelMode;
+use cm_config::Uid;
+use cm_core::proxies::{DelayMap, DelayState, GLOBAL, GroupView, Member, SortMode, arrange, test_url};
+use cm_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -74,7 +74,7 @@ impl GroupAnim {
 
 pub struct ProxiesPage {
     /// 页面可见期间持有，让代理列表定时刷新
-    fresh: Option<cg_core::streams::Subscription<()>>,
+    fresh: Option<cm_core::streams::Subscription<()>>,
     /// 收起的组
     collapsed: HashSet<String>,
     /// 正在播放展开/收起高度动画的组
@@ -427,7 +427,7 @@ impl ProxiesPage {
             return;
         }
         let Some(uid) = self.saved_chain(cx).0 else { return };
-        let normalized = cg_config::profile::normalize_proxy_chain(nodes);
+        let normalized = cm_config::profile::normalize_proxy_chain(nodes);
         let activating = normalized.len() >= 2;
         let exit_node = activating.then(|| normalized.last().cloned()).flatten();
         let target_nodes = if activating { normalized } else { Vec::new() };

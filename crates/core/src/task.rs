@@ -1,6 +1,6 @@
 //! tokio 与 GPUI 的桥接（docs/01-overview.md §7.2、§7.5）。
 //!
-//! `cg-core` 的公开异步操作都在 tokio 上执行，返回与执行器无关的 [`CoreTask`]，
+//! `cm-core` 的公开异步操作都在 tokio 上执行，返回与执行器无关的 [`CoreTask`]，
 //! UI 可以在 GPUI 的执行器里直接 `await`。
 
 use std::future::Future;

@@ -1,6 +1,6 @@
 //! 上次运行时的崩溃记录（docs/07-platform.md §8.4）：启动时提示一次，可以一键导出诊断信息
 
-use cg_config::settings::Page;
+use cm_config::settings::Page;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -15,7 +15,7 @@ use crate::command::Command;
 pub fn offer(cx: &mut App) {
     let core = core(cx);
     let reported = core.app_state().borrow().reported_panic.clone();
-    let logs = cg_core::crash::unreported(&core.paths().logs_dir(), reported.as_deref());
+    let logs = cm_core::crash::unreported(&core.paths().logs_dir(), reported.as_deref());
     let Some(newest) = logs.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) else {
         return;
     };

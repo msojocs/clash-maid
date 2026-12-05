@@ -1,7 +1,7 @@
-use cg_config::cvr;
-use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
-use cg_config::settings::Theme;
-use cg_config::{ProfileItem, ProfileKind, Uid};
+use cm_config::cvr;
+use cm_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT};
+use cm_config::settings::Theme;
+use cm_config::{ProfileItem, ProfileKind, Uid};
 use tempfile::TempDir;
 
 use super::*;

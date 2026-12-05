@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::fs::create_private_dir;
-use cg_config::settings::UpdateChannel;
-use cg_config::{AppSettings, AppState, ConfigStore};
-use cg_platform::install::InstallKind;
+use cm_config::fs::create_private_dir;
+use cm_config::settings::UpdateChannel;
+use cm_config::{AppSettings, AppState, ConfigStore};
+use cm_platform::install::InstallKind;
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -86,7 +86,7 @@ impl AppUpdate {
 
     /// 新版本与本版本的服务协议不同：更新后要重新安装服务
     pub fn service_protocol_changed(&self) -> bool {
-        self.service_protocol.is_some_and(|p| p != cg_service_ipc::PROTOCOL_VERSION)
+        self.service_protocol.is_some_and(|p| p != cm_service_ipc::PROTOCOL_VERSION)
     }
 }
 

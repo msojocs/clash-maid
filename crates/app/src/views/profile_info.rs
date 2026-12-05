@@ -2,11 +2,11 @@
 
 use std::cell::Cell;
 
-use cg_config::Uid;
-use cg_config::profile::{ProfileItem, ProfileKind, ProfileOption};
-use cg_config::subscription::default_user_agent;
-use cg_core::profiles::MetaPatch;
-use cg_core::profiles::download::Strategy;
+use cm_config::Uid;
+use cm_config::profile::{ProfileItem, ProfileKind, ProfileOption};
+use cm_config::subscription::default_user_agent;
+use cm_core::profiles::MetaPatch;
+use cm_core::profiles::download::Strategy;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::form::{Field, Form};
@@ -139,7 +139,7 @@ impl Values {
     }
 }
 
-/// 下载时先用的方式，与 cg-core 的判断相同
+/// 下载时先用的方式，与 cm-core 的判断相同
 fn strategy(option: &ProfileOption) -> Strategy {
     if option.self_proxy == Some(true) {
         Strategy::CoreProxy

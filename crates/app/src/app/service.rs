@@ -4,11 +4,11 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use cg_core::core::manager::{RunState, ServiceHealth};
-use cg_core::core::service::CLIENT_VERSION;
-use cg_core::core::service_admin::ServiceAction;
-use cg_core::settings::Timing;
-use cg_core::{AppCore, CoreError, ServiceOutcome};
+use cm_core::core::manager::{RunState, ServiceHealth};
+use cm_core::core::service::CLIENT_VERSION;
+use cm_core::core::service_admin::ServiceAction;
+use cm_core::settings::Timing;
+use cm_core::{AppCore, CoreError, ServiceOutcome};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};

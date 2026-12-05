@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::rc::Rc;
 
-use cg_core::streams::LogEntry;
-use cg_mihomo::LogLevel;
+use cm_core::streams::LogEntry;
+use cm_mihomo::LogLevel;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{

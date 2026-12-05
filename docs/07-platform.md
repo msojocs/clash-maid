@@ -1,6 +1,6 @@
 # 07 · 平台集成（Windows / Linux）
 
-本章介绍 `cg-platform`，以及 `crates/app` 中直接和操作系统打交道的部分：托盘、系统代理、TUN 的平台事项、全局快捷键、开机自启、单实例与 URL scheme、通知与提权、会话结束、应用自动更新和打包分发。macOS 不在范围内，代码里也不保留 `cfg(target_os = "macos")` 分支。
+本章介绍 `cm-platform`，以及 `crates/app` 中直接和操作系统打交道的部分：托盘、系统代理、TUN 的平台事项、全局快捷键、开机自启、单实例与 URL scheme、通知与提权、会话结束、应用自动更新和打包分发。macOS 不在范围内，代码里也不保留 `cfg(target_os = "macos")` 分支。
 
 ## 0. 模块总览
 
@@ -17,7 +17,7 @@
 | `paths` | Known Folders | XDG Base Directory |
 | `uwp` | AppContainer 回环豁免（P2） | — |
 
-系统通知和打开文件、目录、URL 直接使用 GPUI 的内置能力（§7），不在 `cg-platform` 里再封装。
+系统通知和打开文件、目录、URL 直接使用 GPUI 的内置能力（§7），不在 `cm-platform` 里再封装。
 
 `APP_ID` 是贯穿全章的标识：Windows 用作 AUMID（通知、任务栏分组），Linux 用作 `.desktop` 文件名、Wayland `app_id` 和托盘 id。定为 `io.github.msojocs.clash_maid`，与仓库 `github.com/msojocs/clash-maid` 对应。最后一段用下划线，是因为 D-Bus 和 `.desktop` 文件 ID 的规范不建议使用连字符。它决定了 `.desktop` 文件名、AUMID、托盘 id 和 polkit 策略名，发布后不再修改。
 
@@ -133,7 +133,7 @@ Clash Maid · 规则 · 我的机场              （禁用的标题行：当前
 
 ### 2.1 SysProxyService
 
-`cg-core::sysproxy` 是一个 actor，负责计算目标状态、调用平台实现、守护和恢复。平台实现（`cg-platform::sysproxy`）只管读写：
+`cm-core::sysproxy` 是一个 actor，负责计算目标状态、调用平台实现、守护和恢复。平台实现（`cm-platform::sysproxy`）只管读写：
 
 ```rust
 pub trait SystemProxy: Send + Sync {
@@ -466,7 +466,7 @@ GPUI 在 Linux 上不处理信号，所以由我们自己处理：
 
 ```rust
 let mut signals = Signals::new([SIGTERM, SIGINT, SIGHUP])?;
-std::thread::Builder::new().name("cg-signal".into()).spawn(move || {
+std::thread::Builder::new().name("cm-signal".into()).spawn(move || {
     let mut first = true;
     for _ in signals.forever() {
         if first {
@@ -490,7 +490,7 @@ std::thread::Builder::new().name("cg-signal".into()).spawn(move || {
 | Sidecar 模式的 mihomo | Windows：`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；Linux：`PR_SET_PDEATHSIG`（[02-core.md](02-core.md#4-启动流程sidecar)） |
 | 服务模式的 mihomo | `Watch` 连接断开后 30 秒租约到期，服务停止内核（[03-service.md](03-service.md#63-租约)） |
 | 系统代理 | 下次启动时自检（§2.6） |
-| 现场信息 | panic hook（`cg-core::crash`）先把版本、线程、位置和 backtrace 写到 `logs/panic-<时间>.log`（同一秒内的追加到同一个文件，一次运行最多记 5 次），再交给默认的 hook。下次启动时，有比 `state.yaml` 的 `reported-panic` 更新的记录就提示一次：窗口打开时在窗口里提示，带“导出诊断信息”按钮；静默启动时发系统通知，按钮打开设置页。崩溃记录和其他旧日志一样按保留天数清理，诊断包带上最近 5 份 |
+| 现场信息 | panic hook（`cm-core::crash`）先把版本、线程、位置和 backtrace 写到 `logs/panic-<时间>.log`（同一秒内的追加到同一个文件，一次运行最多记 5 次），再交给默认的 hook。下次启动时，有比 `state.yaml` 的 `reported-panic` 更新的记录就提示一次：窗口打开时在窗口里提示，带“导出诊断信息”按钮；静默启动时发系统通知，按钮打开设置页。崩溃记录和其他旧日志一样按保留天数清理，诊断包带上最近 5 份 |
 
 ### 8.5 睡眠与唤醒
 
@@ -579,7 +579,7 @@ M5 实现。打包时在可执行文件旁写入 `install-kind` 标记文件，�
 - **在 Windows 上构建**：GPUI 的 release 构建用 Windows SDK 的 `fxc` 预编译着色器，从 Linux 交叉编译时没有这一步，构建会失败。本地测试时可以设置 `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`，改为运行时编译着色器，这样的包不能发布。
 - 静态链接 CRT（`+crt-static`），不需要安装 VC++ 运行库。
 - GPUI 在 Windows 上使用 D3D11 + DirectComposition 渲染，不需要额外的运行时。
-- **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-maid.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Maid”），由 `crates/app/build.rs` 用 `cg_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
+- **exe 资源**：GPUI 嵌入应用清单（Common Controls 6、`asInvoker`、Per-Monitor V2 DPI）。`clash-maid.exe` 另外嵌入 ID 为 1 的图标（GPUI 从这里加载窗口和任务栏图标，资源管理器也显示它）和版本信息（任务管理器显示其中的“Clash Maid”），由 `crates/app/build.rs` 用 `cm_platform::icon` 的画法生成，不使用图片文件。构建需要资源编译器：MSVC 工具链用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`。
 - **安装程序**：脚本是 `packaging/windows/clash-maid.nsi`。`bundle` 按安装后的布局准备好文件，生成图标和完成页的图片，传入版本等参数调用 makensis。界面有英语和简体中文，按系统界面语言选择。页面依次是安装方式（仅为我安装、为所有用户安装）、组件（程序、桌面快捷方式）、安装位置、安装和完成（可以勾选启动程序）；升级时跳过安装方式和安装位置，沿用原来的，用户删掉的桌面快捷方式也不再建回来。卸载信息写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<APP_ID>`，为所有用户安装时写在 HKLM 的同一位置（64 位视图）。安装和卸载都支持 `/S` 静默运行。
 - **为所有用户安装**：安装程序以普通权限启动（`RequestExecutionLevel user`），选择为所有用户安装后，以 `runas` 带上 `/ALLUSERS` 重新运行自己，这一页的“下一步”按钮上显示 UAC 盾牌；用户在 UAC 中取消时留在这一页。程序装在 `%ProgramFiles%\clash-maid`，快捷方式放在所有用户的开始菜单和公用桌面。
   - 命令行的 `/ALLUSERS`、`/CURRENTUSER` 指定安装方式，不再显示选择页；`/D=` 指定位置。没有指定时，升级先找当前用户的安装，再找为所有用户的安装。

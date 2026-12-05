@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use cg_service_ipc::ControllerAddr;
+use cm_service_ipc::ControllerAddr;
 
 use crate::users::UserId;
 
 pub const SERVICE_NAME: &str = "clash-maid-service";
-pub const BINARY_NAME: &str = cg_service_ipc::PROGRAM;
+pub const BINARY_NAME: &str = cm_service_ipc::PROGRAM;
 
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -34,7 +34,7 @@ impl Layout {
             state,
             run: PathBuf::from("/run").join(SERVICE_NAME),
             logs: PathBuf::from("/var/log").join(SERVICE_NAME),
-            endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
+            endpoint: cm_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
             dev: false,
         }
     }
@@ -47,7 +47,7 @@ impl Layout {
             state,
             run: PathBuf::from("/var/run").join(SERVICE_NAME),
             logs: PathBuf::from("/Library/Logs").join(SERVICE_NAME),
-            endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
+            endpoint: cm_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
             dev: false,
         }
     }
@@ -60,7 +60,7 @@ impl Layout {
             cores: program_dir().join("cores"),
             logs: state.join("logs"),
             state,
-            endpoint: cg_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
+            endpoint: cm_service_ipc::client::DEFAULT_ENDPOINT.to_owned(),
             dev: false,
         }
     }

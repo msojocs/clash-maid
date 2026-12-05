@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use cg_core::AppCore;
-use cg_core::core::upgrade::{CoreUpdate, UpgradeProgress, Upgraded};
+use cm_core::AppCore;
+use cm_core::core::upgrade::{CoreUpdate, UpgradeProgress, Upgraded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use rust_i18n::t;
 

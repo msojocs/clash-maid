@@ -1,5 +1,5 @@
 //! 用真实的 mihomo 跑一遍客户端。找不到内核二进制时跳过。
-//! 指定内核：`MIHOMO_BIN=/path/to/mihomo cargo test -p cg-mihomo --test live`
+//! 指定内核：`MIHOMO_BIN=/path/to/mihomo cargo test -p cm-mihomo --test live`
 
 #![cfg(unix)]
 
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use cg_mihomo::{Delay, DelayTest, Endpoint, LogLevel, MihomoClient, MihomoError, ProxyKind, TunnelMode};
+use cm_mihomo::{Delay, DelayTest, Endpoint, LogLevel, MihomoClient, MihomoError, ProxyKind, TunnelMode};
 use futures::StreamExt;
 
 const GROUP: &str = "PROXY 选择";

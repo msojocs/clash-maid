@@ -7,7 +7,7 @@
 | 里程碑 | 范围 | 完成标准 |
 | --- | --- | --- |
 | **M0 技术验证** | 用一次性原型验证高风险点，详见下表 | 每一项都有明确结论。不可行的项，先更新本设计文档再进入 M1 |
-| **M1 最小可用**（Sidecar） | `cg-mihomo`；CoreManager（仅 Sidecar，含渠道切换、内核升级、GeoData 更新）；ConfigStore 与 Effects；增强管道及黄金样本测试；ProfileService（URL / 文件导入、更新回退、定时更新、deep link 与 URL scheme）；代理页（节点选择、延迟测试、排序与筛选、Provider）；订阅页；基础设置页；系统代理（Windows、GNOME 系、KDE，含 PAC 与守护）；托盘；单实例；开机自启；日志 | P0 功能全部可用；不使用 TUN 的情况下，可以替代 CVR 完成日常使用 |
+| **M1 最小可用**（Sidecar） | `cm-mihomo`；CoreManager（仅 Sidecar，含渠道切换、内核升级、GeoData 更新）；ConfigStore 与 Effects；增强管道及黄金样本测试；ProfileService（URL / 文件导入、更新回退、定时更新、deep link 与 URL scheme）；代理页（节点选择、延迟测试、排序与筛选、Provider）；订阅页；基础设置页；系统代理（Windows、GNOME 系、KDE，含 PAC 与守护）；托盘；单实例；开机自启；日志 | P0 功能全部可用；不使用 TUN 的情况下，可以替代 CVR 完成日常使用 |
 | **M2 功能补齐** | 主页、连接、日志、规则、测试页；Merge / Script 编辑器与试运行；规则、节点、代理组可视化编辑；DNS 覆写；完整的设置页；全局快捷键（Windows、X11，以及 Wayland 下的 `--action`）；系统通知；从 CVR 迁移；`zh-CN` 与 `en` 翻译补全 | P1 中除 TUN 以外的功能全部可用 |
 | **M3 TUN 与服务** | `clash-maid-service`（SCM、systemd）；IPC 与信任模型；安装、修复、卸载界面；服务模式；服务模式下的内核升级；Windows 防火墙规则；服务代码的安全审查 | 普通用户在 Windows 和 Linux 上都能一键开启 TUN；§2 中服务相关的负面用例全部通过 |
 | **M4 发布** | 全部打包格式（[07-platform.md](07-platform.md#10-打包与分发)）；更新检查与提示（只提示并给出下载链接）；崩溃兜底与诊断包导出；用户文档；公开 Beta，然后发布 1.0 | 发布前按 §2.5 的手工矩阵测试一遍，没有 P0 级问题 |
@@ -21,7 +21,7 @@
 | 渲染兼容 | Windows 10 / 11（包括没有独立显卡的虚拟机）；Linux 的 X11 与 Wayland（GNOME、KDE），Intel / AMD 的 mesa 驱动、NVIDIA 闭源驱动、只有 llvmpipe 的虚拟机 | [07-platform.md](07-platform.md#103-linux) |
 | 中文输入法 | 微软拼音、搜狗；fcitx5、ibus 在 X11 和 Wayland 下的表现 | [06-ui.md](06-ui.md#10-输入法与无障碍) |
 | 托盘 | Windows 上在 GPUI 主线程创建 tray-icon；Linux 上 ksni 在 GNOME（AppIndicator）、KDE、Xfce、waybar 下的表现 | [07-platform.md](07-platform.md#1-托盘) |
-| 控制通道 | reqwest 经 unix socket / 命名管道访问 mihomo；WebSocket 跑在自定义流上 | [02-core.md](02-core.md#8-cg-mihomoapi-客户端) |
+| 控制通道 | reqwest 经 unix socket / 命名管道访问 mihomo；WebSocket 跑在自定义流上 | [02-core.md](02-core.md#8-cm-mihomoapi-客户端) |
 | 列表性能 | 代理页 50 个组、5000 个节点；连接页 2000 条连接、1 Hz 刷新 | [06-ui.md](06-ui.md#9-性能目标与手段) |
 | 编辑器 | `Editor` 打开 5 万行规则的 YAML 时的加载、滚动和编辑性能 | [05-profiles.md](05-profiles.md#71-文本编辑) |
 | JS 引擎 | boa 运行几份常见的社区 Script 脚本，比较兼容性和耗时（只在本地验证，脚本不入库） | [04-config.md](04-config.md#63-merge-与-script-的语义) |
@@ -30,7 +30,7 @@
 
 ### 2.1 单元测试
 
-- **cg-config**：增强管道的每个阶段；Merge 语义（深度合并、`dns` 浅合并、`hosts` 整体替换）；序列增强；权威字段的强制写回；结构版本迁移；CVR 导入的字段映射；Effects 表完整性检查（[04-config.md](04-config.md#5-变更副作用effects)）。
+- **cm-config**：增强管道的每个阶段；Merge 语义（深度合并、`dns` 浅合并、`hosts` 整体替换）；序列增强；权威字段的强制写回；结构版本迁移；CVR 导入的字段映射；Effects 表完整性检查（[04-config.md](04-config.md#5-变更副作用effects)）。
 - **分享链接解析**：按各协议的分享链接格式自行编写测试用例，覆盖每种协议的常见参数和异常输入。
 - **订阅下载**：响应头解析（`subscription-userinfo`、`content-disposition` 的两种写法、`profile-update-interval`）；URL 脱敏；base64 正文的识别。
 - **JS 脚本**：资源限制的负面用例，包括死循环、深递归、超大返回值、日志刷屏、返回值不是对象。
@@ -122,4 +122,4 @@ Alpha 版本也按这些步骤发布，版本号写成 `0.2.0-alpha.1` 这样的
 4. **Windows 数据目录**：目前与 CVR 一样放在漫游的 `%APPDATA%` 下。但 `cores/`（内核约 30 MB）和 `logs/` 放在漫游配置文件中并不合适，在域环境中会拖慢登录。考虑把这两个目录移到 `%LOCALAPPDATA%`（[04-config.md](04-config.md#1-数据目录)）。
 5. **软件源**：是否提供 APT / RPM 仓库（例如 OBS、Copr），让 deb / rpm 用户可以通过系统更新升级。
 6. **最低系统版本**：Linux 以 glibc 2.35 为基线会把 RHEL 9 排除在外，是否可以接受。Windows 已定为 Windows 10 1803（[07-platform.md](07-platform.md#102-windows)）。
-7. **无界面模式**：`cg-core` 不依赖 UI，可以做一个服务器上用的命令行版本。是否有这个需求，是否放进路线图。
+7. **无界面模式**：`cm-core` 不依赖 UI，可以做一个服务器上用的命令行版本。是否有这个需求，是否放进路线图。

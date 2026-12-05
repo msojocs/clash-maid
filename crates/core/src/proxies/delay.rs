@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::settings::LatencySettings;
-use cg_mihomo::{Delay, DelayHistory, DelayTest, Proxy};
+use cm_config::settings::LatencySettings;
+use cm_mihomo::{Delay, DelayHistory, DelayTest, Proxy};
 use jiff::Timestamp;
 use tokio::sync::watch;
 

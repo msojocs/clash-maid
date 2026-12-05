@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use cg_core::streams::ConnectionEntry;
-use cg_mihomo::ConnMetadata;
+use cm_core::streams::ConnectionEntry;
+use cm_mihomo::ConnMetadata;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::description_list::DescriptionList;

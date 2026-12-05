@@ -4,9 +4,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use cg_core::core::manager::{CoreState, RunState};
-use cg_core::{AppCore, CoreError, ErrorKind};
-use cg_mihomo::{Rule, RuleProvider};
+use cm_core::core::manager::{CoreState, RunState};
+use cm_core::{AppCore, CoreError, ErrorKind};
+use cm_mihomo::{Rule, RuleProvider};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
 use super::columns::TableColumns;

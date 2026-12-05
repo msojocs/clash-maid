@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use cg_config::AppState;
-use cg_config::settings::{CloseBehavior, Page};
-use cg_config::state::WindowState;
+use cm_config::AppState;
+use cm_config::settings::{CloseBehavior, Page};
+use cm_config::state::WindowState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, TitlebarOptions, Window, WindowBounds, WindowDecorations,
@@ -158,7 +158,7 @@ fn restore_bounds(saved: &WindowState, cx: &App) -> WindowBounds {
 
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let size = 64;
-    image::RgbaImage::from_raw(size, size, cg_platform::icon::rgba(cg_platform::icon::APP_COLOR, size)).map(Arc::new)
+    image::RgbaImage::from_raw(size, size, cm_platform::icon::rgba(cm_platform::icon::APP_COLOR, size)).map(Arc::new)
 }
 
 fn open(cx: &mut App) {
@@ -171,9 +171,9 @@ fn open(cx: &mut App) {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some(cg_platform::APP_ID.to_owned()),
+        app_id: Some(cm_platform::APP_ID.to_owned()),
         icon: window_icon(),
-        titlebar: Some(TitlebarOptions { title: Some(cg_platform::APP_NAME.into()), ..TitleBar::title_bar_options() }),
+        titlebar: Some(TitlebarOptions { title: Some(cm_platform::APP_NAME.into()), ..TitleBar::title_bar_options() }),
         ..TitleBar::window_options()
     };
     let page = initial_page(cx);

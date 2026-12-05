@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cg_config::fs::with_suffix;
-use cg_config::settings::CoreChannel;
-use cg_config::{AppSettings, ConfigStore};
+use cm_config::fs::with_suffix;
+use cm_config::settings::CoreChannel;
+use cm_config::{AppSettings, ConfigStore};
 use flate2::read::{DeflateDecoder, GzDecoder};
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio_util::sync::CancellationToken;

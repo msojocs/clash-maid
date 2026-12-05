@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 use std::path::{Component, Path};
 
-use cg_service_ipc::bundle::{self, RESERVED};
-use cg_service_ipc::{BundleFile, RuntimeBundle};
+use cm_service_ipc::bundle::{self, RESERVED};
+use cm_service_ipc::{BundleFile, RuntimeBundle};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|paths: Vec<String>| {

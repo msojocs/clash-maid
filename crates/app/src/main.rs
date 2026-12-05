@@ -17,11 +17,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use cg_config::AppPaths;
-use cg_config::settings::LoggingSettings;
-use cg_core::{AppCore, Bundled, crash, logging};
-use cg_platform::install::{Install, InstallKind};
-use cg_platform::single_instance::SingleInstance;
+use cm_config::AppPaths;
+use cm_config::settings::LoggingSettings;
+use cm_core::{AppCore, Bundled, crash, logging};
+use cm_platform::install::{Install, InstallKind};
+use cm_platform::single_instance::SingleInstance;
 use gpui_kit::QuitMode;
 
 use crate::app::Startup;
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Parsed::Version) => {
-            println!("{} {}", cg_platform::APP_NAME, env!("CARGO_PKG_VERSION"));
+            println!("{} {}", cm_platform::APP_NAME, env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Err(e) => {
@@ -90,11 +90,11 @@ fn run(args: Args) -> anyhow::Result<()> {
     }
 
     logging::init(&paths.logs_dir(), &LoggingSettings::default());
-    crash::install_hook(paths.logs_dir(), format!("{} {}", cg_platform::APP_NAME, env!("CARGO_PKG_VERSION")));
+    crash::install_hook(paths.logs_dir(), format!("{} {}", cm_platform::APP_NAME, env!("CARGO_PKG_VERSION")));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %paths.data_dir().display(), "starting");
-    cg_core::ensure_crypto_provider();
+    cm_core::ensure_crypto_provider();
 
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("cg-rt").enable_all().build()?;
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("cm-rt").enable_all().build()?;
     let install = Install::detect()?;
     tracing::info!(kind = install.kind.as_str(), dir = %install.dir.display(), "install detected");
     let bundled = bundled(&install);

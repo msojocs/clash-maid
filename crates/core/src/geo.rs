@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use cg_config::fs::write_atomic;
+use cm_config::fs::write_atomic;
 use parking_lot::Mutex as SyncMutex;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, MutexGuard, watch};

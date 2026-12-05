@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use cg_config::{AppSettings, ConfigStore};
+use cm_config::{AppSettings, ConfigStore};
 use parking_lot::Mutex;
 use reqwest::header::{ACCEPT_LANGUAGE, COOKIE, LOCATION, REFERER};
 use reqwest::{Response, StatusCode};
@@ -909,8 +909,8 @@ fn is_country_code(code: &str) -> bool {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use cg_config::settings::CoreChannel;
-    use cg_mihomo::Endpoint;
+    use cm_config::settings::CoreChannel;
+    use cm_mihomo::Endpoint;
     use tokio::net::TcpListener;
 
     use super::*;
@@ -1186,12 +1186,12 @@ mod tests {
         let _keep = core_tx;
         let (_, config_rx) = watch::channel(Some(Arc::new(RuntimeConfig {
             yaml: "socks-port: 7891\n".into(),
-            config: cg_config::yaml::parse_mapping("socks-port: 7891\n").unwrap(),
+            config: cm_config::yaml::parse_mapping("socks-port: 7891\n").unwrap(),
             exists_keys: Default::default(),
             chain_logs: Default::default(),
             discarded_keys: Vec::new(),
             warnings: Vec::new(),
-            dns_override: cg_config::enhance::DnsOverrideState::Disabled,
+            dns_override: cm_config::enhance::DnsOverrideState::Disabled,
             profile_uid: None,
             generated_at: SystemTime::now(),
             fingerprint: String::new(),

@@ -10,10 +10,10 @@ publish = false
 
 [dependencies]
 gpui-kit.workspace = true
-cg-core.workspace = true
-cg-config.workspace = true
-cg-mihomo.workspace = true
-cg-platform.workspace = true
+cm-core.workspace = true
+cm-config.workspace = true
+cm-mihomo.workspace = true
+cm-platform.workspace = true
 
 anyhow.workspace = true
 async-channel.workspace = true
