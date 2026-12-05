@@ -10,7 +10,9 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use super::model::{MenuEntry, TrayIconKind};
 use super::{TrayEvent, Update, icon};
 
-const ICON_SIZE: u32 = if cfg!(target_os = "macos") { 44 } else { 32 };
+/// macOS 菜单栏 18pt @2x（36×36 px）贴合 HIG 视觉重量；Windows 32×32 px
+const ICON_SIZE: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
+const ICON_SCALE: f64 = if cfg!(target_os = "macos") { 2.0 } else { 1.0 };
 
 pub(super) struct Backend {
     tray: TrayIcon,
@@ -32,9 +34,11 @@ impl Backend {
             }
         })));
 
-        let tray = TrayIconBuilder::new()
-            .with_id(cg_platform::APP_ID)
-            .with_icon(tray_icon(update.icon)?)
+        let builder = TrayIconBuilder::new().with_id(cg_platform::APP_ID);
+        let icon = tray_icon(update.icon)?;
+        let builder =
+            if icon::is_template(update.icon) { builder.with_icon_templated(icon) } else { builder.with_icon(icon) };
+        let tray = builder
             .with_tooltip(&tooltip)
             .with_menu(Box::new(build_menu(&update)?))
             .with_menu_on_left_click(update.menu_on_click)
@@ -46,7 +50,12 @@ impl Backend {
         if update.icon != self.icon {
             match tray_icon(update.icon) {
                 Ok(icon) => {
-                    if let Err(e) = self.tray.set_icon(Some(icon)) {
+                    let result = if icon::is_template(update.icon) {
+                        self.tray.set_icon_templated(Some(icon))
+                    } else {
+                        self.tray.set_icon(Some(icon))
+                    };
+                    if let Err(e) = result {
                         tracing::warn!("failed to set the tray icon: {e}");
                     }
                 }
@@ -76,7 +85,7 @@ impl Backend {
 }
 
 fn tray_icon(kind: TrayIconKind) -> anyhow::Result<Icon> {
-    Ok(Icon::from_rgba(icon::rgba(kind, ICON_SIZE), ICON_SIZE, ICON_SIZE)?)
+    Ok(Icon::from_rgba_with_scale(icon::rgba(kind, ICON_SIZE), ICON_SIZE, ICON_SIZE, ICON_SCALE)?)
 }
 
 fn menu_id(generation: u64, index: usize) -> String {

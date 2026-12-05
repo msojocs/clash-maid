@@ -9,10 +9,35 @@ pub const APP_COLOR: [u8; 3] = [0xec, 0x48, 0x99];
 /// 底色写成 [`APP_COLOR`]，换色时整体替换
 const SVG: &str = include_str!("../../../assets/icon.svg");
 
+/// macOS 菜单栏用的透明底蝴蝶结轮廓：居中裁切、加粗描边，用 mask 在结周围留出透明缝隙
+const GLYPH_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="8 23 240 240">
+  <defs>
+    <mask id="knot-gap">
+      <rect x="0" y="0" width="256" height="256" fill="#fff"/>
+      <circle cx="128" cy="128" r="34" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="none" stroke="#000000" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" mask="url(#knot-gap)">
+    <path d="M128,128 C112,108 88,78 62,80 C38,82 30,112 36,134 C42,156 68,164 90,152 C104,144 118,136 128,128"/>
+    <path d="M128,128 C144,108 168,78 194,80 C218,82 226,112 220,134 C214,156 188,164 166,152 C152,144 138,136 128,128"/>
+    <path d="M118,152 L98,208 M138,152 L158,208"/>
+  </g>
+  <circle cx="128" cy="128" r="24" fill="#000000"/>
+</svg>"##;
+
 /// `size × size` 的 RGBA（非预乘）
 pub fn rgba(color: [u8; 3], size: u32) -> Vec<u8> {
+    render_rgba(&svg(color), size)
+}
+
+/// 透明底蝴蝶结轮廓（`size × size` 非预乘 RGBA），供 macOS 菜单栏模板与状态图标使用
+pub fn glyph_rgba(color: [u8; 3], size: u32) -> Vec<u8> {
+    render_rgba(&glyph_svg(color), size)
+}
+
+fn render_rgba(svg_text: &str, size: u32) -> Vec<u8> {
     // 图形是内置的，解析不会失败
-    let tree = usvg::Tree::from_str(&svg(color), &usvg::Options::default()).expect("icon SVG");
+    let tree = usvg::Tree::from_str(svg_text, &usvg::Options::default()).expect("icon SVG");
     let mut pixmap = tiny_skia::Pixmap::new(size, size).expect("icon size");
     let scale = size as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
@@ -84,6 +109,11 @@ pub fn svg(color: [u8; 3]) -> String {
     SVG.replace(&hex(APP_COLOR), &hex(color))
 }
 
+/// 与 [`glyph_rgba`] 同样的透明底蝴蝶结轮廓
+pub fn glyph_svg(color: [u8; 3]) -> String {
+    GLYPH_SVG.replace("#000000", &hex(color))
+}
+
 fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
@@ -102,6 +132,20 @@ mod tests {
         assert_eq!(pixel(0, 0)[3], 0);
         assert_eq!(pixel(16, 16), [255, 255, 255, 255]);
         assert_eq!(pixel(16, 4), [0xdc, 0x26, 0x26, 255]);
+    }
+
+    #[test]
+    fn draws_the_glyph() {
+        let size = 36;
+        let color = [0x3b, 0x82, 0xf6];
+        let data = glyph_rgba(color, size);
+        assert_eq!(data.len(), (size * size * 4) as usize);
+        let pixel = |x: u32, y: u32| &data[((y * size + x) * 4) as usize..][..4];
+        // 四角和上方留白透明（无方底）
+        assert_eq!(pixel(0, 0)[3], 0);
+        assert_eq!(pixel(size / 2, 2)[3], 0);
+        // 中心结（viewBox y=23..263，结心在 y=128 -> (128-23)/240 * 36 ≈ 16）为目标色
+        assert_eq!(pixel(size / 2, 16), [color[0], color[1], color[2], 255]);
     }
 
     #[test]
