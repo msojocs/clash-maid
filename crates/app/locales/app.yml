@@ -1978,6 +1978,21 @@ settings:
     auto_detect_interface_desc:
       en: Send outgoing traffic through the default adapter to avoid loops
       zh-CN: 出站流量走默认网卡，避免回环
+    dns_mode:
+      en: System DNS mode
+      zh-CN: 系统 DNS 接管
+    dns_mode_desc:
+      en: How TUN takes over system DNS resolution; Hijack is recommended to prevent DNS bypass
+      zh-CN: TUN 接管系统 DNS 的方式，推荐使用劫持以防本机 DNS 绕过 TUN
+    dns_mode_hijack:
+      en: Hijack
+      zh-CN: 劫持（推荐）
+    dns_mode_native:
+      en: Native
+      zh-CN: 原生
+    dns_mode_disabled:
+      en: Disabled
+      zh-CN: 禁用
     dns_hijack:
       en: DNS hijack
       zh-CN: DNS 劫持

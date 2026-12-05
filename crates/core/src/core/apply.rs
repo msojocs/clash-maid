@@ -27,6 +27,7 @@ const TUN_PATCH_KEYS: &[&str] = &[
     "enable",
     "device",
     "stack",
+    "dns-mode",
     "dns-hijack",
     "auto-route",
     "auto-detect-interface",
@@ -128,10 +129,12 @@ mod tests {
         new.shift_remove("socks-port");
         assert_eq!(plan(&old, &new), ApplyPlan::Patch(json!({"mode": "global", "mixed-port": 7000, "socks-port": 0})));
 
-        let new = map(&base.replace("enable: false", "enable: true, mtu: 9000"));
+        let new = map(&base.replace("enable: false", "enable: true, dns-mode: hijack, mtu: 9000"));
         assert_eq!(
             plan(&old, &new),
-            ApplyPlan::Patch(json!({"tun": {"enable": true, "stack": "mixed", "auto-route": true, "mtu": 9000}}))
+            ApplyPlan::Patch(
+                json!({"tun": {"enable": true, "dns-mode": "hijack", "stack": "mixed", "auto-route": true, "mtu": 9000}})
+            )
         );
 
         // 删除 tun 子键、修改不在白名单中的子键或顶层键，都需要重载

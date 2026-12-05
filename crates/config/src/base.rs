@@ -68,8 +68,10 @@ tun:
   auto-route: true
   strict-route: false
   auto-detect-interface: true
+  dns-mode: hijack
   dns-hijack:
     - any:53
+    - tcp://any:53
   mtu: 1500
 "#;
 

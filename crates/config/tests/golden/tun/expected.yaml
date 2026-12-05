@@ -9,6 +9,7 @@ tun:
   auto-detect-interface: true
   dns-hijack:
   - any:53
+  dns-mode: hijack
   mtu: 1500
 dns:
   enable: true

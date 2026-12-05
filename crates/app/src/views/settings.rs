@@ -695,6 +695,18 @@ fn tun_options_group(cx: &App) -> SettingGroup {
         |value, cx| models::update_base(cx, Timing::Immediate, tun_edit("stack", Some(value.to_string().into()))),
     )
     .cursor_pointer();
+    let dns_mode = SettingField::dropdown(
+        TUN_DNS_MODES
+            .iter()
+            .map(|(value, label_key)| (SharedString::from(*value), SharedString::from(t!(*label_key))))
+            .collect(),
+        |cx| {
+            let base = models::base(cx);
+            tun_value(&base, "dns-mode").and_then(Value::as_str).unwrap_or("hijack").to_ascii_lowercase().into()
+        },
+        |value, cx| models::update_base(cx, Timing::Immediate, tun_edit("dns-mode", Some(value.to_string().into()))),
+    )
+    .cursor_pointer();
     SettingGroup::new().title(t!("settings.tun.group_options").into_owned()).items([
         SettingItem::new(t!("settings.tun.stack").into_owned(), stack)
             .description(t!("settings.tun.stack_desc").into_owned()),
@@ -710,6 +722,8 @@ fn tun_options_group(cx: &App) -> SettingGroup {
             tun_switch("auto-detect-interface", true),
         )
         .description(t!("settings.tun.auto_detect_interface_desc").into_owned()),
+        SettingItem::new(t!("settings.tun.dns_mode").into_owned(), dns_mode)
+            .description(t!("settings.tun.dns_mode_desc").into_owned()),
         SettingItem::new(t!("settings.tun.dns_hijack").into_owned(), edit_button("edit-dns-hijack", edit_dns_hijack))
             .description(hijack),
         SettingItem::new(t!("settings.tun.mtu").into_owned(), tun_mtu_field())
@@ -725,6 +739,12 @@ fn tun_options_group(cx: &App) -> SettingGroup {
 
 /// mihomo 的协议栈，大小写不敏感
 const TUN_STACKS: [(&str, &str); 3] = [("mixed", "Mixed"), ("gvisor", "gVisor"), ("system", "System")];
+/// mihomo 的 TUN DNS 接管模式
+const TUN_DNS_MODES: [(&str, &str); 3] = [
+    ("hijack", "settings.tun.dns_mode_hijack"),
+    ("native", "settings.tun.dns_mode_native"),
+    ("disabled", "settings.tun.dns_mode_disabled"),
+];
 /// IPv6 要求至少 1280
 const TUN_MTU: std::ops::RangeInclusive<u32> = 1280..=65535;
 /// mihomo 没有设置 MTU 时用的值
@@ -823,7 +843,7 @@ fn tun_mtu_field() -> SettingField<SharedString> {
 fn edit_dns_hijack(window: &mut Window, cx: &mut App) {
     TextDialog::new(t!("settings.tun.dns_hijack"), tun_list(&models::base(cx), "dns-hijack").join("\n"))
         .hint(t!("settings.tun.dns_hijack_hint"))
-        .default_text("any:53")
+        .default_text("any:53\ntcp://any:53")
         .validate(|text, cx| check_lines(&text, valid_hijack, "settings.tun.invalid_hijack", cx))
         .on_save(|text, cx| {
             let list = lines(&text).into_iter().map(Value::from).collect();
@@ -2331,7 +2351,8 @@ mod tests {
         tun_edit("dns-hijack", Some(Value::Sequence(Vec::new())))(&mut base);
         assert!(tun_list(&base, "dns-hijack").is_empty());
         assert!(tun_value(&base, "dns-hijack").is_some());
-        assert_eq!(tun_list(&ClashBase::default(), "dns-hijack"), ["any:53"]);
+        assert_eq!(tun_list(&ClashBase::default(), "dns-hijack"), ["any:53", "tcp://any:53"]);
+        assert_eq!(tun_value(&ClashBase::default(), "dns-mode").and_then(Value::as_str), Some("hijack"));
 
         // tun 不是 Mapping 时换成新的
         base.0.insert("tun".into(), Value::Null);

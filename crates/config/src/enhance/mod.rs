@@ -365,9 +365,15 @@ fn split_hysteria_alpn(config: &mut Mapping) {
 
 /// 第 6 步
 fn use_tun(config: &mut Mapping, enable: bool) {
-    yaml::mapping_mut(config, "tun").insert("enable".into(), enable.into());
+    let tun = yaml::mapping_mut(config, "tun");
+    tun.insert("enable".into(), enable.into());
     if !enable {
         return;
+    }
+    // 兼容旧版 clash-base.yaml 与未指定 dns-mode 的订阅：
+    // mihomo 在 macOS 上 dns-mode 留空时不会向系统注册 TUN DNS，导致本地 DNS 绕过 TUN 造成污染或规则失效
+    if tun.get("dns-mode").is_none_or(yaml::is_blank) {
+        tun.insert("dns-mode".into(), "hijack".into());
     }
     let ipv6 = dns_ipv6(config);
     let dns = yaml::mapping_mut(config, "dns");
@@ -610,12 +616,20 @@ mod tests {
         let mut s = settings();
         s.tun.enable = true;
         let out = enhance(input("dns: { nameserver: [1.1.1.1] }", &base, &s, &dns, &controller));
+        assert_eq!(out.config["tun"]["dns-mode"], Value::from("hijack"));
         let d = out.config["dns"].as_mapping().unwrap();
         assert_eq!(d["enable"], Value::from(true));
         assert_eq!(d["fake-ip-range"], Value::from("198.18.0.1/16"));
         assert!(!d.contains_key("fake-ip-range6"));
 
-        let out = enhance(input("dns: { enhanced-mode: redir-host }", &base, &s, &dns, &controller));
+        let out = enhance(input(
+            "tun: { dns-mode: native }\ndns: { enhanced-mode: redir-host }",
+            &base,
+            &s,
+            &dns,
+            &controller,
+        ));
+        assert_eq!(out.config["tun"]["dns-mode"], Value::from("native"));
         assert!(!out.config["dns"].as_mapping().unwrap().contains_key("enable"));
     }
 
