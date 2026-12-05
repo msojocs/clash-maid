@@ -415,10 +415,35 @@ pub fn close_connection(id: String, cx: &mut App) {
 }
 
 pub fn use_profile(uid: Uid, cx: &mut App) {
+    let switching = models(cx).switching_profile.clone();
+    if switching.read(cx).is_some() {
+        return;
+    }
     let core = core(cx);
-    let name = core.profiles().get().find(uid.as_str()).map(|p| p.name.clone()).unwrap_or_default();
+    let profiles = core.profiles().get();
+    if profiles.current.as_ref() == Some(&uid) {
+        return;
+    }
+    let name = profiles.find(uid.as_str()).map(|p| p.name.clone()).unwrap_or_default();
+    switching.update(cx, |s, cx| {
+        *s = Some(uid.clone());
+        cx.notify();
+    });
     let task = core.profiles().set_current(uid);
-    spawn_result(cx, async move { task.await.map(|_| Some(t!("profiles.activated", name = name).into_owned())) });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            switching.update(cx, |s, cx| {
+                *s = None;
+                cx.notify();
+            });
+            match result {
+                Ok(_) => notify::success(t!("profiles.activated", name = name), cx),
+                Err(e) => notify::core_error(&e, cx),
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn update_profile(uid: Uid, cx: &mut App) {

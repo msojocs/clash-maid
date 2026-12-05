@@ -23,6 +23,7 @@ use cg_core::updater::{self, AppUpdate, AppUpdateProgress};
 use cg_core::{CoreError, CoreTask, ErrorKind};
 use cg_platform::sysproxy::split_bypass;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
@@ -30,7 +31,7 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::setting::{
-    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
+    NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
 };
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
@@ -39,7 +40,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, Hsla, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div,
+    Styled as _, Subscription, Task, Window, div, px,
 };
 use rust_i18n::t;
 use serde_yaml_ng::Value;
@@ -152,6 +153,77 @@ const LAN_REFRESH: Duration = Duration::from_secs(5);
 /// 快捷键页在 `render` 里的位置，离开这一页时结束录入
 const HOTKEYS_PAGE: usize = 8;
 
+/// 设置页位置跳转动画时长与帧间隔
+const JUMP_SCROLL_DURATION: Duration = Duration::from_millis(220);
+const JUMP_HIGHLIGHT_DURATION: Duration = Duration::from_millis(550);
+const JUMP_FRAME: Duration = Duration::from_millis(16);
+
+#[derive(Clone, Copy)]
+struct JumpAnim {
+    target: SelectIndex,
+    page_changed: bool,
+    /// 滚动滑入起始垂直偏移（正值表示向下跳转、内容从下方上滑；负值表示向上跳转、内容从上方下滑）
+    slide_px: f32,
+    started: Instant,
+}
+
+impl JumpAnim {
+    fn duration(&self) -> Duration {
+        if self.target.group_ix.is_some() { JUMP_HIGHLIGHT_DURATION } else { JUMP_SCROLL_DURATION }
+    }
+
+    fn finished(&self) -> bool {
+        self.started.elapsed() >= self.duration()
+    }
+
+    fn apply_group(&self, page_ix: usize, group_ix: usize, mut group: SettingGroup, cx: &App) -> SettingGroup {
+        if self.target.page_ix != page_ix {
+            return group;
+        }
+        let elapsed = self.started.elapsed().as_secs_f32();
+        if self.slide_px.abs() > f32::EPSILON {
+            let t = ease_out_cubic((elapsed / JUMP_SCROLL_DURATION.as_secs_f32()).clamp(0.0, 1.0));
+            group = group.relative().top(px(self.slide_px * (1.0 - t)));
+            if self.page_changed {
+                group = group.opacity(0.45 + 0.55 * t);
+            }
+        }
+        if self.target.group_ix == Some(group_ix) {
+            let t = ease_out_cubic((elapsed / JUMP_HIGHLIGHT_DURATION.as_secs_f32()).clamp(0.0, 1.0));
+            let fade = 1.0 - t;
+            let theme = cx.theme();
+            group = group
+                .rounded(theme.radius_lg)
+                .bg(theme.primary.opacity(0.09 * fade))
+                .border_color(theme.primary.opacity(0.65 * fade));
+        }
+        group
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PageAnim {
+    anim: Option<JumpAnim>,
+    page_ix: usize,
+}
+
+impl PageAnim {
+    fn style(self, group_ix: usize, group: SettingGroup, cx: &App) -> SettingGroup {
+        match self.anim {
+            Some(anim) => anim.apply_group(self.page_ix, group_ix, group, cx),
+            None => group,
+        }
+    }
+
+    fn group(self, page: SettingPage, group_ix: usize, group: SettingGroup, cx: &App) -> SettingPage {
+        page.group(self.style(group_ix, group, cx))
+    }
+
+    fn groups(self, page: SettingPage, groups: impl IntoIterator<Item = SettingGroup>, cx: &App) -> SettingPage {
+        page.groups(groups.into_iter().enumerate().map(|(ix, g)| self.style(ix, g, cx)))
+    }
+}
+
 pub struct SettingsPage {
     /// 本机的局域网地址和读取的时间，允许局域网连接时才读取
     lan: Option<(Instant, Vec<Ipv4Addr>)>,
@@ -161,6 +233,10 @@ pub struct SettingsPage {
     desktop_task: Option<Task<()>>,
     /// 设置组件的状态，用来知道显示的是哪一页
     state: Entity<SettingsState>,
+    /// 最近一次选中的设置页与分组，用于检测点击跳转并播放过渡动画
+    last_index: SelectIndex,
+    jump_anim: Option<JumpAnim>,
+    jump_task: Option<Task<()>>,
     /// 强调色的取色器
     accent: Entity<ColorPickerState>,
     /// 界面字体、等宽字体的选择框
@@ -208,10 +284,26 @@ impl SettingsPage {
             cx.observe(&models.geo, |_, _, cx| cx.notify()),
             cx.observe(&models.service, |_, _, cx| cx.notify()),
             cx.observe_global::<Hotkeys>(|_, cx| cx.notify()),
-            // 录入按键时离开快捷键页或者切到其他程序，就结束录入
-            cx.observe(&state, |_, state, cx| {
-                if state.read(cx).selected_index().page_ix != HOTKEYS_PAGE {
+            // 录入按键时离开快捷键页或者切到其他程序，就结束录入；同时检测目录跳转触发过渡动画
+            cx.observe(&state, |this, state, cx| {
+                let current = state.read(cx).selected_index();
+                if current.page_ix != HOTKEYS_PAGE {
                     hotkeys::stop_recording(cx);
+                }
+                if current != this.last_index {
+                    let prev = this.last_index;
+                    let page_changed = current.page_ix != prev.page_ix;
+                    let slide_px = if page_changed {
+                        if current.page_ix > prev.page_ix { 18.0 } else { -18.0 }
+                    } else {
+                        match current.group_ix.unwrap_or(0).cmp(&prev.group_ix.unwrap_or(0)) {
+                            std::cmp::Ordering::Greater => 32.0,
+                            std::cmp::Ordering::Less => -32.0,
+                            std::cmp::Ordering::Equal => 0.0,
+                        }
+                    };
+                    this.last_index = current;
+                    this.start_jump_anim(current, page_changed, slide_px, cx);
                 }
             }),
             cx.observe_window_activation(window, |_, window, cx| {
@@ -221,16 +313,47 @@ impl SettingsPage {
             }),
         ];
         cx.on_release(|_, cx| hotkeys::stop_recording(cx)).detach();
+        let last_index = state.read(cx).selected_index();
         Self {
             lan: None,
             desktop: desktop_integrated(cx),
             desktop_task: None,
             state,
+            last_index,
+            jump_anim: None,
+            jump_task: None,
             accent,
             ui_font,
             mono_font,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn start_jump_anim(&mut self, target: SelectIndex, page_changed: bool, slide_px: f32, cx: &mut Context<Self>) {
+        self.jump_anim = Some(JumpAnim { target, page_changed, slide_px, started: Instant::now() });
+        cx.notify();
+        if self.jump_task.is_some() {
+            return;
+        }
+        self.jump_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(JUMP_FRAME).await;
+                let keep_going = this.update(cx, |this, cx| {
+                    if this.jump_anim.is_some_and(|a| a.finished()) {
+                        this.jump_anim = None;
+                    }
+                    cx.notify();
+                    let more = this.jump_anim.is_some();
+                    if !more {
+                        this.jump_task = None;
+                    }
+                    more
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// 设置在别处改了（恢复主题的颜色、重置设置、导入）时更新取色器和字体选择框
@@ -336,23 +459,24 @@ fn set_desktop_integration(_: bool, _: &Path) -> std::io::Result<()> {
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lan = self.lan_addresses(cx);
+        let anim = |page_ix| PageAnim { anim: self.jump_anim, page_ix };
         Settings::new("settings").state(&self.state).pages([
-            general_page(self.desktop, cx),
-            sysproxy_page(cx),
-            network_page(&lan),
-            tun_page(cx),
-            core_page(cx),
-            dns_page(cx),
-            appearance_page(self, cx),
-            tray_page(),
-            hotkeys_page(cx),
-            advanced_page(cx),
-            about_page(cx),
+            general_page(self.desktop, anim(0), cx),
+            sysproxy_page(anim(1), cx),
+            network_page(&lan, anim(2), cx),
+            tun_page(anim(3), cx),
+            core_page(anim(4), cx),
+            dns_page(anim(5), cx),
+            appearance_page(self, anim(6), cx),
+            tray_page(anim(7), cx),
+            hotkeys_page(anim(8), cx),
+            advanced_page(anim(9), cx),
+            about_page(anim(10), cx),
         ])
     }
 }
 
-fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> SettingPage {
+fn general_page(desktop: Option<bool>, anim: PageAnim, cx: &mut Context<SettingsPage>) -> SettingPage {
     let mut languages = vec![(SharedString::default(), SharedString::from(t!("settings.general.language_system")))];
     languages.extend(i18n::LANGUAGES.iter().map(|(code, name)| (SharedString::from(*code), SharedString::from(*name))));
     let language = SettingField::dropdown(
@@ -374,7 +498,9 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
         },
     )
     .cursor_pointer();
-    let page = SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)).group(
+    let page = anim.group(
+        SettingPage::new(t!("settings.general.title").into_owned()).icon(Icon::from(Lucide::Settings2)),
+        0,
         SettingGroup::new().items([
             SettingItem::new(t!("settings.general.language").into_owned(), language),
             SettingItem::new(
@@ -398,11 +524,12 @@ fn general_page(desktop: Option<bool>, cx: &mut Context<SettingsPage>) -> Settin
             )
             .description(t!("settings.general.env_type_desc").into_owned()),
         ]),
+        cx,
     );
-    let page = page.group(update_group());
+    let page = anim.group(page, 1, update_group(), cx);
     // 安装方式在运行期间不变，这一组要么一直有、要么一直没有
     match desktop {
-        Some(integrated) => page.group(desktop_group(integrated, cx)),
+        Some(integrated) => anim.group(page, 2, desktop_group(integrated, cx), cx),
         None => page,
     }
 }
@@ -462,7 +589,7 @@ fn page_value(page: Page) -> SharedString {
     format!("{page:?}").into()
 }
 
-fn sysproxy_page(cx: &App) -> SettingPage {
+fn sysproxy_page(anim: PageAnim, cx: &App) -> SettingPage {
     let status = app::models(cx).sysproxy.read(cx).get().clone();
     let settings = models::settings(cx);
     let sp = &settings.system_proxy;
@@ -494,41 +621,46 @@ fn sysproxy_page(cx: &App) -> SettingPage {
             models::update_settings_text(cx, move |s| s.system_proxy.guard_interval = secs);
         },
     );
-    SettingPage::new(t!("settings.sysproxy.title").into_owned()).icon(Icon::from(Lucide::Globe)).groups([
-        SettingGroup::new().items([
-            SettingItem::new(t!("settings.sysproxy.enable").into_owned(), enable)
-                .description(enable_desc)
-                .disabled(status.no_port && !sp.enable),
-            SettingItem::new(
-                t!("settings.sysproxy.pac").into_owned(),
-                switch(|s| s.system_proxy.pac, |s, v| s.system_proxy.pac = v),
-            )
-            .description(t!("settings.sysproxy.pac_desc").into_owned()),
-            SettingItem::new(t!("settings.sysproxy.pac_script").into_owned(), edit_button("edit-pac", edit_pac))
-                .description(t!("settings.sysproxy.pac_script_desc").into_owned())
-                .disabled(!sp.pac),
-        ]),
-        SettingGroup::new().title(t!("settings.sysproxy.group_manual").into_owned()).items([
-            SettingItem::new(t!("settings.sysproxy.host").into_owned(), host).disabled(sp.pac),
-            SettingItem::new(
-                t!("settings.sysproxy.default_bypass").into_owned(),
-                switch(|s| s.system_proxy.use_default_bypass, |s, v| s.system_proxy.use_default_bypass = v),
-            )
-            .description(t!("settings.sysproxy.default_bypass_desc").into_owned())
-            .disabled(sp.pac),
-            SettingItem::new(t!("settings.sysproxy.bypass").into_owned(), edit_button("edit-bypass", edit_bypass))
-                .description(list_summary(&sp.bypass, t!("settings.sysproxy.bypass_empty").into_owned()))
+    anim.groups(
+        SettingPage::new(t!("settings.sysproxy.title").into_owned()).icon(Icon::from(Lucide::Globe)),
+        [
+            SettingGroup::new().items([
+                SettingItem::new(t!("settings.sysproxy.enable").into_owned(), enable)
+                    .description(enable_desc)
+                    .disabled(status.no_port && !sp.enable),
+                SettingItem::new(
+                    t!("settings.sysproxy.pac").into_owned(),
+                    switch(|s| s.system_proxy.pac, |s, v| s.system_proxy.pac = v),
+                )
+                .description(t!("settings.sysproxy.pac_desc").into_owned()),
+                SettingItem::new(t!("settings.sysproxy.pac_script").into_owned(), edit_button("edit-pac", edit_pac))
+                    .description(t!("settings.sysproxy.pac_script_desc").into_owned())
+                    .disabled(!sp.pac),
+            ]),
+            SettingGroup::new().title(t!("settings.sysproxy.group_manual").into_owned()).items([
+                SettingItem::new(t!("settings.sysproxy.host").into_owned(), host).disabled(sp.pac),
+                SettingItem::new(
+                    t!("settings.sysproxy.default_bypass").into_owned(),
+                    switch(|s| s.system_proxy.use_default_bypass, |s, v| s.system_proxy.use_default_bypass = v),
+                )
+                .description(t!("settings.sysproxy.default_bypass_desc").into_owned())
                 .disabled(sp.pac),
-        ]),
-        SettingGroup::new().title(t!("settings.sysproxy.group_guard").into_owned()).items([
-            SettingItem::new(
-                t!("settings.sysproxy.guard").into_owned(),
-                switch(|s| s.system_proxy.guard, |s, v| s.system_proxy.guard = v),
-            )
-            .description(guard_desc.into_owned()),
-            SettingItem::new(t!("settings.sysproxy.guard_interval").into_owned(), guard_interval).disabled(!sp.guard),
-        ]),
-    ])
+                SettingItem::new(t!("settings.sysproxy.bypass").into_owned(), edit_button("edit-bypass", edit_bypass))
+                    .description(list_summary(&sp.bypass, t!("settings.sysproxy.bypass_empty").into_owned()))
+                    .disabled(sp.pac),
+            ]),
+            SettingGroup::new().title(t!("settings.sysproxy.group_guard").into_owned()).items([
+                SettingItem::new(
+                    t!("settings.sysproxy.guard").into_owned(),
+                    switch(|s| s.system_proxy.guard, |s, v| s.system_proxy.guard = v),
+                )
+                .description(guard_desc.into_owned()),
+                SettingItem::new(t!("settings.sysproxy.guard_interval").into_owned(), guard_interval)
+                    .disabled(!sp.guard),
+            ]),
+        ],
+        cx,
+    )
 }
 
 /// 描述里列出前几项
@@ -589,7 +721,7 @@ fn button_field(
 }
 
 /// 入站端口和内核的网络选项
-fn network_page(lan: &[Ipv4Addr]) -> SettingPage {
+fn network_page(lan: &[Ipv4Addr], anim: PageAnim, cx: &App) -> SettingPage {
     let lan_desc = if lan.is_empty() {
         t!("settings.network.allow_lan_desc")
     } else {
@@ -611,22 +743,26 @@ fn network_page(lan: &[Ipv4Addr]) -> SettingPage {
     let ports = PORTS.iter().filter(|p| cfg!(target_os = "linux") || !LINUX_ONLY_PORTS.contains(&p.key)).map(|port| {
         SettingItem::new(t!(port.title).into_owned(), port_field(port)).description(t!(port.desc).into_owned())
     });
-    SettingPage::new(t!("settings.network.title").into_owned()).icon(Icon::from(Lucide::EthernetPort)).groups([
-        SettingGroup::new().title(t!("settings.network.group_ports").into_owned()).items(ports),
-        SettingGroup::new().title(t!("settings.network.group_general").into_owned()).items([
-            SettingItem::new(t!("settings.network.allow_lan").into_owned(), base_switch("allow-lan"))
-                .description(lan_desc.into_owned()),
-            SettingItem::new(t!("settings.network.ipv6").into_owned(), base_switch("ipv6"))
-                .description(t!("settings.network.ipv6_desc").into_owned()),
-            SettingItem::new(t!("settings.network.unified_delay").into_owned(), base_switch("unified-delay"))
-                .description(t!("settings.network.unified_delay_desc").into_owned()),
-            SettingItem::new(t!("settings.network.log_level").into_owned(), log_level),
-        ]),
-    ])
+    anim.groups(
+        SettingPage::new(t!("settings.network.title").into_owned()).icon(Icon::from(Lucide::EthernetPort)),
+        [
+            SettingGroup::new().title(t!("settings.network.group_ports").into_owned()).items(ports),
+            SettingGroup::new().title(t!("settings.network.group_general").into_owned()).items([
+                SettingItem::new(t!("settings.network.allow_lan").into_owned(), base_switch("allow-lan"))
+                    .description(lan_desc.into_owned()),
+                SettingItem::new(t!("settings.network.ipv6").into_owned(), base_switch("ipv6"))
+                    .description(t!("settings.network.ipv6_desc").into_owned()),
+                SettingItem::new(t!("settings.network.unified_delay").into_owned(), base_switch("unified-delay"))
+                    .description(t!("settings.network.unified_delay_desc").into_owned()),
+                SettingItem::new(t!("settings.network.log_level").into_owned(), log_level),
+            ]),
+        ],
+        cx,
+    )
 }
 
 /// TUN 和它需要的服务（docs/03-service.md §7）
-fn tun_page(cx: &App) -> SettingPage {
+fn tun_page(anim: PageAnim, cx: &App) -> SettingPage {
     let run = app::models(cx).run.read(cx).get().clone();
     let available = app::models(cx).service.read(cx).available();
     let installed = !matches!(run.service, ServiceHealth::NotInstalled | ServiceHealth::Unknown);
@@ -645,32 +781,36 @@ fn tun_page(cx: &App) -> SettingPage {
     };
     // 需要服务时点开关会先提示安装
     let tun_disabled = !run.tun_capable && !available && !models::settings(cx).tun.enable;
-    SettingPage::new(t!("settings.tun.title").into_owned()).icon(Icon::from(Lucide::Waypoints)).groups([
-        SettingGroup::new().title(t!("settings.tun.group_service").into_owned()).items([
-            SettingItem::new(t!("settings.tun.service").into_owned(), service_status_field())
-                .description(status)
-                .disabled(!available),
-            SettingItem::new(
-                t!("service.repair_title").into_owned(),
-                service_button("repair-service", ServiceAction::Repair, Lucide::Wrench, "service.repair"),
+    anim.groups(
+        SettingPage::new(t!("settings.tun.title").into_owned()).icon(Icon::from(Lucide::Waypoints)),
+        [
+            SettingGroup::new().title(t!("settings.tun.group_service").into_owned()).items([
+                SettingItem::new(t!("settings.tun.service").into_owned(), service_status_field())
+                    .description(status)
+                    .disabled(!available),
+                SettingItem::new(
+                    t!("service.repair_title").into_owned(),
+                    service_button("repair-service", ServiceAction::Repair, Lucide::Wrench, "service.repair"),
+                )
+                .description(t!("settings.tun.repair_desc").into_owned())
+                .disabled(!available || !installed),
+                SettingItem::new(
+                    t!("service.uninstall_title").into_owned(),
+                    service_button("uninstall-service", ServiceAction::Uninstall, Lucide::Trash, "service.uninstall"),
+                )
+                .description(t!("settings.tun.uninstall_desc").into_owned())
+                .disabled(!available || !installed),
+            ]),
+            SettingGroup::new().title(t!("settings.tun.group_tun").into_owned()).items([SettingItem::new(
+                t!("settings.tun.enable").into_owned(),
+                tun,
             )
-            .description(t!("settings.tun.repair_desc").into_owned())
-            .disabled(!available || !installed),
-            SettingItem::new(
-                t!("service.uninstall_title").into_owned(),
-                service_button("uninstall-service", ServiceAction::Uninstall, Lucide::Trash, "service.uninstall"),
-            )
-            .description(t!("settings.tun.uninstall_desc").into_owned())
-            .disabled(!available || !installed),
-        ]),
-        SettingGroup::new().title(t!("settings.tun.group_tun").into_owned()).items([SettingItem::new(
-            t!("settings.tun.enable").into_owned(),
-            tun,
-        )
-        .description(tun_desc.into_owned())
-        .disabled(tun_disabled)]),
-        tun_options_group(cx),
-    ])
+            .description(tun_desc.into_owned())
+            .disabled(tun_disabled)]),
+            tun_options_group(cx),
+        ],
+        cx,
+    )
 }
 
 /// 协议栈、路由、DNS 劫持等，写在 clash-base 的 `tun` 下，订阅改不了（docs/07-platform.md §3）。
@@ -1118,7 +1258,7 @@ fn set_random_port(key: &'static str, cx: &mut App) {
     }
 }
 
-fn core_page(cx: &App) -> SettingPage {
+fn core_page(anim: PageAnim, cx: &App) -> SettingPage {
     let run = app::models(cx).run.read(cx).get().clone();
     let (state_key, error) = match &run.core {
         CoreState::Stopped => ("core.stopped", None),
@@ -1163,28 +1303,32 @@ fn core_page(cx: &App) -> SettingPage {
             .on_click(|_, _, cx| app::run(Command::RestartCore, cx))
     });
 
-    SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)).groups([
-        SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
-            SettingItem::new(t!("settings.core.running").into_owned(), running)
-                .description(running_desc)
-                .disabled(busy),
-            SettingItem::new(
-                t!("settings.core.channel").into_owned(),
-                choice(CORE_CHANNELS, |s| s.core.channel, |s, v| s.core.channel = v),
-            )
-            .description(t!("settings.core.channel_desc").into_owned()),
-            version,
-            upgrade_item(cx),
-            SettingItem::new(t!("settings.core.restart").into_owned(), restart),
-        ]),
-        SettingGroup::new().title(t!("settings.core.geo").into_owned()).items([
-            geo_item(cx),
-            SettingItem::new(t!("settings.core.geo_auto_update").into_owned(), base_switch("geo-auto-update"))
-                .description(t!("settings.core.geo_auto_update_desc").into_owned()),
-        ]),
-        controller_group(cx),
-        web_ui_group(cx),
-    ])
+    anim.groups(
+        SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)),
+        [
+            SettingGroup::new().title(t!("settings.core.group_runtime").into_owned()).items([
+                SettingItem::new(t!("settings.core.running").into_owned(), running)
+                    .description(running_desc)
+                    .disabled(busy),
+                SettingItem::new(
+                    t!("settings.core.channel").into_owned(),
+                    choice(CORE_CHANNELS, |s| s.core.channel, |s, v| s.core.channel = v),
+                )
+                .description(t!("settings.core.channel_desc").into_owned()),
+                version,
+                upgrade_item(cx),
+                SettingItem::new(t!("settings.core.restart").into_owned(), restart),
+            ]),
+            SettingGroup::new().title(t!("settings.core.geo").into_owned()).items([
+                geo_item(cx),
+                SettingItem::new(t!("settings.core.geo_auto_update").into_owned(), base_switch("geo-auto-update"))
+                    .description(t!("settings.core.geo_auto_update_desc").into_owned()),
+            ]),
+            controller_group(cx),
+            web_ui_group(cx),
+        ],
+        cx,
+    )
 }
 
 /// 外部控制器（docs/02-core.md §7.2）。应用自己始终通过本地 socket 控制内核。
@@ -1561,7 +1705,7 @@ fn current_update(cx: &App) -> Option<&CoreUpdate> {
 }
 
 /// DNS 覆写（docs/04-config.md §7）
-fn dns_page(cx: &App) -> SettingPage {
+fn dns_page(anim: PageAnim, cx: &App) -> SettingPage {
     let config = app::models(cx).dns.read(cx).get().clone();
     let toggle = SettingField::render(|options, _, cx| {
         let enabled = models::settings(cx).dns.enable_override;
@@ -1579,13 +1723,16 @@ fn dns_page(cx: &App) -> SettingPage {
                 }
             })
     });
-    SettingPage::new(t!("settings.dns.title").into_owned()).icon(Icon::from(Lucide::Network)).group(
+    anim.group(
+        SettingPage::new(t!("settings.dns.title").into_owned()).icon(Icon::from(Lucide::Network)),
+        0,
         SettingGroup::new().items([
             SettingItem::new(t!("settings.dns.override").into_owned(), toggle)
                 .description(t!("settings.dns.override_desc").into_owned()),
             SettingItem::new(t!("settings.dns.config").into_owned(), edit_button("edit-dns", dns_dialog::open))
                 .description(dns_summary(&config)),
         ]),
+        cx,
     )
 }
 
@@ -1626,8 +1773,10 @@ fn dns_summary(config: &DnsConfig) -> String {
     if parts.is_empty() { t!("settings.dns.config_empty").into_owned() } else { parts.join(" · ") }
 }
 
-fn tray_page() -> SettingPage {
-    SettingPage::new(t!("settings.tray.title").into_owned()).icon(Icon::from(Lucide::Menu)).group(
+fn tray_page(anim: PageAnim, cx: &App) -> SettingPage {
+    anim.group(
+        SettingPage::new(t!("settings.tray.title").into_owned()).icon(Icon::from(Lucide::Menu)),
+        0,
         SettingGroup::new().items([
             SettingItem::new(
                 t!("settings.tray.click_action").into_owned(),
@@ -1638,10 +1787,11 @@ fn tray_page() -> SettingPage {
                 choice(TRAY_GROUPS, |s| s.tray.proxy_groups, |s, v| s.tray.proxy_groups = v),
             ),
         ]),
+        cx,
     )
 }
 
-fn hotkeys_page(cx: &App) -> SettingPage {
+fn hotkeys_page(anim: PageAnim, cx: &App) -> SettingPage {
     let hotkeys = cx.global::<Hotkeys>();
     let unavailable = hotkeys.unavailable();
     let global_desc = match unavailable {
@@ -1670,16 +1820,20 @@ fn hotkeys_page(cx: &App) -> SettingPage {
             None => item,
         }
     });
-    SettingPage::new(t!("settings.hotkeys.title").into_owned()).icon(Icon::from(Lucide::Keyboard)).groups([
-        SettingGroup::new().items([
-            SettingItem::new(t!("settings.hotkeys.enable_global").into_owned(), enable_global)
-                .description(global_desc.into_owned())
-                .disabled(unavailable.is_some()),
-            SettingItem::new(t!("settings.hotkeys.notify").into_owned(), notify)
-                .description(t!("settings.hotkeys.notify_desc").into_owned()),
-        ]),
-        SettingGroup::new().title(t!("settings.hotkeys.group_actions").into_owned()).items(actions),
-    ])
+    anim.groups(
+        SettingPage::new(t!("settings.hotkeys.title").into_owned()).icon(Icon::from(Lucide::Keyboard)),
+        [
+            SettingGroup::new().items([
+                SettingItem::new(t!("settings.hotkeys.enable_global").into_owned(), enable_global)
+                    .description(global_desc.into_owned())
+                    .disabled(unavailable.is_some()),
+                SettingItem::new(t!("settings.hotkeys.notify").into_owned(), notify)
+                    .description(t!("settings.hotkeys.notify_desc").into_owned()),
+            ]),
+            SettingGroup::new().title(t!("settings.hotkeys.group_actions").into_owned()).items(actions),
+        ],
+        cx,
+    )
 }
 
 /// 绑定的按键和录入按钮；已绑定时可以清除，Wayland 下可以复制命令
@@ -1740,7 +1894,7 @@ fn binding_field(ix: usize, command: Command, wayland: bool) -> SettingField<Sha
     })
 }
 
-fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
+fn appearance_page(page: &SettingsPage, anim: PageAnim, cx: &App) -> SettingPage {
     let mut columns = vec![(SharedString::from("0"), SharedString::from(t!("settings.appearance.proxy_columns_auto")))];
     columns.extend(
         (1..=super::proxies::MAX_COLUMNS)
@@ -1780,50 +1934,57 @@ fn appearance_page(page: &SettingsPage, cx: &App) -> SettingPage {
         themes_desc.push('\n');
         themes_desc.push_str(&t!("settings.appearance.themes_failed", files = failed.join(", ")));
     }
-    SettingPage::new(t!("settings.appearance.title").into_owned()).icon(Icon::from(Lucide::Palette)).groups([
-        SettingGroup::new().items([
-            SettingItem::new(
-                t!("settings.general.theme").into_owned(),
-                choice(THEMES, |s| s.general.theme, |s, v| s.general.theme = v),
-            ),
-            SettingItem::new(t!("settings.appearance.light_theme").into_owned(), theme_choice(ThemeMode::Light, cx)),
-            SettingItem::new(t!("settings.appearance.dark_theme").into_owned(), theme_choice(ThemeMode::Dark, cx)),
-            SettingItem::new(t!("settings.appearance.accent").into_owned(), accent_field(&page.accent))
-                .description(t!("settings.appearance.accent_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.appearance.themes_dir").into_owned(),
-                button_field("themes-dir", Lucide::FileUp, "settings.appearance.open_themes_dir", |_, cx| {
-                    open_dir(&app::core(cx).paths().themes_dir(), cx)
-                }),
-            )
-            .description(themes_desc),
-        ]),
-        SettingGroup::new().items([
-            SettingItem::new(t!("settings.appearance.font").into_owned(), font_field(&page.ui_font)),
-            SettingItem::new(t!("settings.appearance.font_size").into_owned(), font_size)
-                .description(t!("settings.appearance.font_size_desc").into_owned()),
-            SettingItem::new(t!("settings.appearance.mono_font").into_owned(), font_field(&page.mono_font))
-                .description(t!("settings.appearance.mono_font_desc").into_owned()),
-        ]),
-        SettingGroup::new().items([
-            SettingItem::new(t!("settings.appearance.proxy_columns").into_owned(), proxy_columns),
-            SettingItem::new(
-                t!("settings.appearance.group_icons").into_owned(),
-                switch(|s| s.ui.group_icons, |s, v| s.ui.group_icons = v),
-            )
-            .description(t!("settings.appearance.group_icons_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.appearance.traffic_graph").into_owned(),
-                switch(|s| s.ui.traffic_graph, |s, v| s.ui.traffic_graph = v),
-            )
-            .description(t!("settings.appearance.traffic_graph_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.appearance.show_memory").into_owned(),
-                switch(|s| s.ui.show_memory, |s, v| s.ui.show_memory = v),
-            )
-            .description(t!("settings.appearance.show_memory_desc").into_owned()),
-        ]),
-    ])
+    anim.groups(
+        SettingPage::new(t!("settings.appearance.title").into_owned()).icon(Icon::from(Lucide::Palette)),
+        [
+            SettingGroup::new().items([
+                SettingItem::new(
+                    t!("settings.general.theme").into_owned(),
+                    choice(THEMES, |s| s.general.theme, |s, v| s.general.theme = v),
+                ),
+                SettingItem::new(
+                    t!("settings.appearance.light_theme").into_owned(),
+                    theme_choice(ThemeMode::Light, cx),
+                ),
+                SettingItem::new(t!("settings.appearance.dark_theme").into_owned(), theme_choice(ThemeMode::Dark, cx)),
+                SettingItem::new(t!("settings.appearance.accent").into_owned(), accent_field(&page.accent))
+                    .description(t!("settings.appearance.accent_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.appearance.themes_dir").into_owned(),
+                    button_field("themes-dir", Lucide::FileUp, "settings.appearance.open_themes_dir", |_, cx| {
+                        open_dir(&app::core(cx).paths().themes_dir(), cx)
+                    }),
+                )
+                .description(themes_desc),
+            ]),
+            SettingGroup::new().items([
+                SettingItem::new(t!("settings.appearance.font").into_owned(), font_field(&page.ui_font)),
+                SettingItem::new(t!("settings.appearance.font_size").into_owned(), font_size)
+                    .description(t!("settings.appearance.font_size_desc").into_owned()),
+                SettingItem::new(t!("settings.appearance.mono_font").into_owned(), font_field(&page.mono_font))
+                    .description(t!("settings.appearance.mono_font_desc").into_owned()),
+            ]),
+            SettingGroup::new().items([
+                SettingItem::new(t!("settings.appearance.proxy_columns").into_owned(), proxy_columns),
+                SettingItem::new(
+                    t!("settings.appearance.group_icons").into_owned(),
+                    switch(|s| s.ui.group_icons, |s, v| s.ui.group_icons = v),
+                )
+                .description(t!("settings.appearance.group_icons_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.appearance.traffic_graph").into_owned(),
+                    switch(|s| s.ui.traffic_graph, |s, v| s.ui.traffic_graph = v),
+                )
+                .description(t!("settings.appearance.traffic_graph_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.appearance.show_memory").into_owned(),
+                    switch(|s| s.ui.show_memory, |s, v| s.ui.show_memory = v),
+                )
+                .description(t!("settings.appearance.show_memory_desc").into_owned()),
+            ]),
+        ],
+        cx,
+    )
 }
 
 /// 浅色或深色模式用的主题，选项是主题目录里加载到的主题加上内置的
@@ -1939,7 +2100,7 @@ fn font_field(state: &Entity<FontSelect>) -> SettingField<SharedString> {
     })
 }
 
-fn advanced_page(cx: &App) -> SettingPage {
+fn advanced_page(anim: PageAnim, cx: &App) -> SettingPage {
     let settings = models::settings(cx);
     let core = app::core(cx);
     let paths = core.paths();
@@ -1984,73 +2145,83 @@ fn advanced_page(cx: &App) -> SettingPage {
         },
     )
     .cursor_pointer();
-    SettingPage::new(t!("settings.advanced.title").into_owned()).icon(Icon::from(Lucide::Wrench)).groups([
-        SettingGroup::new().title(t!("settings.advanced.group_latency").into_owned()).items([
-            SettingItem::new(t!("settings.advanced.test_url").into_owned(), test_url),
-            SettingItem::new(t!("settings.advanced.timeout").into_owned(), timeout),
-            SettingItem::new(t!("settings.advanced.concurrency").into_owned(), concurrency)
-                .description(t!("settings.advanced.concurrency_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.advanced.auto_detect").into_owned(),
-                switch(|s| s.latency.auto_detect, |s, v| s.latency.auto_detect = v),
-            )
-            .description(t!("settings.advanced.auto_detect_desc").into_owned()),
-            SettingItem::new(t!("settings.advanced.auto_detect_interval").into_owned(), interval)
-                .disabled(!settings.latency.auto_detect),
-        ]),
-        SettingGroup::new().title(t!("settings.advanced.group_behavior").into_owned()).items([
-            SettingItem::new(
-                t!("settings.advanced.close_connections").into_owned(),
-                switch(|s| s.behavior.close_connections_on_switch, |s, v| s.behavior.close_connections_on_switch = v),
-            )
-            .description(t!("settings.advanced.close_connections_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.advanced.builtin_enhance").into_owned(),
-                switch(|s| s.behavior.builtin_enhance, |s, v| s.behavior.builtin_enhance = v),
-            )
-            .description(t!("settings.advanced.builtin_enhance_desc").into_owned()),
-        ]),
-        SettingGroup::new().title(t!("settings.advanced.group_app").into_owned()).items([
-            SettingItem::new(t!("settings.advanced.log_level").into_owned(), log_level),
-            SettingItem::new(
-                t!("settings.advanced.data_dir").into_owned(),
-                dir_field("data-dir", paths.data_dir().into()),
-            ),
-            SettingItem::new(t!("settings.advanced.logs_dir").into_owned(), dir_field("logs-dir", paths.logs_dir())),
-            SettingItem::new(
-                t!("settings.advanced.diagnostics").into_owned(),
-                button_field(
-                    "export-diagnostics",
-                    Lucide::FileArchive,
-                    "settings.advanced.diagnostics_button",
-                    app::diagnostics::export,
+    anim.groups(
+        SettingPage::new(t!("settings.advanced.title").into_owned()).icon(Icon::from(Lucide::Wrench)),
+        [
+            SettingGroup::new().title(t!("settings.advanced.group_latency").into_owned()).items([
+                SettingItem::new(t!("settings.advanced.test_url").into_owned(), test_url),
+                SettingItem::new(t!("settings.advanced.timeout").into_owned(), timeout),
+                SettingItem::new(t!("settings.advanced.concurrency").into_owned(), concurrency)
+                    .description(t!("settings.advanced.concurrency_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.advanced.auto_detect").into_owned(),
+                    switch(|s| s.latency.auto_detect, |s, v| s.latency.auto_detect = v),
+                )
+                .description(t!("settings.advanced.auto_detect_desc").into_owned()),
+                SettingItem::new(t!("settings.advanced.auto_detect_interval").into_owned(), interval)
+                    .disabled(!settings.latency.auto_detect),
+            ]),
+            SettingGroup::new().title(t!("settings.advanced.group_behavior").into_owned()).items([
+                SettingItem::new(
+                    t!("settings.advanced.close_connections").into_owned(),
+                    switch(
+                        |s| s.behavior.close_connections_on_switch,
+                        |s, v| s.behavior.close_connections_on_switch = v,
+                    ),
+                )
+                .description(t!("settings.advanced.close_connections_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.advanced.builtin_enhance").into_owned(),
+                    switch(|s| s.behavior.builtin_enhance, |s, v| s.behavior.builtin_enhance = v),
+                )
+                .description(t!("settings.advanced.builtin_enhance_desc").into_owned()),
+            ]),
+            SettingGroup::new().title(t!("settings.advanced.group_app").into_owned()).items([
+                SettingItem::new(t!("settings.advanced.log_level").into_owned(), log_level),
+                SettingItem::new(
+                    t!("settings.advanced.data_dir").into_owned(),
+                    dir_field("data-dir", paths.data_dir().into()),
                 ),
-            )
-            .description(t!("settings.advanced.diagnostics_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.advanced.reload").into_owned(),
-                button_field("reload-settings", Lucide::RotateCw, "settings.advanced.reload_button", |_, cx| {
-                    app::run(Command::ReloadConfig, cx)
-                }),
-            )
-            .description(t!("settings.advanced.reload_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.advanced.import_cvr").into_owned(),
-                button_field(
-                    "import-cvr",
-                    Lucide::ArrowDownToLine,
-                    "settings.advanced.import_cvr_button",
-                    app::cvr_import::choose,
+                SettingItem::new(
+                    t!("settings.advanced.logs_dir").into_owned(),
+                    dir_field("logs-dir", paths.logs_dir()),
                 ),
-            )
-            .description(t!("settings.advanced.import_cvr_desc").into_owned()),
-            SettingItem::new(
-                t!("settings.advanced.reset").into_owned(),
-                button_field("reset-settings", Lucide::RotateCcw, "settings.advanced.reset_button", confirm_reset),
-            )
-            .description(t!("settings.advanced.reset_desc").into_owned()),
-        ]),
-    ])
+                SettingItem::new(
+                    t!("settings.advanced.diagnostics").into_owned(),
+                    button_field(
+                        "export-diagnostics",
+                        Lucide::FileArchive,
+                        "settings.advanced.diagnostics_button",
+                        app::diagnostics::export,
+                    ),
+                )
+                .description(t!("settings.advanced.diagnostics_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.advanced.reload").into_owned(),
+                    button_field("reload-settings", Lucide::RotateCw, "settings.advanced.reload_button", |_, cx| {
+                        app::run(Command::ReloadConfig, cx)
+                    }),
+                )
+                .description(t!("settings.advanced.reload_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.advanced.import_cvr").into_owned(),
+                    button_field(
+                        "import-cvr",
+                        Lucide::ArrowDownToLine,
+                        "settings.advanced.import_cvr_button",
+                        app::cvr_import::choose,
+                    ),
+                )
+                .description(t!("settings.advanced.import_cvr_desc").into_owned()),
+                SettingItem::new(
+                    t!("settings.advanced.reset").into_owned(),
+                    button_field("reset-settings", Lucide::RotateCcw, "settings.advanced.reset_button", confirm_reset),
+                )
+                .description(t!("settings.advanced.reset_desc").into_owned()),
+            ]),
+        ],
+        cx,
+    )
 }
 
 fn confirm_reset(window: &mut Window, cx: &mut App) {
@@ -2070,7 +2241,7 @@ fn confirm_reset(window: &mut Window, cx: &mut App) {
     });
 }
 
-fn about_page(cx: &App) -> SettingPage {
+fn about_page(anim: PageAnim, cx: &App) -> SettingPage {
     let core_version = app::models(cx).run.read(cx).get().core_version.clone().unwrap_or_else(|| "—".to_owned());
     let source = SettingField::render(|options, _, _| {
         let disabled = options.is_disabled();
@@ -2094,7 +2265,9 @@ fn about_page(cx: &App) -> SettingPage {
             .when(!disabled, |this| this.cursor_pointer())
             .on_click(|_, _, cx| cx.open_url(cg_core::geo::PROJECT_URL))
     });
-    SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)).group(
+    anim.group(
+        SettingPage::new(t!("settings.about.title").into_owned()).icon(Icon::from(Lucide::Info)),
+        0,
         SettingGroup::new().items([
             version_item(cx),
             SettingItem::new(t!("settings.core.version").into_owned(), text_field(core_version)),
@@ -2111,6 +2284,7 @@ fn about_page(cx: &App) -> SettingPage {
             SettingItem::new(t!("settings.about.geo").into_owned(), geo_source)
                 .description(t!("settings.about.geo_desc", url = cg_core::geo::PROJECT_URL).into_owned()),
         ]),
+        cx,
     )
 }
 

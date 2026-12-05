@@ -232,6 +232,8 @@ pub struct Models {
     pub run: Entity<Live<Arc<RunState>>>,
     pub profiles: Entity<Live<Arc<Profiles>>>,
     pub profile_status: Entity<Live<Arc<HashMap<Uid, TaskStatus>>>>,
+    /// 正在切换激活的订阅 uid；切换期间禁止重复点击切换
+    pub switching_profile: Entity<Option<Uid>>,
     /// 内核正在用的配置，增强项的日志在这里
     pub runtime: Entity<Live<Option<Arc<RuntimeConfig>>>>,
     pub proxies: Entity<Live<Arc<ProxyView>>>,
@@ -261,6 +263,7 @@ impl Models {
             run: run.clone(),
             profiles: Live::new(core.profiles().subscribe(), cx),
             profile_status: Live::new(core.profiles().status(), cx),
+            switching_profile: cx.new(|_| None),
             runtime: Live::new(core.runtime_config(), cx),
             proxies: Live::new(core.proxies().subscribe(), cx),
             delays: Live::new(core.proxies().delays().subscribe(), cx),

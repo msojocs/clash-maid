@@ -19,16 +19,20 @@ mod settings;
 mod text_dialog;
 mod unlock;
 
+use std::time::Duration;
+
 use cg_config::AppSettings;
 use cg_config::settings::Page;
 use cg_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
+    Window, div, px,
 };
 use rust_i18n::t;
 
@@ -72,6 +76,8 @@ fn page_icon(page: Page) -> Lucide {
 
 pub struct MainView {
     page: Page,
+    /// 每次切换页面递增，用于触发页面淡入上滑过渡动画
+    page_epoch: u64,
     quitting: bool,
     focus: FocusHandle,
     proxies: Entity<ProxiesPage>,
@@ -111,6 +117,7 @@ impl MainView {
         let settings = cx.new(|cx| SettingsPage::new(window, cx));
         let mut view = Self {
             page,
+            page_epoch: 0,
             quitting: false,
             focus,
             proxies,
@@ -134,6 +141,9 @@ impl MainView {
     }
 
     pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page_epoch = self.page_epoch.wrapping_add(1);
+        }
         self.page = page;
         self.proxies.update(cx, |proxies, cx| proxies.set_visible(page == Page::Proxies, cx));
         if page != Page::Home {
@@ -291,6 +301,11 @@ impl MainView {
             .justify_center()
             .bg(cx.theme().background.opacity(0.85))
             .child(h_flex().gap_3().child(common::spinner()).child(SharedString::from(t!("quitting"))))
+            .with_animation(
+                "quitting-overlay",
+                Animation::new(Duration::from_millis(150)).with_easing(ease_out_cubic),
+                |this, delta| this.opacity(delta),
+            )
     }
 }
 
@@ -301,6 +316,22 @@ impl Render for MainView {
             page => SharedString::from(format!("{} — {}", cg_platform::APP_NAME, page_title(page))),
         };
         let page = self.render_page(window, cx);
+        let page_body = if self.page_epoch == 0 {
+            div().flex_1().min_w_0().h_full().child(page).into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .relative()
+                .child(page)
+                .with_animation(
+                    ElementId::NamedInteger("page-transition".into(), self.page_epoch),
+                    Animation::new(Duration::from_millis(160)).with_easing(ease_out_cubic),
+                    |this, delta| this.opacity(0.45 + 0.55 * delta).top(px(8.0 * (1.0 - delta))),
+                )
+                .into_any_element()
+        };
         v_flex()
             .id("main")
             .track_focus(&self.focus)
@@ -313,14 +344,7 @@ impl Render for MainView {
                     .on_close_window(|_, window, cx| window::on_close_button(window, cx))
                     .child(div().text_sm().child(title)),
             )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.render_sidebar(cx))
-                    .child(div().flex_1().min_w_0().h_full().child(page)),
-            )
+            .child(h_flex().flex_1().min_h_0().w_full().child(self.render_sidebar(cx)).child(page_body))
             .when(self.quitting, |this| this.child(self.render_quitting(cx)))
     }
 }

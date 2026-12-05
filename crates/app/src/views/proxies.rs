@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cg_config::Uid;
 use cg_core::proxies::{DelayMap, DelayState, GLOBAL, GroupView, Member, SortMode, arrange, test_url};
 use cg_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::Scrollbar;
@@ -20,9 +22,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div, img, px, size,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Transformation, Window, div, img, percentage, px,
+    size,
 };
 use rust_i18n::t;
 
@@ -46,12 +49,38 @@ const NO_MATCH_H: f32 = 36.0;
 const LAST_PAD: f32 = 4.0;
 const GROUP_GAP: f32 = 12.0;
 const PAGE_PAD: f32 = 16.0;
+/// 代理组展开/收起动画时长、帧间隔与单次动画最大参与高度（避免超大组瞬间闪过）
+const GROUP_ANIM_DURATION: Duration = Duration::from_millis(200);
+const GROUP_ANIM_FRAME: Duration = Duration::from_millis(16);
+const GROUP_ANIM_MAX_HEIGHT: f32 = 640.0;
+
+#[derive(Clone, Copy)]
+struct GroupAnim {
+    started: Instant,
+    from: f32,
+    to: f32,
+}
+
+impl GroupAnim {
+    fn progress(&self) -> f32 {
+        let raw = (self.started.elapsed().as_secs_f32() / GROUP_ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * ease_out_cubic(raw)
+    }
+
+    fn finished(&self) -> bool {
+        self.started.elapsed() >= GROUP_ANIM_DURATION
+    }
+}
 
 pub struct ProxiesPage {
     /// 页面可见期间持有，让代理列表定时刷新
     fresh: Option<cg_core::streams::Subscription<()>>,
     /// 收起的组
     collapsed: HashSet<String>,
+    /// 正在播放展开/收起高度动画的组
+    group_anims: HashMap<String, GroupAnim>,
+    /// 驱动折叠/展开动画的帧任务；所有动画结束后自动停止
+    anim_task: Option<Task<()>>,
     /// 组名 → 排序方式和筛选框
     tools: HashMap<String, GroupTools>,
     layout: Rc<Layout>,
@@ -158,6 +187,8 @@ impl ProxiesPage {
         let mut page = Self {
             fresh: None,
             collapsed: HashSet::new(),
+            group_anims: HashMap::new(),
+            anim_task: None,
             tools: HashMap::new(),
             layout: Rc::default(),
             dirty: true,
@@ -211,9 +242,11 @@ impl ProxiesPage {
         let groups: Vec<Arc<GroupView>> = view.visible_groups().cloned().collect();
         let mut arranged = Vec::with_capacity(groups.len());
         let mut rows = vec![Row::Gap(PAGE_PAD)];
+        let mut sizes = vec![size(px(0.), px(PAGE_PAD))];
         for (gi, group) in groups.iter().enumerate() {
             if gi > 0 {
                 rows.push(Row::Gap(GROUP_GAP));
+                sizes.push(size(px(0.), px(GROUP_GAP)));
             }
             let tools = self.tools.get(group.name());
             let (sort, query) = tools.map(|t| (t.sort, t.query(cx))).unwrap_or_default();
@@ -222,15 +255,39 @@ impl ProxiesPage {
 
             let part = |part| Row::Group { group: gi, part, last: false };
             rows.push(part(Part::Header));
-            if !self.collapsed.contains(group.name()) {
+            sizes.push(size(px(0.), px(HEADER_H)));
+
+            let animating = self.group_anims.contains_key(group.name());
+            if !self.collapsed.contains(group.name()) || animating {
+                let mut body = Vec::new();
                 if tools.is_some_and(|t| t.filter.is_some()) {
-                    rows.push(part(Part::Filter));
+                    body.push(part(Part::Filter));
                 }
                 if picked.is_empty() {
-                    rows.push(part(Part::NoMatch));
+                    body.push(part(Part::NoMatch));
                 }
                 for start in (0..picked.len()).step_by(columns) {
-                    rows.push(part(Part::Nodes(start..(start + columns).min(picked.len()))));
+                    body.push(part(Part::Nodes(start..(start + columns).min(picked.len()))));
+                }
+                if animating {
+                    let progress = self.group_progress(group.name());
+                    let total_h: f32 = body.iter().map(Row::height).sum();
+                    let mut budget = total_h.min(GROUP_ANIM_MAX_HEIGHT) * progress;
+                    for row in body {
+                        if budget <= 0.5 {
+                            break;
+                        }
+                        let shown = row.height().min(budget);
+                        budget -= shown;
+                        rows.push(row);
+                        sizes.push(size(px(0.), px(shown)));
+                    }
+                } else {
+                    for row in body {
+                        let h = row.height();
+                        rows.push(row);
+                        sizes.push(size(px(0.), px(h)));
+                    }
                 }
             }
             if let Some(Row::Group { last, .. }) = rows.last_mut() {
@@ -239,8 +296,8 @@ impl ProxiesPage {
             arranged.push(picked);
         }
         rows.push(Row::Gap(PAGE_PAD));
+        sizes.push(size(px(0.), px(PAGE_PAD)));
 
-        let sizes = rows.iter().map(|row| size(px(0.), px(row.height()))).collect();
         self.layout = Rc::new(Layout { columns: columns as u16, groups, arranged, rows, sizes: Rc::new(sizes) });
     }
 
@@ -410,8 +467,50 @@ impl ProxiesPage {
         cx.notify();
     }
 
+    fn group_progress(&self, name: &str) -> f32 {
+        match self.group_anims.get(name) {
+            Some(anim) => anim.progress(),
+            None if self.collapsed.contains(name) => 0.0,
+            None => 1.0,
+        }
+    }
+
+    fn start_group_anim(&mut self, name: &str, expanding: bool, cx: &mut Context<Self>) {
+        let from = self.group_progress(name);
+        let to = if expanding { 1.0 } else { 0.0 };
+        self.group_anims.insert(name.to_owned(), GroupAnim { started: Instant::now(), from, to });
+        self.ensure_anim_loop(cx);
+    }
+
+    fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
+        if self.anim_task.is_some() || self.group_anims.is_empty() {
+            return;
+        }
+        self.anim_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(GROUP_ANIM_FRAME).await;
+                let keep_going = this.update(cx, |this, cx| {
+                    this.group_anims.retain(|_, anim| !anim.finished());
+                    this.invalidate(cx);
+                    let more = !this.group_anims.is_empty();
+                    if !more {
+                        this.anim_task = None;
+                    }
+                    more
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn toggle_group(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !self.collapsed.remove(name) {
+        let expanding = self.collapsed.contains(name);
+        self.start_group_anim(name, expanding, cx);
+        if expanding {
+            self.collapsed.remove(name);
+        } else {
             self.collapsed.insert(name.to_owned());
         }
         self.invalidate(cx);
@@ -435,14 +534,19 @@ impl ProxiesPage {
                 }
             });
             tools.filter = Some((state, subscription));
-            self.collapsed.remove(name);
+            if self.collapsed.contains(name) {
+                self.start_group_anim(name, true, cx);
+                self.collapsed.remove(name);
+            }
         }
         self.invalidate(cx);
     }
 
     /// 滚动到组的当前节点。组收起时先展开；当前节点被筛选掉时清空筛选。
     fn locate(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.collapsed.remove(name) {
+        if self.collapsed.contains(name) {
+            self.start_group_anim(name, true, cx);
+            self.collapsed.remove(name);
             self.dirty = true;
         }
         let mut row = self.current_row(name, cx);
@@ -603,18 +707,27 @@ impl ProxiesPage {
 
     fn render_row(&self, layout: &Layout, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = &layout.rows[ix];
-        let outer = div().w_full().h(px(row.height())).px_4();
+        let full_h = px(row.height());
+        let cur_h = layout.sizes[ix].height;
         let Row::Group { group: gi, part, last } = row else {
-            return outer.into_any_element();
+            return div().w_full().h(cur_h).px_4().into_any_element();
         };
         let group = &layout.groups[*gi];
-        let theme = cx.theme();
-        let frame = div()
-            .size_full()
-            .border_color(theme.border)
-            .border_x_1()
-            .when(matches!(part, Part::Header), |this| this.border_t_1().rounded_t(theme.radius_lg))
-            .when(*last, |this| this.border_b_1().rounded_b(theme.radius_lg));
+        let clipped = cur_h < full_h;
+        let (border, radius_lg) = (cx.theme().border, cx.theme().radius_lg);
+        let outer = div().w_full().h(cur_h).px_4();
+
+        // 被底部裁剪的那一行：外框承载左右/底边框并 overflow_hidden，内部内容保持完整高度避免节点卡片被压扁
+        let frame = if clipped {
+            div().w_full().h(full_h)
+        } else {
+            div()
+                .size_full()
+                .border_color(border)
+                .border_x_1()
+                .when(matches!(part, Part::Header), |this| this.border_t_1().rounded_t(radius_lg))
+                .when(*last, |this| this.border_b_1().rounded_b(radius_lg))
+        };
 
         let content = match part {
             Part::Header => self.render_group_header(*gi, group, &layout.arranged[*gi], frame, cx).into_any_element(),
@@ -635,7 +748,7 @@ impl ProxiesPage {
                 .items_center()
                 .justify_center()
                 .text_sm()
-                .text_color(theme.muted_foreground)
+                .text_color(cx.theme().muted_foreground)
                 .child(SharedString::from(t!("proxies.no_match")))
                 .into_any_element(),
             Part::Nodes(range) => {
@@ -654,7 +767,19 @@ impl ProxiesPage {
                 frame.px_3().child(div().grid().grid_cols(layout.columns).gap_2().children(cards)).into_any_element()
             }
         };
-        outer.child(content).into_any_element()
+        let body = if clipped {
+            div()
+                .size_full()
+                .border_color(border)
+                .border_x_1()
+                .when(*last, |this| this.border_b_1().rounded_b(radius_lg))
+                .overflow_hidden()
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
+        outer.child(body).into_any_element()
     }
 
     fn render_group_header(
@@ -668,7 +793,7 @@ impl ProxiesPage {
         let settings = models::settings(cx);
         let name = group.name().to_owned();
         let testing = self.testing_groups.contains_key(&name);
-        let collapsed = self.collapsed.contains(&name);
+        let progress = self.group_progress(&name);
         let tools = self.tools.get(&name);
         let sort = tools.map(|t| t.sort).unwrap_or_default();
         let filtering = tools.is_some_and(|t| t.filter.is_some());
@@ -685,6 +810,9 @@ impl ProxiesPage {
             cx.listener(move |this, _, window, cx| f(this, &name, window, cx))
         };
 
+        let chevron =
+            Icon::from(Lucide::ChevronRight).small().transform(Transformation::rotate(percentage(0.25 * progress)));
+
         frame
             .id(("group-header", gi))
             .flex()
@@ -692,7 +820,7 @@ impl ProxiesPage {
             .px_3()
             .gap_2()
             .cursor_pointer()
-            .child(Icon::from(if collapsed { Lucide::ChevronRight } else { Lucide::ChevronDown }).small())
+            .child(chevron)
             .when_some(icon, |this, icon| this.child(img(icon).size_5().flex_shrink_0()))
             .child(div().flex_shrink_0().font_semibold().child(name.clone()))
             .child(Tag::secondary().small().child(group.group.kind.as_str().to_owned()))
@@ -951,6 +1079,12 @@ impl ProxiesPage {
                         .child(SharedString::from(t!("proxies.chain.provider_warn"))),
                 )
             })
+            .relative()
+            .with_animation(
+                "chain-panel-enter",
+                Animation::new(Duration::from_millis(160)).with_easing(ease_out_cubic),
+                |this, delta| this.opacity(delta).top(px(-6.0 * (1.0 - delta))),
+            )
     }
 
     fn render_node(

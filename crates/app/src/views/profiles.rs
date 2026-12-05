@@ -10,6 +10,7 @@ use cg_config::profile::{GLOBAL_MERGE, GLOBAL_SCRIPT, ProfileItem, ProfileKind};
 use cg_core::profiles::download::Strategy;
 use cg_core::profiles::{ImportOptions, TaskStatus};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::animation::ease_out_cubic;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -23,9 +24,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, ExternalPaths,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity,
+    ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, pulsating_between,
 };
 use rust_i18n::t;
 
@@ -55,6 +56,9 @@ pub struct ProfilesPage {
     /// 正在进行的“更新全部”任务；单独更新某一个订阅时不计入
     updating_all: Option<Task<()>>,
     creating: bool,
+    /// 记录当前激活订阅的变化轮次，用于触发切换完成后的高亮过渡动画
+    last_current: Option<Uid>,
+    activated_epoch: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,9 +66,18 @@ impl ProfilesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(t!("profiles.url_placeholder").into_owned()));
         let models = app::models(cx).clone();
+        let initial_current = models.profiles.read(cx).get().current.clone();
         let subscriptions = vec![
-            cx.observe(&models.profiles, |_, _, cx| cx.notify()),
+            cx.observe(&models.profiles, |this, profiles, cx| {
+                let current = profiles.read(cx).get().current.clone();
+                if current != this.last_current {
+                    this.last_current = current;
+                    this.activated_epoch = this.activated_epoch.wrapping_add(1);
+                }
+                cx.notify();
+            }),
             cx.observe(&models.profile_status, |_, _, cx| cx.notify()),
+            cx.observe(&models.switching_profile, |_, _, cx| cx.notify()),
             cx.observe(&models.runtime, |_, _, cx| cx.notify()),
             cx.subscribe_in(&url, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -72,7 +85,15 @@ impl ProfilesPage {
                 }
             }),
         ];
-        Self { url, importing: None, updating_all: None, creating: false, _subscriptions: subscriptions }
+        Self {
+            url,
+            importing: None,
+            updating_all: None,
+            creating: false,
+            last_current: initial_current,
+            activated_epoch: 0,
+            _subscriptions: subscriptions,
+        }
     }
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,6 +289,7 @@ impl Render for ProfilesPage {
         let models = app::models(cx);
         let profiles = models.profiles.read(cx).get().clone();
         let status = models.profile_status.read(cx).get().clone();
+        let switching = models.switching_profile.read(cx).clone();
         let items: Vec<&ProfileItem> = profiles.items.iter().filter(|p| p.kind.is_profile()).collect();
 
         let now = SystemTime::now();
@@ -293,7 +315,17 @@ impl Render for ProfilesPage {
                 .enumerate()
                 .map(|(ix, item)| {
                     let current = profiles.current.as_ref() == Some(&item.uid);
-                    render_card(ix, item, current, status.get(&item.uid), now, cx).into_any_element()
+                    render_card(
+                        ix,
+                        item,
+                        current,
+                        switching.as_ref(),
+                        self.activated_epoch,
+                        status.get(&item.uid),
+                        now,
+                        cx,
+                    )
+                    .into_any_element()
                 })
                 .collect();
             div().grid().grid_cols(2).gap_3().children(cards).into_any_element()
@@ -340,19 +372,25 @@ impl Render for ProfilesPage {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_card(
     ix: usize,
     item: &ProfileItem,
     current: bool,
+    switching: Option<&Uid>,
+    activated_epoch: u64,
     status: Option<&TaskStatus>,
     now: SystemTime,
     cx: &App,
-) -> impl IntoElement {
+) -> AnyElement {
     let theme = cx.theme();
     let remote = item.kind == ProfileKind::Remote;
     let running = status.is_some_and(|s| s.running);
     let error = status.and_then(|s| s.last_error.as_ref());
     let uid = item.uid.clone();
+    let any_switching = switching.is_some();
+    let is_switching_target = switching == Some(&uid);
+    let clickable = !current && !any_switching;
     let source = if remote {
         item.url.as_deref().and_then(|u| url::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_owned))
     } else {
@@ -362,7 +400,17 @@ fn render_card(
     let title = h_flex()
         .gap_2()
         .child(div().flex_1().min_w_0().truncate().font_semibold().child(item.name.clone()))
-        .when(current, |this| this.child(Tag::primary().small().child(SharedString::from(t!("profiles.current")))))
+        .when(is_switching_target, |this| {
+            this.child(
+                h_flex()
+                    .gap_1()
+                    .child(spinner().xsmall().color(theme.primary))
+                    .child(Tag::primary().small().outline().child(SharedString::from(t!("profiles.switching")))),
+            )
+        })
+        .when(current && !is_switching_target, |this| {
+            this.child(Tag::primary().small().child(SharedString::from(t!("profiles.current"))))
+        })
         .child(Tag::secondary().small().outline().child(SharedString::from(if remote {
             t!("profiles.remote")
         } else {
@@ -447,16 +495,18 @@ fn render_card(
         .child(profile_menu(ix, item));
 
     let dragged = DraggedProfile { uid: uid.clone(), name: item.name.clone().into() };
-    v_flex()
+    let primary = theme.primary;
+    let card = v_flex()
         .id(("profile", ix))
         .p_3()
         .gap_2()
         .min_w_0()
         .rounded(theme.radius_lg)
         .border_1()
-        .border_color(if current { theme.primary } else { theme.border })
-        .when(current, |this| this.bg(theme.primary.opacity(0.06)))
-        .when(!current, |this| {
+        .border_color(if current || is_switching_target { primary } else { theme.border })
+        .when(current && !is_switching_target, |this| this.bg(primary.opacity(0.06)))
+        .when(any_switching && !is_switching_target, |this| this.opacity(0.6))
+        .when(clickable, |this| {
             let uid = uid.clone();
             this.cursor_pointer()
                 .hover(|style| style.bg(theme.list_hover))
@@ -481,13 +531,32 @@ fn render_card(
                 // 按钮的点击不算点击卡片
                 .child(div().id(("actions", ix)).on_click(|_, _, cx| cx.stop_propagation()).child(actions)),
         )
-        .context_menu(card_menu(item, current, running))
+        .context_menu(card_menu(item, current, any_switching, running));
+
+    if is_switching_target {
+        card.with_animation(
+            ElementId::NamedInteger("profile-switching".into(), ix as u64),
+            Animation::new(Duration::from_millis(900)).repeat().with_easing(pulsating_between(0.35, 1.0)),
+            move |this, delta| this.border_color(primary.opacity(delta)).bg(primary.opacity(0.03 + 0.08 * delta)),
+        )
+        .into_any_element()
+    } else if current && activated_epoch > 0 {
+        card.with_animation(
+            ElementId::NamedInteger("profile-activated".into(), activated_epoch),
+            Animation::new(Duration::from_millis(280)).with_easing(ease_out_cubic),
+            move |this, delta| this.bg(primary.opacity(0.18 - 0.12 * delta)),
+        )
+        .into_any_element()
+    } else {
+        card.into_any_element()
+    }
 }
 
 /// 卡片的右键菜单
 fn card_menu(
     item: &ProfileItem,
     current: bool,
+    any_switching: bool,
     running: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let (uid, name, file) = (item.uid.clone(), item.name.clone(), item.file.clone());
@@ -499,7 +568,7 @@ fn card_menu(
         let core_running = app::models(cx).run.read(cx).get().core.is_running();
         let uid = uid.clone();
         let mut menu = menu
-            .item(menu_item(t!("profiles.use"), Lucide::Check).disabled(current).on_click({
+            .item(menu_item(t!("profiles.use"), Lucide::Check).disabled(current || any_switching).on_click({
                 let uid = uid.clone();
                 move |_, _, cx| app::use_profile(uid.clone(), cx)
             }))

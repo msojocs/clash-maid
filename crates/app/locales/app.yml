@@ -578,6 +578,9 @@ profiles:
   current:
     en: Current
     zh-CN: 当前
+  switching:
+    en: Switching…
+    zh-CN: 切换中…
   remote:
     en: Remote
     zh-CN: 远程
