@@ -315,3 +315,51 @@ async fn installs_from_the_release_page() {
     drop(busy);
     assert_eq!(*progress.borrow(), UpgradeProgress::Idle);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn falls_back_to_mirror_for_core_upgrade() {
+    use crate::profiles::download::tests::{response, serve};
+    use crate::runtime::service::tests::setup;
+
+    let fake_core = gz(b"#!/bin/sh\necho 'Mihomo Meta v9.9.11 linux'\n");
+    let (primary, primary_seen) = serve(|_| response("502 Bad Gateway", &[], b"")).await;
+    let served_core = fake_core.clone();
+    let (mirror, mirror_seen) = serve(move |head| {
+        if head.contains(&format!("/http://{primary}/latest/download/version.txt ")) {
+            response("200 OK", &[], b"v9.9.11\n")
+        } else if head.contains(&format!("/http://{primary}/download/v9.9.11/")) && head.contains(".gz ") {
+            response("200 OK", &[], &served_core)
+        } else {
+            response("404 Not Found", &[], b"")
+        }
+    })
+    .await;
+
+    let f = setup();
+    f.settings.update(|s| s.core.core_variant = Some("compatible".into())).await.unwrap();
+    let locator = Arc::new(CoreLocator::new(f.paths.cores_dir(), Vec::new()));
+    let upgrader = CoreUpgrader::new(UpgraderDeps {
+        cores_dir: f.paths.cores_dir(),
+        locator: locator.clone(),
+        settings: f.settings.clone(),
+        core: f.core.clone(),
+        config: f.service.subscribe(),
+        service: None,
+        service_admin: None,
+    })
+    .with_releases(format!("http://{primary}"))
+    .with_mirrors([format!("http://{mirror}")]);
+
+    let update = upgrader.check().await.unwrap();
+    assert_eq!(update.latest, "v9.9.11");
+    let primary_hits_after_check = primary_seen.lock().len();
+    assert!(primary_hits_after_check >= 1);
+
+    // install() 直接复用上次成功的镜像，不再请求官方源
+    assert_eq!(upgrader.install(&update, &CancellationToken::new()).await.unwrap(), Upgraded::Done);
+    assert_eq!(primary_seen.lock().len(), primary_hits_after_check);
+    assert!(mirror_seen.lock().len() >= 2);
+    let target = locator.user_path(CoreChannel::Stable);
+    assert_eq!(query_version(&target).await.unwrap(), "v9.9.11");
+}

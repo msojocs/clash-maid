@@ -23,6 +23,44 @@ const MAX_REDIRECTS: usize = 10;
 /// 连不上（比如直连被丢包）时不等到整个请求超时，早点换下一种策略
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// 公共 GitHub 镜像前缀：官方源失败时依次回退（仅对 `https://github.com/` 生效）
+pub const GITHUB_MIRRORS: [&str; 3] = ["https://ghfast.top", "https://gh-proxy.com", "https://ghproxy.net"];
+
+pub fn default_github_mirrors() -> Vec<String> {
+    GITHUB_MIRRORS.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// 生成待尝试的 `(源索引, URL)` 列表：`0` 表示官方源，`1..` 对应 `mirrors` 中的镜像。
+/// 优先尝试 `preferred` 对应的源，其余按顺序回退。
+/// 仅当 `url` 指向 `https://github.com/`，或镜像本身是本地环回地址（测试用）时才拼接镜像前缀。
+pub fn github_mirror_candidates(url: &str, mirrors: &[String], preferred: usize) -> Vec<(usize, String)> {
+    let mut sources = Vec::with_capacity(1 + mirrors.len());
+    sources.push((0, url.to_owned()));
+    let is_github = url.starts_with("https://github.com/");
+    for (idx, mirror) in mirrors.iter().enumerate() {
+        let prefix = mirror.trim().trim_end_matches('/');
+        if prefix.is_empty() {
+            continue;
+        }
+        if is_github || is_loopback_prefix(prefix) {
+            sources.push((idx + 1, format!("{prefix}/{url}")));
+        }
+    }
+    if let Some(pos) = sources.iter().position(|(idx, _)| *idx == preferred)
+        && pos > 0
+    {
+        let item = sources.remove(pos);
+        sources.insert(0, item);
+    }
+    sources
+}
+
+fn is_loopback_prefix(prefix: &str) -> bool {
+    prefix.starts_with("http://127.0.0.1")
+        || prefix.starts_with("http://[::1]")
+        || prefix.starts_with("http://localhost")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Strategy {
     Direct,
@@ -606,5 +644,29 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!((p.url(), p.auth), ("http://[::1]:8080".to_owned(), Some(("a".into(), "b:c".into()))));
         assert!(CoreProxy::from_config(&config("socks-port: 7891\n")).is_none());
+    }
+
+    #[test]
+    fn builds_github_mirror_candidates() {
+        let mirrors = default_github_mirrors();
+        let gh = "https://github.com/msojocs/clash-maid/releases/latest/download/latest.json";
+        let list = github_mirror_candidates(gh, &mirrors, 0);
+        assert_eq!(list.len(), 1 + GITHUB_MIRRORS.len());
+        assert_eq!(list[0], (0, gh.to_owned()));
+        assert_eq!(list[1], (1, format!("{}/{gh}", GITHUB_MIRRORS[0])));
+
+        // 记住的上次成功镜像排在第一位
+        let preferred = github_mirror_candidates(gh, &mirrors, 2);
+        assert_eq!(preferred[0].0, 2);
+        assert_eq!(preferred[1].0, 0);
+
+        // 非 GitHub 地址不拼外部镜像，但允许本地环回镜像（测试用）
+        let local = "http://127.0.0.1:9999/latest.json";
+        assert_eq!(github_mirror_candidates(local, &mirrors, 0), vec![(0, local.to_owned())]);
+        let test_mirrors = vec!["http://127.0.0.1:8888/".to_owned()];
+        assert_eq!(
+            github_mirror_candidates(local, &test_mirrors, 0),
+            vec![(0, local.to_owned()), (1, format!("http://127.0.0.1:8888/{local}"))]
+        );
     }
 }

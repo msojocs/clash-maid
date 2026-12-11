@@ -14,6 +14,7 @@ use cm_config::settings::UpdateChannel;
 use cm_config::{AppSettings, AppState, ConfigStore};
 use cm_platform::install::InstallKind;
 use futures::future::BoxFuture;
+use parking_lot::Mutex as SyncMutex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, MutexGuard, broadcast, watch};
@@ -22,7 +23,9 @@ use tokio_util::sync::CancellationToken;
 use crate::core::manager::RunState;
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::events::CoreEvent;
-use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
+use crate::profiles::download::{
+    CoreProxy, Downloader, Request, Strategy, default_github_mirrors, github_mirror_candidates,
+};
 use crate::profiles::scheduler::PeriodicJob;
 use crate::runtime::RuntimeConfig;
 use crate::task::cancellable;
@@ -319,6 +322,8 @@ pub struct UpdaterDeps {
 pub struct AppUpdater {
     deps: UpdaterDeps,
     releases: String,
+    mirrors: Vec<String>,
+    preferred_source: SyncMutex<usize>,
     current: String,
     os: String,
     arch: String,
@@ -333,6 +338,8 @@ impl AppUpdater {
         Self {
             deps,
             releases: RELEASES.to_owned(),
+            mirrors: default_github_mirrors(),
+            preferred_source: SyncMutex::new(0),
             current: CURRENT_VERSION.to_owned(),
             os: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
@@ -353,29 +360,54 @@ impl AppUpdater {
         self.progress.send_replace(AppUpdateProgress::Checking);
         let channel = channel_for(self.deps.settings.get().general.update_channel, &self.current);
         let url = manifest_url(&self.releases, channel);
-        let body = self
-            .downloader
-            .download_bytes(&self.request(&url, MANIFEST_TIMEOUT), MAX_MANIFEST_BYTES, &mut |_, _| {})
-            .await
-            .map_err(|e| CoreError::new(ErrorKind::AppUpdate, e.detail).context("downloading the update manifest"))?;
-        let update = parse_manifest_for(
-            &body,
-            channel,
-            &self.current,
-            &self.releases,
-            &self.os,
-            &self.arch,
-            self.deps.install_kind,
-            self.deps.is_portable,
-        )?;
-        tracing::info!(
-            channel = channel.as_str(),
-            current = %update.current,
-            latest = %update.latest,
-            artifact = update.artifact.as_ref().map(|a| a.key.as_str()),
-            "app update checked"
-        );
-        Ok(update)
+        let preferred = *self.preferred_source.lock();
+        let mut errors = Vec::new();
+        for (source_idx, candidate_url) in github_mirror_candidates(&url, &self.mirrors, preferred) {
+            let body = match self
+                .downloader
+                .download_bytes(
+                    &self.request(&candidate_url, MANIFEST_TIMEOUT, source_idx > 0),
+                    MAX_MANIFEST_BYTES,
+                    &mut |_, _| {},
+                )
+                .await
+            {
+                Ok(body) => body,
+                Err(e) => {
+                    tracing::warn!(source = source_idx, "cannot download the update manifest: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
+            match parse_manifest_for(
+                &body,
+                channel,
+                &self.current,
+                &self.releases,
+                &self.os,
+                &self.arch,
+                self.deps.install_kind,
+                self.deps.is_portable,
+            ) {
+                Ok(update) => {
+                    *self.preferred_source.lock() = source_idx;
+                    tracing::info!(
+                        channel = channel.as_str(),
+                        source = source_idx,
+                        current = %update.current,
+                        latest = %update.latest,
+                        artifact = update.artifact.as_ref().map(|a| a.key.as_str()),
+                        "app update checked"
+                    );
+                    return Ok(update);
+                }
+                Err(e) => {
+                    tracing::warn!(source = source_idx, "invalid update manifest: {e}");
+                    errors.push(e.detail);
+                }
+            }
+        }
+        Err(CoreError::new(ErrorKind::AppUpdate, errors.join("; ")).context("downloading the update manifest"))
     }
 
     /// 定时检查：有新版本并且用户没有跳过它时发出 [`CoreEvent::AppUpdateAvailable`]。失败只记日志
@@ -475,52 +507,69 @@ impl AppUpdater {
         token: &CancellationToken,
     ) -> Result<()> {
         let declared_total = (artifact.size > 0).then_some(artifact.size);
-        self.progress.send_replace(AppUpdateProgress::Downloading {
-            version: version.to_owned(),
-            received: 0,
-            total: declared_total,
-        });
-        let mut sent = 0;
-        let mut on_progress = |received: u64, total: Option<u64>| {
-            let total = total.or(declared_total);
-            if received == 0 || received >= sent + PROGRESS_STEP || Some(received) == total {
-                sent = received;
-                self.progress.send_replace(AppUpdateProgress::Downloading {
-                    version: version.to_owned(),
-                    received,
-                    total,
-                });
+        let preferred = *self.preferred_source.lock();
+        let mut errors = Vec::new();
+        for (source_idx, candidate_url) in github_mirror_candidates(&artifact.url, &self.mirrors, preferred) {
+            if token.is_cancelled() {
+                return Err(CoreError::cancelled());
             }
-        };
-        let req = self.request(&artifact.url, DOWNLOAD_TIMEOUT);
-        let (written, sha256, _) =
-            cancellable(token, self.downloader.download_to_file(&req, part, MAX_PACKAGE_BYTES, &mut on_progress))
-                .await
-                .map_err(|e| {
-                    if e.is_cancelled() {
-                        e
-                    } else {
-                        CoreError::new(ErrorKind::AppUpdate, e.detail).context(format!("downloading {}", artifact.name))
-                    }
-                })?;
+            self.progress.send_replace(AppUpdateProgress::Downloading {
+                version: version.to_owned(),
+                received: 0,
+                total: declared_total,
+            });
+            let mut sent = 0;
+            let mut on_progress = |received: u64, total: Option<u64>| {
+                let total = total.or(declared_total);
+                if received == 0 || received >= sent + PROGRESS_STEP || Some(received) == total {
+                    sent = received;
+                    self.progress.send_replace(AppUpdateProgress::Downloading {
+                        version: version.to_owned(),
+                        received,
+                        total,
+                    });
+                }
+            };
+            let req = self.request(&candidate_url, DOWNLOAD_TIMEOUT, source_idx > 0);
+            let (written, sha256, _) = match cancellable(
+                token,
+                self.downloader.download_to_file(&req, part, MAX_PACKAGE_BYTES, &mut on_progress),
+            )
+            .await
+            {
+                Ok(ok) => ok,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(e) => {
+                    let _ = fs::remove_file(part);
+                    tracing::warn!(source = source_idx, package = %artifact.name, "app update download failed: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
 
-        self.progress.send_replace(AppUpdateProgress::Verifying { version: version.to_owned() });
-        if token.is_cancelled() {
-            return Err(CoreError::cancelled());
+            self.progress.send_replace(AppUpdateProgress::Verifying { version: version.to_owned() });
+            if token.is_cancelled() {
+                return Err(CoreError::cancelled());
+            }
+            if artifact.size > 0 && written != artifact.size {
+                let _ = fs::remove_file(part);
+                let msg =
+                    format!("the downloaded file size ({written}) does not match the manifest ({})", artifact.size);
+                tracing::warn!(source = source_idx, package = %artifact.name, "{msg}");
+                errors.push(msg);
+                continue;
+            }
+            if sha256 != artifact.sha256 {
+                let _ = fs::remove_file(part);
+                let msg = "the SHA-256 checksum of the downloaded update does not match the manifest";
+                tracing::warn!(source = source_idx, package = %artifact.name, "{msg}");
+                errors.push(msg.to_owned());
+                continue;
+            }
+            *self.preferred_source.lock() = source_idx;
+            return Ok(());
         }
-        if artifact.size > 0 && written != artifact.size {
-            return Err(CoreError::new(
-                ErrorKind::AppUpdate,
-                format!("the downloaded file size ({written}) does not match the manifest ({})", artifact.size),
-            ));
-        }
-        if sha256 != artifact.sha256 {
-            return Err(CoreError::new(
-                ErrorKind::AppUpdate,
-                "the SHA-256 checksum of the downloaded update does not match the manifest",
-            ));
-        }
-        Ok(())
+        Err(CoreError::new(ErrorKind::AppUpdate, errors.join("; ")).context(format!("downloading {}", artifact.name)))
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, ()>> {
@@ -529,10 +578,10 @@ impl AppUpdater {
             .map_err(|_| CoreError::new(ErrorKind::AppUpdate, "another app update task is already in progress"))
     }
 
-    /// 内核在运行时先走内核代理：一些网络里直连 GitHub 很慢
-    fn request<'a>(&self, url: &'a str, timeout: Duration) -> Request<'a> {
+    /// 官方源在内核运行时优先走内核代理；镜像源优先直连
+    fn request<'a>(&self, url: &'a str, timeout: Duration, is_mirror: bool) -> Request<'a> {
         let core_proxy = self.core_proxy();
-        let preferred = if core_proxy.is_some() { Strategy::CoreProxy } else { Strategy::Direct };
+        let preferred = if !is_mirror && core_proxy.is_some() { Strategy::CoreProxy } else { Strategy::Direct };
         Request { url, user_agent: None, timeout, accept_invalid_certs: false, preferred, core_proxy }
     }
 
@@ -930,5 +979,71 @@ mod tests {
         cancelled.cancel();
         let err = updater.download(&update, &cancelled).await.unwrap_err();
         assert!(err.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_mirrors_for_manifest_and_package() {
+        let f = setup();
+        let payload = b"good-installer-from-second-mirror".to_vec();
+        let sha = hex::encode(Sha256::digest(&payload));
+
+        // 官方源总是返回 502
+        let (primary, primary_seen) = serve(|_| response("502 Bad Gateway", &[], b"")).await;
+        let manifest = format!(
+            r#"{{"version":"0.5.0","artifacts":{{"windows-x86_64-setup":{{"url":"http://{primary}/download/v0.5.0/clash-maid_0.5.0_x64-setup.exe","sha256":"{sha}","size":{}}}}}}}"#,
+            payload.len()
+        );
+        // 镜像 1：清单返回 HTML 错页、安装包返回损坏内容
+        let (bad_mirror, _) = serve(|head| {
+            if head.contains("latest.json") {
+                response("200 OK", &[], b"<html>rate limited</html>")
+            } else {
+                response("200 OK", &[], b"corrupted-bytes-with-wrong-sha256")
+            }
+        })
+        .await;
+        // 镜像 2：清单和安装包均正常
+        let m_body = manifest.clone();
+        let p_body = payload.clone();
+        let (good_mirror, good_seen) = serve(move |head| {
+            if head.contains(&format!("/http://{primary}/latest/download/latest.json ")) {
+                response("200 OK", &[], m_body.as_bytes())
+            } else if head.contains(&format!("/http://{primary}/download/v0.5.0/clash-maid_0.5.0_x64-setup.exe ")) {
+                response("200 OK", &[], &p_body)
+            } else {
+                response("404 Not Found", &[], b"")
+            }
+        })
+        .await;
+
+        let state = Arc::new(ConfigStore::<AppState>::load(f.paths.state_file()).0);
+        let mut updater = AppUpdater::new(UpdaterDeps {
+            updates_dir: f.paths.updates_dir(),
+            install_kind: InstallKind::Nsis,
+            is_portable: false,
+            settings: f.settings.clone(),
+            state,
+            events: f.events_tx.clone(),
+            core: f.core.subscribe(),
+            config: f.service.subscribe(),
+        });
+        updater.releases = format!("http://{primary}");
+        updater.mirrors = vec![format!("http://{bad_mirror}"), format!("http://{good_mirror}")];
+        updater.current = "0.2.0".into();
+        updater.os = "windows".into();
+        updater.arch = "x86_64".into();
+
+        // check() 自动回退到镜像 2，并记住镜像 2
+        let update = updater.check().await.unwrap();
+        assert_eq!(update.latest, "0.5.0");
+        assert!(update.artifact.is_some());
+        let primary_hits_after_check = primary_seen.lock().len();
+        assert!(primary_hits_after_check >= 1);
+
+        // download() 直接优先使用记住的镜像 2，不再请求官方源
+        let done = updater.download(&update, &CancellationToken::new()).await.unwrap();
+        assert_eq!(fs::read(&done.path).unwrap(), payload);
+        assert_eq!(primary_seen.lock().len(), primary_hits_after_check);
+        assert!(good_seen.lock().len() >= 2);
     }
 }

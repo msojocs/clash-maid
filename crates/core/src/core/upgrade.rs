@@ -15,6 +15,7 @@ use cm_config::fs::with_suffix;
 use cm_config::settings::CoreChannel;
 use cm_config::{AppSettings, ConfigStore};
 use flate2::read::{DeflateDecoder, GzDecoder};
+use parking_lot::Mutex as SyncMutex;
 use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -23,7 +24,9 @@ use super::manager::{CoreManager, CoreState, ServiceHealth, wants_tun};
 use super::service::ServiceClient;
 use super::service_admin::{Ran, ServiceAdmin};
 use crate::error::{CoreError, ErrorKind, Result};
-use crate::profiles::download::{CoreProxy, Downloader, Request, Strategy};
+use crate::profiles::download::{
+    CoreProxy, Downloader, Request, Strategy, default_github_mirrors, github_mirror_candidates,
+};
 use crate::runtime::RuntimeConfig;
 use crate::task::cancellable;
 use crate::zip::{CENTRAL_HEADER, EOCD, LOCAL_HEADER};
@@ -199,6 +202,8 @@ pub struct UpgraderDeps {
 pub struct CoreUpgrader {
     deps: UpgraderDeps,
     releases: String,
+    mirrors: Vec<String>,
+    preferred_source: SyncMutex<usize>,
     downloader: Downloader,
     progress: watch::Sender<UpgradeProgress>,
     /// 检查和安装同一时间只进行一个
@@ -210,6 +215,8 @@ impl CoreUpgrader {
         Self {
             deps,
             releases: RELEASES.to_owned(),
+            mirrors: default_github_mirrors(),
+            preferred_source: SyncMutex::new(0),
             downloader: Downloader::new(),
             progress: watch::Sender::new(UpgradeProgress::Idle),
             busy: Mutex::new(()),
@@ -220,6 +227,13 @@ impl CoreUpgrader {
     #[doc(hidden)]
     pub fn with_releases(mut self, releases: impl Into<String>) -> Self {
         self.releases = releases.into();
+        self
+    }
+
+    /// 测试用：指定镜像前缀列表
+    #[doc(hidden)]
+    pub fn with_mirrors(mut self, mirrors: impl IntoIterator<Item = String>) -> Self {
+        self.mirrors = mirrors.into_iter().collect();
         self
     }
 
@@ -234,17 +248,43 @@ impl CoreUpgrader {
         self.progress.send_replace(UpgradeProgress::Checking);
         let channel = self.deps.settings.get().core.channel;
         let url = version_url(&self.releases, channel);
-        let body = self
-            .downloader
-            .download_bytes(&self.request(&url, VERSION_TIMEOUT), MAX_VERSION_BYTES, &mut |_, _| {})
-            .await
-            .map_err(|e| failed(e, "checking the latest version"))?;
-        let latest = std::str::from_utf8(&body).ok().and_then(release_version).ok_or_else(|| {
-            CoreError::new(ErrorKind::CoreUpgrade, "unexpected content in version.txt: not a version number")
-        })?;
-        let current = self.current_version(channel).await;
-        tracing::info!(channel = channel.as_str(), current = current.as_deref(), %latest, "core update checked");
-        Ok(CoreUpdate { channel, current, latest })
+        let preferred = *self.preferred_source.lock();
+        let mut errors = Vec::new();
+        for (source_idx, candidate_url) in github_mirror_candidates(&url, &self.mirrors, preferred) {
+            let body = match self
+                .downloader
+                .download_bytes(
+                    &self.request(&candidate_url, VERSION_TIMEOUT, source_idx > 0),
+                    MAX_VERSION_BYTES,
+                    &mut |_, _| {},
+                )
+                .await
+            {
+                Ok(body) => body,
+                Err(e) => {
+                    tracing::warn!(source = source_idx, "cannot check the latest core version: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
+            let Some(latest) = std::str::from_utf8(&body).ok().and_then(release_version) else {
+                let msg = "unexpected content in version.txt: not a version number";
+                tracing::warn!(source = source_idx, "{msg}");
+                errors.push(msg.to_owned());
+                continue;
+            };
+            *self.preferred_source.lock() = source_idx;
+            let current = self.current_version(channel).await;
+            tracing::info!(
+                channel = channel.as_str(),
+                source = source_idx,
+                current = current.as_deref(),
+                %latest,
+                "core update checked"
+            );
+            return Ok(CoreUpdate { channel, current, latest });
+        }
+        Err(failed(CoreError::new(ErrorKind::CoreUpgrade, errors.join("; ")), "checking the latest version"))
     }
 
     /// 当前生效的内核版本：按设置走服务模式且服务就绪时优先看服务登记的版本，否则看本地内核，
@@ -301,29 +341,7 @@ impl CoreUpgrader {
             package(&self.releases, update.channel, version, std::env::consts::OS, std::env::consts::ARCH, &variant)?;
         tracing::info!(%version, package = %package.name, "upgrading the core");
 
-        self.progress.send_replace(UpgradeProgress::Downloading { version: version.clone(), received: 0, total: None });
-        let mut sent = 0;
-        let mut on_progress = |received: u64, total: Option<u64>| {
-            if received == 0 || received >= sent + PROGRESS_STEP || Some(received) == total {
-                sent = received;
-                self.progress.send_replace(UpgradeProgress::Downloading { version: version.clone(), received, total });
-            }
-        };
-        let request = self.request(&package.url, PACKAGE_TIMEOUT);
-        let bytes = cancellable(token, self.downloader.download_bytes(&request, MAX_PACKAGE_BYTES, &mut on_progress))
-            .await
-            .map_err(|e| failed(e, format_args!("downloading {}", package.name)))?;
-
-        self.progress.send_replace(UpgradeProgress::Installing { version: version.clone() });
-        let (dir, format) = (staging.to_owned(), package.format);
-        let staged = tokio::task::spawn_blocking(move || stage(&bytes, format, &dir)).await??;
-        let found = query_version(&staged).await.map_err(|e| failed(e, "checking the downloaded core"))?;
-        if found != *version {
-            return Err(CoreError::new(
-                ErrorKind::CoreUpgrade,
-                format!("the downloaded core reports {found} instead of {version}"),
-            ));
-        }
+        let staged = self.download_and_stage(&package, version, staging, token).await?;
         if token.is_cancelled() {
             return Err(CoreError::cancelled());
         }
@@ -444,10 +462,94 @@ impl CoreUpgrader {
         }
     }
 
-    /// 内核在运行时先走内核代理：一些网络里直连 GitHub 很慢
-    fn request<'a>(&self, url: &'a str, timeout: Duration) -> Request<'a> {
+    async fn download_and_stage(
+        &self,
+        package: &Package,
+        version: &str,
+        staging: &Path,
+        token: &CancellationToken,
+    ) -> Result<PathBuf> {
+        let preferred = *self.preferred_source.lock();
+        let mut errors = Vec::new();
+        for (source_idx, candidate_url) in github_mirror_candidates(&package.url, &self.mirrors, preferred) {
+            if token.is_cancelled() {
+                return Err(CoreError::cancelled());
+            }
+            self.progress.send_replace(UpgradeProgress::Downloading {
+                version: version.to_owned(),
+                received: 0,
+                total: None,
+            });
+            let mut sent = 0;
+            let mut on_progress = |received: u64, total: Option<u64>| {
+                if received == 0 || received >= sent + PROGRESS_STEP || Some(received) == total {
+                    sent = received;
+                    self.progress.send_replace(UpgradeProgress::Downloading {
+                        version: version.to_owned(),
+                        received,
+                        total,
+                    });
+                }
+            };
+            let request = self.request(&candidate_url, PACKAGE_TIMEOUT, source_idx > 0);
+            let bytes = match cancellable(
+                token,
+                self.downloader.download_bytes(&request, MAX_PACKAGE_BYTES, &mut on_progress),
+            )
+            .await
+            {
+                Ok(bytes) => bytes,
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(e) => {
+                    tracing::warn!(source = source_idx, package = %package.name, "core package download failed: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
+
+            self.progress.send_replace(UpgradeProgress::Installing { version: version.to_owned() });
+            let (dir, format) = (staging.to_owned(), package.format);
+            let staged = match tokio::task::spawn_blocking(move || stage(&bytes, format, &dir)).await? {
+                Ok(path) => path,
+                Err(e) => {
+                    let cleanup_dir = staging.to_owned();
+                    let _ = tokio::task::spawn_blocking(move || remove_dir(&cleanup_dir)).await;
+                    tracing::warn!(source = source_idx, package = %package.name, "staging downloaded core failed: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
+            let found = match query_version(&staged).await {
+                Ok(found) => found,
+                Err(e) => {
+                    let cleanup_dir = staging.to_owned();
+                    let _ = tokio::task::spawn_blocking(move || remove_dir(&cleanup_dir)).await;
+                    tracing::warn!(source = source_idx, package = %package.name, "checking downloaded core failed: {e}");
+                    errors.push(e.detail);
+                    continue;
+                }
+            };
+            if found != *version {
+                let cleanup_dir = staging.to_owned();
+                let _ = tokio::task::spawn_blocking(move || remove_dir(&cleanup_dir)).await;
+                let msg = format!("the downloaded core reports {found} instead of {version}");
+                tracing::warn!(source = source_idx, package = %package.name, "{msg}");
+                errors.push(msg);
+                continue;
+            }
+            *self.preferred_source.lock() = source_idx;
+            return Ok(staged);
+        }
+        Err(failed(
+            CoreError::new(ErrorKind::CoreUpgrade, errors.join("; ")),
+            format_args!("downloading {}", package.name),
+        ))
+    }
+
+    /// 官方源在内核运行时优先走内核代理；镜像源优先直连
+    fn request<'a>(&self, url: &'a str, timeout: Duration, is_mirror: bool) -> Request<'a> {
         let core_proxy = self.core_proxy();
-        let preferred = if core_proxy.is_some() { Strategy::CoreProxy } else { Strategy::Direct };
+        let preferred = if !is_mirror && core_proxy.is_some() { Strategy::CoreProxy } else { Strategy::Direct };
         Request { url, user_agent: None, timeout, accept_invalid_certs: false, preferred, core_proxy }
     }
 
