@@ -1,5 +1,5 @@
 //! 日志页：内核的实时日志，按级别显示、搜索、暂停、清空，以只读文本编辑器呈现，支持自由选择复制
-//! 与跟随最新一条（docs/06-ui.md §4）。数据在 [`LogsModel`] 里，页面只维护匹配日志的文本缓冲。
+//! 与跟随最新一条（docs/06-ui.md §4）。数据在 [`LogsModel`] 里，页面按帧把匹配的日志写入编辑器。
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -12,7 +12,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, Input, InputEdit, InputEvent, InputHighlighter, InputState,
-    Position, Rope, RopeExt as _,
+    Rope, RopeExt as _,
 };
 use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,6 +28,9 @@ use crate::app::{self};
 use crate::fmt;
 
 const LEVELS: [LogLevel; 4] = [LogLevel::Debug, LogLevel::Info, LogLevel::Warning, LogLevel::Error];
+
+/// Editor 会同步测量新增文本的软换行。先显示最新的一屏，再逐帧向前补齐历史。
+const ROWS_PER_FRAME: usize = 48;
 
 /// 日志高亮用到的主题色，随主题切换更新
 #[derive(Clone, Copy)]
@@ -150,12 +153,14 @@ pub struct LogsPage {
     search: Entity<InputState>,
     /// 小写的搜索词
     query: String,
-    /// 当前显示在编辑器里的日志：`(序号, 格式化后的单行文本)`
-    rows: VecDeque<(u64, String)>,
+    /// 匹配的日志序号，文本只在写入编辑器时格式化
+    rows: VecDeque<u64>,
+    /// `rows` 中已经写入编辑器的连续区间
+    loaded: Range<usize>,
     /// 这个序号之前的日志都检查过了
     seen: u64,
-    /// 上次同步时的级别
-    level: LogLevel,
+    /// 已应用的级别。搜索词变化时置空，下一帧重新筛选。
+    level: Option<LogLevel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -169,6 +174,7 @@ impl LogsPage {
                 .language("log")
                 .line_number(false)
                 .soft_wrap(true)
+                .scroll_beyond_last_line(Some(0))
                 .folding(false)
                 .searchable(true);
             let colors = colors.clone();
@@ -177,140 +183,125 @@ impl LogsPage {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("logs.search")));
         let subscriptions = vec![
-            cx.observe_in(&model, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe(&model, |_, _, cx| cx.notify()),
             cx.observe(&models.run, |_, _, cx| cx.notify()),
             cx.observe(&editor, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&search, window, |this, search, event: &InputEvent, window, cx| {
+            cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     this.query = search.read(cx).value().to_lowercase();
-                    this.rebuild(window, cx);
+                    this.level = None;
+                    cx.notify();
                 }
             }),
         ];
-        let level = model.read(cx).level();
-        let mut page = Self {
+        Self {
             model,
             editor,
             colors,
             search,
             query: String::new(),
             rows: VecDeque::new(),
+            loaded: 0..0,
             seen: 0,
-            level,
+            level: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn jump_to_bottom(state: &mut EditorState, cx: &mut Context<EditorState>) {
+        let end = state.text().len();
+        state.set_selected_range(end..end, cx);
+        // 下一次布局才知道实际高度，Editor 会将偏移限制在滚动范围内。
+        state.set_scroll_y_f64(f64::MIN, cx);
+    }
+
+    /// 更新匹配的序号，返回编辑器里仍能复用的行在新列表中的位置。
+    fn sync_rows(&mut self, cx: &App) -> Range<usize> {
+        let model = self.model.read(cx);
+        let level = model.level();
+        let gone = if self.level == Some(level) {
+            self.rows.partition_point(|&seq| seq < model.first())
+        } else {
+            self.level = Some(level);
+            self.seen = model.first();
+            self.rows.len()
         };
-        page.rebuild(window, cx);
-        page
+        self.rows.drain(..gone);
+        self.rows.extend(
+            (self.seen.max(model.first())..model.end())
+                .filter(|&seq| model.get(seq).is_some_and(|entry| matches(entry, level, &self.query))),
+        );
+        self.seen = model.end();
+        self.loaded.start.saturating_sub(gone)..self.loaded.end.saturating_sub(gone)
     }
 
-    fn is_at_bottom(&self, cx: &App) -> bool {
-        let state = self.editor.read(cx);
-        if !state.selected_range().is_empty() {
-            return false;
-        }
-        match state.visible_row_range() {
-            None => true,
-            Some(visible) => visible.end + 2 >= self.rows.len(),
-        }
-    }
-
-    fn jump_to_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last_line = self.rows.len().saturating_sub(1) as u32;
-        self.editor.update(cx, |state, cx| {
-            state.set_cursor_position(Position::new(last_line, 0), window, cx);
-        });
-        cx.notify();
-    }
-
-    fn joined_text(&self) -> String {
-        let capacity: usize = self.rows.iter().map(|(_, line)| line.len() + 1).sum();
-        let mut text = String::with_capacity(capacity);
-        for (ix, (_, line)) in self.rows.iter().enumerate() {
-            if ix > 0 {
+    fn format_rows(&self, range: Range<usize>, cx: &App) -> String {
+        let model = self.model.read(cx);
+        let mut text = String::new();
+        for entry in self.rows.range(range).filter_map(|&seq| model.get(seq)) {
+            if !text.is_empty() {
                 text.push('\n');
             }
-            text.push_str(line);
+            text.push_str(&format_entry(entry));
         }
         text
     }
 
-    /// 重新筛选全部日志
-    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let model = self.model.read(cx);
-        self.level = model.level();
-        self.rows = (model.first()..model.end())
-            .filter_map(|seq| {
-                let entry = model.get(seq)?;
-                matches(entry, self.level, &self.query).then(|| (seq, format_entry(entry)))
-            })
-            .collect();
-        self.seen = model.end();
-        let text = self.joined_text();
-        let last_line = self.rows.len().saturating_sub(1) as u32;
+    /// 同一帧内合并多批通知。跟随状态按上次布局判断，避免把刚补入的历史误判为用户上翻。
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let kept = self.sync_rows(cx);
+        let state = self.editor.read(cx);
+        let follow = state.selected_range().is_empty()
+            && state.visible_row_range().is_none_or(|visible| visible.end + 2 >= self.loaded.len());
+        let removed = self.loaded.len() - kept.len();
+        self.loaded = next_batch(&kept, self.rows.len());
+        if self.loaded.len() < self.rows.len() {
+            window.request_animation_frame();
+        }
+        if removed == 0 && self.loaded == kept {
+            return follow;
+        }
+        if kept.is_empty() {
+            let initial = self.format_rows(self.loaded.clone(), cx);
+            self.editor.update(cx, |state, cx| {
+                state.set_value(initial, window, cx);
+                Self::jump_to_bottom(state, cx);
+            });
+            return true;
+        }
+        let mut prefix = self.format_rows(self.loaded.start..kept.start, cx);
+        if !prefix.is_empty() {
+            prefix.push('\n');
+        }
+        let suffix = self.format_rows(kept.end..self.loaded.end, cx);
         self.editor.update(cx, |state, cx| {
-            state.set_value(text, window, cx);
-            if !self.rows.is_empty() {
-                state.set_cursor_position(Position::new(last_line, 0), window, cx);
-            }
-        });
-        cx.notify();
-    }
-
-    /// 去掉挤出缓冲的，接上新来的；若用户正在选区或向上翻看则保留选区与滚动位置
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let model = self.model.read(cx);
-        if model.level() != self.level {
-            return self.rebuild(window, cx);
-        }
-        let first = model.first();
-        let gone = self.rows.iter().take_while(|(seq, _)| *seq < first).count();
-        let mut added = Vec::new();
-        for seq in self.seen.max(first)..model.end() {
-            if let Some(entry) = model.get(seq)
-                && matches(entry, self.level, &self.query)
-            {
-                added.push((seq, format_entry(entry)));
-            }
-        }
-        self.seen = model.end();
-        if gone == 0 && added.is_empty() {
-            cx.notify();
-            return;
-        }
-
-        let (follow, selection, reversed, scroll_offset) = {
-            let state = self.editor.read(cx);
             let selection = state.selected_range();
             let reversed = state.is_selection_reversed();
-            let scroll_offset = state.scroll_offset();
-            let follow = selection.is_empty()
-                && match state.visible_row_range() {
-                    None => true,
-                    Some(visible) => visible.end + 2 >= self.rows.len(),
-                };
-            (follow, selection, reversed, scroll_offset)
-        };
-
-        let removed_bytes: usize = self.rows.drain(..gone).map(|(_, line)| line.len() + 1).sum();
-        self.rows.extend(added);
-
-        let text = self.joined_text();
-        let last_line = self.rows.len().saturating_sub(1) as u32;
-        self.editor.update(cx, |state, cx| {
-            state.set_value(text, window, cx);
-            if follow && !self.rows.is_empty() {
-                state.set_cursor_position(Position::new(last_line, 0), window, cx);
+            let mut scroll = state.scroll_offset();
+            let removed_bytes = state.text().line_start_offset(removed);
+            let added_bytes = prefix.len();
+            if removed > 0 || added_bytes > 0 {
+                // 补历史或挤掉旧日志时，按软换行前后的实际行数差保持视口位置。
+                let before = state.display_map().wrap_row_count();
+                state.set_selected_range(0..removed_bytes, cx);
+                state.replace(prefix, window, cx);
+                let after = state.display_map().wrap_row_count();
+                scroll.y += state.line_height().unwrap_or_default() * (before as f32 - after as f32);
+            }
+            if !suffix.is_empty() {
+                let end = state.text().len();
+                state.set_selected_range(end..end, cx);
+                state.insert(format!("\n{suffix}"), window, cx);
+            }
+            if follow {
+                Self::jump_to_bottom(state, cx);
             } else {
-                let new_len = state.text().len();
-                if !selection.is_empty() || selection.start > 0 {
-                    let start = selection.start.saturating_sub(removed_bytes).min(new_len);
-                    let end = selection.end.saturating_sub(removed_bytes).min(new_len);
-                    state.set_selected_range_with_direction(start..end, reversed, cx);
-                }
-                state.set_scroll_offset(scroll_offset, cx);
+                let shift = |pos: usize| pos.saturating_sub(removed_bytes) + added_bytes;
+                state.set_selected_range_with_direction(shift(selection.start)..shift(selection.end), reversed, cx);
+                state.set_scroll_offset(scroll, cx);
             }
         });
-        cx.notify();
+        follow
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -376,8 +367,7 @@ impl LogsPage {
             )
     }
 
-    fn render_editor(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let show_jump = !self.is_at_bottom(cx);
+    fn render_editor(&self, show_jump: bool, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .relative()
             .size_full()
@@ -393,7 +383,7 @@ impl LogsPage {
                             .cursor_pointer()
                             .icon(Icon::from(Lucide::ChevronDown))
                             .label(SharedString::from(t!("logs.jump_latest")))
-                            .on_click(cx.listener(|this, _, window, cx| this.jump_to_bottom(window, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.editor.update(cx, Self::jump_to_bottom))),
                     ),
                 )
             })
@@ -401,11 +391,12 @@ impl LogsPage {
 }
 
 impl Render for LogsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.colors.set(LogColors::from_app(cx));
+        let follow = self.sync(window, cx);
         let run = app::models(cx).run.read(cx).get().clone();
         let body = if !self.rows.is_empty() {
-            self.render_editor(cx).into_any_element()
+            self.render_editor(!follow, cx).into_any_element()
         } else if !run.core.is_running() {
             not_running(&run.core).into_any_element()
         } else if self.query.is_empty() {
@@ -415,6 +406,15 @@ impl Render for LogsPage {
         };
         v_flex().size_full().child(self.render_header(cx)).child(div().flex_1().min_h_0().child(body))
     }
+}
+
+/// 先追上实时日志，剩余的帧预算用来向前补历史。
+fn next_batch(kept: &Range<usize>, total: usize) -> Range<usize> {
+    if kept.is_empty() {
+        return total.saturating_sub(ROWS_PER_FRAME)..total;
+    }
+    let append = (total - kept.end).min(ROWS_PER_FRAME);
+    kept.start.saturating_sub(ROWS_PER_FRAME - append)..kept.end + append
 }
 
 /// 不低于所选级别，并且包含搜索词（不区分大小写）
@@ -432,4 +432,31 @@ fn format_entry(entry: &LogEntry) -> String {
     let time = fmt::local_time(entry.time, "%H:%M:%S");
     let payload = entry.payload.replace(['\r', '\n'], " ");
     format!("{time}  {label}  {payload}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::logs::CAPACITY;
+
+    #[test]
+    fn full_buffer_starts_at_tail_and_loads_history_in_bounded_steps() {
+        let mut loaded = next_batch(&(0..0), CAPACITY);
+        assert_eq!(loaded, CAPACITY - ROWS_PER_FRAME..CAPACITY);
+        while loaded.start > 0 {
+            let next = next_batch(&loaded, CAPACITY);
+            assert_eq!(next.end, CAPACITY);
+            assert!((1..=ROWS_PER_FRAME).contains(&(loaded.start - next.start)));
+            loaded = next;
+        }
+        assert_eq!(next_batch(&loaded, CAPACITY), loaded);
+    }
+
+    #[test]
+    fn live_entries_take_priority_during_backfill() {
+        let kept = 100..150;
+        assert_eq!(next_batch(&kept, 155), 100 - (ROWS_PER_FRAME - 5)..155);
+        assert_eq!(next_batch(&kept, 350), 100..150 + ROWS_PER_FRAME);
+        assert_eq!(next_batch(&(0..0), 0), 0..0);
+    }
 }
