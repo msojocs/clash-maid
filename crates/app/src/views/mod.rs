@@ -25,14 +25,15 @@ use cm_config::AppSettings;
 use cm_config::settings::Page;
 use cm_core::settings::Timing;
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::motion::{MotionStatus, Transition, transition_with_status};
 use gpui_kit::component::animation::ease_out_cubic;
-use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::sidebar::{Sidebar, SidebarItem, SidebarMenu, SidebarMenuItem, SidebarToggleButton};
+use gpui_kit::component::{ActiveTheme as _, Collapsible, Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
-    Window, div, px,
+    Window, div, px, rems,
 };
 use rust_i18n::t;
 
@@ -77,6 +78,47 @@ fn page_icon(page: Page) -> Lucide {
 /// 页面切换滑动动画时长与起始垂直位移
 const PAGE_TRANSITION_DURATION: Duration = Duration::from_millis(200);
 const PAGE_SLIDE_PX: f32 = 20.0;
+const NAV_ROW_REM: f32 = 2.25;
+const NAV_GAP_REM: f32 = 0.75;
+
+/// SidebarMenu 只支持静态选中背景。过渡时在同一滚动区域内给原菜单垫一层滑块，
+/// 到位后由 SidebarMenuItem 恢复绘制选中态。
+#[derive(Clone)]
+struct NavMenu {
+    menu: SidebarMenu,
+    sliding_row: Option<f32>,
+}
+
+impl Collapsible for NavMenu {
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.menu = self.menu.collapsed(collapsed);
+        self
+    }
+
+    fn is_collapsed(&self) -> bool {
+        self.menu.is_collapsed()
+    }
+}
+
+impl SidebarItem for NavMenu {
+    fn render(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .relative()
+            .w_full()
+            .when_some(self.sliding_row, |this, row| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(rems(row * (NAV_ROW_REM + NAV_GAP_REM)))
+                        .w_full()
+                        .h(rems(NAV_ROW_REM))
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().tokens.sidebar_accent),
+                )
+            })
+            .child(self.menu.render(id, window, cx))
+    }
+}
 
 fn sidebar_pages(cx: &App) -> Vec<Page> {
     let settings = models::settings(cx);
@@ -235,18 +277,29 @@ impl MainView {
         cx.notify();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let collapsed = models::settings(cx).ui.sidebar_collapsed;
         let pages = sidebar_pages(cx);
+        let sliding_row = pages.iter().position(|&page| page == self.page).and_then(|index| {
+            let motion = transition_with_status(
+                "nav-selection",
+                index as f32,
+                Transition::new(PAGE_TRANSITION_DURATION).ease(ease_out_cubic),
+                window,
+                cx,
+            );
+            (motion.status == MotionStatus::Running).then_some(motion.value)
+        });
         let items = pages.into_iter().map(|page| {
             SidebarMenuItem::new(page_title(page))
                 .icon(Icon::from(page_icon(page)))
-                .active(self.page == page)
-                .min_h_9()
+                .active(self.page == page && sliding_row.is_none())
+                .min_h(rems(NAV_ROW_REM))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
         });
-        Sidebar::new("nav").collapsed(collapsed).child(SidebarMenu::new().gap_3().children(items)).footer(
+        let menu = SidebarMenu::new().gap(rems(NAV_GAP_REM)).children(items);
+        Sidebar::new("nav").collapsed(collapsed).child(NavMenu { menu, sliding_row }).footer(
             v_flex().w_full().gap_2().when(!collapsed, |this| this.child(self.render_status(cx))).child(
                 SidebarToggleButton::new().collapsed(collapsed).on_click(move |_, _, cx| {
                     models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {
@@ -371,7 +424,7 @@ impl Render for MainView {
                     .on_close_window(|_, window, cx| window::on_close_button(window, cx))
                     .child(div().text_sm().child(title)),
             )
-            .child(h_flex().flex_1().min_h_0().w_full().child(self.render_sidebar(cx)).child(page_body))
+            .child(h_flex().flex_1().min_h_0().w_full().child(self.render_sidebar(window, cx)).child(page_body))
             .when(self.quitting, |this| this.child(self.render_quitting(cx)))
     }
 }
