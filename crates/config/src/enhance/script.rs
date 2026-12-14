@@ -1,22 +1,19 @@
-//! Script 增强：在 boa 中执行用户的 `main(config, profileName)`（docs/04-config.md §6.3）。
+//! Script 增强：在 QuickJS（`rquickjs`）中执行用户的 `main(config, profileName)`（docs/04-config.md §6.3）。
 //! 保存 PAC 脚本之前的检查也用同样的执行环境。
 //!
-//! boa 无法从外部中断，脚本在独立线程中执行，超时后放弃等待，线程由迭代和递归上限保证最终停下。
-//! boa 自带的 `JSON.stringify` 和 `JsValue::to_json` 递归时没有深度上限，返回值改由这里的导出器转换，
-//! 导出器限制嵌套深度和总大小。
+//! 通过 QuickJS 的 interrupt handler 实现超时与迭代次数上限，超时后可立即中断脚本执行；
+//! 返回值由这里的导出器按 `JSON.stringify` 规则转换，限制嵌套深度和总大小。
 
-use std::cell::RefCell;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-use boa_engine::builtins::promise::PromiseState;
-use boa_engine::object::ObjectInitializer;
-use boa_engine::object::builtins::JsPromise;
-use boa_engine::property::Attribute;
-use boa_engine::{
-    Context, JsError, JsObject, JsResult, JsString, JsValue, JsVariant, NativeFunction, Source, js_string,
+use rquickjs::function::Rest;
+use rquickjs::object::Property;
+use rquickjs::{
+    CatchResultExt as _, CaughtError, Context, Ctx, Error as JsError, Exception, Function, Object, Runtime, Type,
+    Value as JsValue,
 };
 use serde_json::Value as Json;
 use serde_yaml_ng::{Mapping, Value};
@@ -24,18 +21,20 @@ use serde_yaml_ng::{Mapping, Value};
 use super::{ChainLog, ChainLogLevel};
 use crate::yaml;
 
-/// 脚本线程的原生栈。导出器和 boa 的解析器都会递归。
-const SCRIPT_STACK_BYTES: usize = 32 << 20;
 /// 返回值的最大嵌套深度，同时用来发现循环引用
 const MAX_DEPTH: usize = 64;
+/// QuickJS 运行时内存上限（字节）
+const MEMORY_LIMIT_BYTES: usize = 128 << 20;
+/// 将 `loop_iterations` 换算为 QuickJS interrupt handler 回调次数上限的除数
+const INTERRUPT_TICK_DIVISOR: u64 = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptLimits {
-    /// 一次函数调用中循环迭代的总次数上限
+    /// 循环迭代上限（QuickJS 中按 interrupt handler 计数换算）
     pub loop_iterations: u64,
     /// 调用深度上限
     pub recursion: usize,
-    /// 虚拟机值栈的容量（元素个数）
+    /// JS 栈大小上限（字节）
     pub stack_size: usize,
     pub timeout: Duration,
     /// 传入和返回的配置序列化成 JSON 后的大小上限
@@ -103,19 +102,66 @@ fn execute(
     console: &Arc<Mutex<ConsoleBuf>>,
 ) -> Result<Mapping, ScriptError> {
     let input = yaml::mapping_to_json(config).map_err(ScriptError::Convert)?;
-    let mut counter = ByteCounter { written: 0, limit: limits.max_io_bytes };
-    if serde_json::to_writer(&mut counter, &input).is_err() {
-        return Err(ScriptError::InputTooLarge(limits.max_io_bytes));
+    let mut json_bytes = Vec::new();
+    {
+        let mut writer = LimitedWriter { buf: &mut json_bytes, limit: limits.max_io_bytes };
+        if serde_json::to_writer(&mut writer, &input).is_err() {
+            return Err(ScriptError::InputTooLarge(limits.max_io_bytes));
+        }
     }
 
-    let job = Job {
-        code: code.to_owned(),
-        input: Json::Object(input),
-        profile_name: profile_name.to_owned(),
-        limits: limits.clone(),
-        console: console.clone(),
-    };
-    on_script_thread(limits.timeout, move || job.run())
+    let (runtime, timed_out) = limited_runtime(limits)?;
+    let context = Context::full(&runtime).map_err(|e| ScriptError::Js(e.to_string()))?;
+
+    context.with(|ctx| {
+        register_console(&ctx, console.clone()).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+
+        ctx.eval::<(), _>(code).catch(&ctx).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+
+        let main_val: JsValue =
+            ctx.globals().get("main").catch(&ctx).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+        let main = main_val.into_function().ok_or(ScriptError::NoMain)?;
+
+        let config_val =
+            ctx.json_parse(json_bytes).catch(&ctx).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+        let mut ret: JsValue = main
+            .call((config_val, profile_name))
+            .catch(&ctx)
+            .map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+
+        // async function main() 返回 Promise
+        if let Some(promise) = ret.as_promise().cloned() {
+            ret = match promise.finish::<JsValue>() {
+                Ok(value) => value,
+                Err(JsError::WouldBlock) => {
+                    return Err(ScriptError::Js("the promise returned by `main` never settled".into()));
+                }
+                Err(e) => {
+                    let err = CaughtError::from_error(&ctx, e);
+                    return Err(caught_error(err, &timed_out, limits.timeout));
+                }
+            };
+        }
+
+        match js_kind(&ret) {
+            "object" => {}
+            other => return Err(ScriptError::NotObject(other)),
+        }
+        let mut exporter = Exporter { budget: limits.max_io_bytes };
+        let exported = exporter.value(&ret, 0, &ctx).map_err(|e| match e {
+            ExportError::TooLarge => ScriptError::OutputTooLarge(limits.max_io_bytes),
+            ExportError::TooDeep => ScriptError::Convert(format!(
+                "the returned config is nested deeper than {MAX_DEPTH} levels (circular reference?)"
+            )),
+            ExportError::BigInt => ScriptError::Convert("BigInt values are not supported".into()),
+            ExportError::Js(e) => caught_error(e, &timed_out, limits.timeout),
+        })?;
+        match exported.map(yaml::from_json) {
+            Some(Value::Mapping(map)) => Ok(map),
+            // toJSON 可以把对象换成别的东西
+            _ => Err(ScriptError::NotObject("a value whose toJSON() is not an object")),
+        }
+    })
 }
 
 /// PAC 环境里辅助函数的替身，让顶层代码调用它们时不报错。用赋值定义（可配置的属性），
@@ -139,150 +185,109 @@ globalThis.alert = () => {};
 /// 保存 PAC 之前的检查（docs/07-platform.md §2.4）：执行顶层代码，确认定义了 `FindProxyForURL` 函数。
 /// 资源限制与 Script 增强相同，不调用这个函数
 pub fn check_pac(code: &str, limits: &ScriptLimits) -> Result<(), ScriptError> {
-    let (code, limits) = (code.to_owned(), limits.clone());
-    on_script_thread(limits.timeout, move || {
-        let mut ctx = limited_context(&limits);
-        ctx.eval(Source::from_bytes(PAC_STUBS)).map_err(|e| js_error(e, &mut ctx))?;
-        ctx.eval(Source::from_bytes(&code)).map_err(|e| js_error(e, &mut ctx))?;
-        let find =
-            ctx.global_object().get(js_string!("FindProxyForURL"), &mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-        find.as_callable().map(drop).ok_or(ScriptError::NoFindProxyForUrl)
+    let (runtime, timed_out) = limited_runtime(limits)?;
+    let context = Context::full(&runtime).map_err(|e| ScriptError::Js(e.to_string()))?;
+
+    context.with(|ctx| {
+        ctx.eval::<(), _>(PAC_STUBS).catch(&ctx).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+        ctx.eval::<(), _>(code).catch(&ctx).map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+        let find: JsValue = ctx
+            .globals()
+            .get("FindProxyForURL")
+            .catch(&ctx)
+            .map_err(|e| caught_error(e, &timed_out, limits.timeout))?;
+        find.into_function().map(drop).ok_or(ScriptError::NoFindProxyForUrl)
     })
 }
 
-/// 在独立线程中执行 `job`，最多等待 `timeout`
-fn on_script_thread<T: Send + 'static>(
-    timeout: Duration,
-    job: impl FnOnce() -> Result<T, ScriptError> + Send + 'static,
-) -> Result<T, ScriptError> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("cm-script".into())
-        .stack_size(SCRIPT_STACK_BYTES)
-        .spawn(move || {
-            let _ = tx.send(job());
-        })
-        .map_err(|e| ScriptError::Js(format!("cannot start the script thread: {e}")))?;
+fn limited_runtime(limits: &ScriptLimits) -> Result<(Runtime, Arc<AtomicBool>), ScriptError> {
+    let runtime = Runtime::new().map_err(|e| ScriptError::Js(e.to_string()))?;
+    runtime.set_memory_limit(MEMORY_LIMIT_BYTES);
+    // 保证 QuickJS 栈上限不超过当前线程安全范围，无限递归时由引擎抛出栈溢出而非进程崩溃
+    runtime.set_max_stack_size(limits.stack_size.min(512 * 1024));
 
-    match rx.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            tracing::warn!(?timeout, "script timed out, abandoning its thread");
-            Err(ScriptError::Timeout(timeout))
+    let deadline = Instant::now() + limits.timeout;
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let timed_out_flag = timed_out.clone();
+    let max_ticks = (limits.loop_iterations / INTERRUPT_TICK_DIVISOR).max(1);
+    let ticks = AtomicU64::new(0);
+
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        if Instant::now() >= deadline {
+            timed_out_flag.store(true, Ordering::Release);
+            return true;
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ScriptError::Crashed),
+        ticks.fetch_add(1, Ordering::Relaxed) >= max_ticks
+    })));
+    Ok((runtime, timed_out))
+}
+
+fn format_exception(exc: &Exception<'_>) -> String {
+    let obj = exc.as_object();
+    let name = obj
+        .get::<_, JsValue>("name")
+        .ok()
+        .and_then(|v| if v.is_undefined() { None } else { js_to_string(&v).ok() })
+        .unwrap_or_else(|| "Error".into());
+    let message = exc.message().unwrap_or_default();
+    if message.is_empty() { name } else { format!("{name}: {message}") }
+}
+
+fn caught_error(err: CaughtError<'_>, timed_out: &AtomicBool, timeout: Duration) -> ScriptError {
+    if timed_out.load(Ordering::Acquire) {
+        return ScriptError::Timeout(timeout);
     }
-}
-
-fn limited_context(limits: &ScriptLimits) -> Context {
-    let mut ctx = Context::default();
-    let runtime = ctx.runtime_limits_mut();
-    runtime.set_loop_iteration_limit(limits.loop_iterations);
-    runtime.set_recursion_limit(limits.recursion);
-    runtime.set_stack_size_limit(limits.stack_size);
-    ctx
-}
-
-struct Job {
-    code: String,
-    input: Json,
-    profile_name: String,
-    limits: ScriptLimits,
-    console: Arc<Mutex<ConsoleBuf>>,
-}
-
-impl Job {
-    /// 在脚本线程中执行
-    fn run(self) -> Result<Mapping, ScriptError> {
-        let mut ctx = limited_context(&self.limits);
-
-        // 在用户代码运行之前取出 Object.keys，脚本改写它不会影响导出
-        let object_keys = original_object_keys(&mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-        let _hook = HookGuard::install(Hook { console: self.console, keys: object_keys.clone() });
-        register_console(&mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-
-        ctx.eval(Source::from_bytes(&self.code)).map_err(|e| js_error(e, &mut ctx))?;
-        let main = ctx.global_object().get(js_string!("main"), &mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-        let main = main.as_callable().ok_or(ScriptError::NoMain)?;
-
-        let config = JsValue::from_json(&self.input, &mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-        drop(self.input);
-        let name = JsValue::from(JsString::from(self.profile_name.as_str()));
-        let mut ret = main.call(&JsValue::undefined(), &[config, name], &mut ctx).map_err(|e| js_error(e, &mut ctx))?;
-
-        // async function main() 返回 Promise
-        if let Some(promise) = ret.as_object().and_then(|obj| JsPromise::from_object(obj).ok()) {
-            ctx.run_jobs().map_err(|e| js_error(e, &mut ctx))?;
-            ret = match promise.state() {
-                PromiseState::Fulfilled(value) => value,
-                PromiseState::Rejected(reason) => return Err(js_error(JsError::from_opaque(reason), &mut ctx)),
-                PromiseState::Pending => {
-                    return Err(ScriptError::Js("the promise returned by `main` never settled".into()));
-                }
-            };
-        }
-
-        match js_kind(&ret) {
-            "object" => {}
-            other => return Err(ScriptError::NotObject(other)),
-        }
-        let mut exporter = Exporter { keys: object_keys, budget: self.limits.max_io_bytes };
-        let exported = exporter.value(&ret, 0, &mut ctx).map_err(|e| match e {
-            ExportError::TooLarge => ScriptError::OutputTooLarge(self.limits.max_io_bytes),
-            ExportError::TooDeep => ScriptError::Convert(format!(
-                "the returned config is nested deeper than {MAX_DEPTH} levels (circular reference?)"
-            )),
-            ExportError::BigInt => ScriptError::Convert("BigInt values are not supported".into()),
-            ExportError::Js(e) => js_error(e, &mut ctx),
-        })?;
-        match exported.map(yaml::from_json) {
-            Some(Value::Mapping(map)) => Ok(map),
-            // toJSON 可以把对象换成别的东西
-            _ => Err(ScriptError::NotObject("a value whose toJSON() is not an object")),
-        }
-    }
-}
-
-fn original_object_keys(ctx: &mut Context) -> JsResult<JsObject> {
-    let object = ctx.global_object().get(js_string!("Object"), ctx)?;
-    let keys = object.as_object().map(|o| o.get(js_string!("keys"), ctx)).transpose()?;
-    keys.and_then(|k| k.as_callable())
-        .ok_or_else(|| boa_engine::JsNativeError::typ().with_message("Object.keys is missing").into())
-}
-
-fn js_error(err: JsError, ctx: &mut Context) -> ScriptError {
-    // 抛出的 Error 对象转成 “TypeError: message” 的形式；其他值（包括引擎的限制错误）用默认格式
-    let message = match err.try_native(ctx) {
-        Ok(native) => native.to_string(),
-        Err(_) => err.to_string(),
+    let message = match err {
+        CaughtError::Exception(exc) => format_exception(&exc),
+        CaughtError::Value(val) => js_to_string(&val).unwrap_or_else(|_| format!("{val:?}")),
+        CaughtError::Error(e) => e.to_string(),
     };
     ScriptError::Js(message)
 }
 
-fn js_kind(value: &JsValue) -> &'static str {
-    match value.variant() {
-        JsVariant::Null => "null",
-        JsVariant::Undefined => "undefined",
-        JsVariant::Boolean(_) => "boolean",
-        JsVariant::String(_) => "string",
-        JsVariant::Float64(_) | JsVariant::Integer32(_) => "number",
-        JsVariant::BigInt(_) => "bigint",
-        JsVariant::Symbol(_) => "symbol",
-        JsVariant::Object(obj) if obj.is_callable() => "function",
-        JsVariant::Object(obj) if obj.is_array() => "array",
-        JsVariant::Object(_) => "object",
+fn js_to_string(value: &JsValue<'_>) -> Result<String, JsError> {
+    if value.type_of() == Type::Symbol {
+        let desc = value
+            .as_symbol()
+            .and_then(|s| s.description().ok())
+            .and_then(|v| v.as_string().and_then(|s| s.to_string().ok()))
+            .unwrap_or_default();
+        return Ok(format!("Symbol({desc})"));
+    }
+    if let Some(s) = value.as_string() {
+        return s.to_string();
+    }
+    let coerced: rquickjs::Coerced<String> = rquickjs::FromJs::from_js(value.ctx(), value.clone())?;
+    Ok(coerced.0)
+}
+
+fn js_kind(value: &JsValue<'_>) -> &'static str {
+    match value.type_of() {
+        Type::Null => "null",
+        Type::Undefined | Type::Uninitialized => "undefined",
+        Type::Bool => "boolean",
+        Type::String => "string",
+        Type::Int | Type::Float => "number",
+        Type::BigInt => "bigint",
+        Type::Symbol => "symbol",
+        Type::Function | Type::Constructor => "function",
+        Type::Array => "array",
+        Type::Object | Type::Promise | Type::Proxy | Type::Exception | Type::Module | Type::Unknown => "object",
     }
 }
 
-struct ByteCounter {
-    written: usize,
+struct LimitedWriter<'a> {
+    buf: &'a mut Vec<u8>,
     limit: usize,
 }
 
-impl io::Write for ByteCounter {
+impl io::Write for LimitedWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.written += buf.len();
-        if self.written > self.limit { Err(io::Error::other("size limit exceeded")) } else { Ok(buf.len()) }
+        if self.buf.len().saturating_add(buf.len()) > self.limit {
+            return Err(io::Error::other("size limit exceeded"));
+        }
+        self.buf.extend_from_slice(buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -292,68 +297,82 @@ impl io::Write for ByteCounter {
 
 // ---- 导出 ----
 
-enum ExportError {
+enum ExportError<'js> {
     TooLarge,
     TooDeep,
     BigInt,
-    Js(JsError),
-}
-
-impl From<JsError> for ExportError {
-    fn from(e: JsError) -> Self {
-        Self::Js(e)
-    }
+    Js(CaughtError<'js>),
 }
 
 /// 按 `JSON.stringify` 的规则把 JS 值转成 JSON，限制深度和总大小。`budget` 是剩余的字节数（近似 JSON 长度）。
 struct Exporter {
-    keys: JsObject,
     budget: usize,
 }
 
 impl Exporter {
-    fn charge(&mut self, bytes: usize) -> Result<(), ExportError> {
+    fn charge<'js>(&mut self, bytes: usize) -> Result<(), ExportError<'js>> {
         self.budget = self.budget.checked_sub(bytes).ok_or(ExportError::TooLarge)?;
         Ok(())
     }
 
     /// `None` 是 `JSON.stringify` 会省略的值：undefined、函数、Symbol
-    fn value(&mut self, value: &JsValue, depth: usize, ctx: &mut Context) -> Result<Option<Json>, ExportError> {
-        let json = match value.variant() {
-            JsVariant::Undefined | JsVariant::Symbol(_) => return Ok(None),
-            JsVariant::Null => Json::Null,
-            JsVariant::Boolean(b) => Json::Bool(b),
-            JsVariant::Integer32(i) => Json::from(i),
+    fn value<'js>(&mut self, value: &JsValue<'js>, depth: usize, ctx: &Ctx<'js>) -> Result<Option<Json>, ExportError<'js>> {
+        let json = match value.type_of() {
+            Type::Undefined | Type::Uninitialized | Type::Symbol | Type::Function | Type::Constructor => {
+                return Ok(None);
+            }
+            Type::Null => Json::Null,
+            Type::Bool => Json::Bool(value.as_bool().unwrap_or(false)),
+            Type::Int => Json::from(value.as_int().unwrap_or(0)),
             // NaN 和 Infinity 变成 null
-            JsVariant::Float64(f) => serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number),
-            JsVariant::String(s) => Json::String(s.to_std_string_escaped()),
-            JsVariant::BigInt(_) => return Err(ExportError::BigInt),
-            JsVariant::Object(obj) => return self.object(&obj, depth, ctx),
+            Type::Float => {
+                let f = value.as_float().unwrap_or(f64::NAN);
+                serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number)
+            }
+            Type::String => {
+                let s = value.as_string().map(|s| s.to_string()).transpose().catch(ctx).map_err(ExportError::Js)?;
+                Json::String(s.unwrap_or_default())
+            }
+            Type::BigInt => return Err(ExportError::BigInt),
+            Type::Array | Type::Object | Type::Promise | Type::Proxy | Type::Exception => {
+                let Some(obj) = value.as_object() else { return Ok(None) };
+                return self.object(obj, depth, ctx);
+            }
+            Type::Module | Type::Unknown => return Ok(None),
         };
         self.charge(scalar_len(&json))?;
         Ok(Some(json))
     }
 
-    fn object(&mut self, obj: &JsObject, depth: usize, ctx: &mut Context) -> Result<Option<Json>, ExportError> {
-        if obj.is_callable() {
+    fn object<'js>(&mut self, obj: &Object<'js>, depth: usize, ctx: &Ctx<'js>) -> Result<Option<Json>, ExportError<'js>> {
+        if obj.as_function().is_some() {
             return Ok(None);
         }
         if depth >= MAX_DEPTH {
             return Err(ExportError::TooDeep);
         }
-        let to_json = obj.get(js_string!("toJSON"), ctx)?;
-        if let Some(to_json) = to_json.as_callable() {
-            let replaced = to_json.call(&JsValue::from(obj.clone()), &[JsValue::from(js_string!(""))], ctx)?;
+        let to_json: JsValue = obj.get("toJSON").catch(ctx).map_err(ExportError::Js)?;
+        if let Some(to_json) = to_json.into_function() {
+            let replaced: JsValue = to_json
+                .call((rquickjs::function::This(obj.clone()), ""))
+                .catch(ctx)
+                .map_err(ExportError::Js)?;
             return self.value(&replaced, depth + 1, ctx);
         }
 
         self.charge(2)?;
         if obj.is_array() {
-            let len = obj.get(js_string!("length"), ctx)?.to_length(ctx)?;
+            let len: u64 = obj
+                .get::<_, JsValue>("length")
+                .catch(ctx)
+                .map_err(ExportError::Js)?
+                .as_number()
+                .map(|n| if n.is_finite() && n > 0.0 { n.trunc() as u64 } else { 0 })
+                .unwrap_or(0);
             let mut items = Vec::new();
             for i in 0..len {
                 self.charge(1)?;
-                let item = obj.get(i, ctx)?;
+                let item: JsValue = obj.get(i as u32).catch(ctx).map_err(ExportError::Js)?;
                 let item = match self.value(&item, depth + 1, ctx)? {
                     Some(v) => v,
                     None => {
@@ -366,16 +385,12 @@ impl Exporter {
             return Ok(Some(Json::Array(items)));
         }
 
-        let keys = self.keys.call(&JsValue::undefined(), &[JsValue::from(obj.clone())], ctx)?;
-        let Some(keys) = keys.as_object() else { return Ok(Some(Json::Object(serde_json::Map::new()))) };
-        let len = keys.get(js_string!("length"), ctx)?.to_length(ctx)?;
         let mut map = serde_json::Map::new();
-        for i in 0..len {
+        for key in obj.keys::<String>() {
             self.charge(1)?;
-            let key = keys.get(i, ctx)?.to_string(ctx)?;
-            let item = obj.get(key.clone(), ctx)?;
+            let key = key.catch(ctx).map_err(ExportError::Js)?;
+            let item: JsValue = obj.get(key.as_str()).catch(ctx).map_err(ExportError::Js)?;
             if let Some(v) = self.value(&item, depth + 1, ctx)? {
-                let key = key.to_std_string_escaped();
                 self.charge(key.len() + 3)?;
                 map.insert(key, v);
             }
@@ -449,101 +464,80 @@ fn lock(console: &Mutex<ConsoleBuf>) -> MutexGuard<'_, ConsoleBuf> {
     console.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 原生函数只能是函数指针，console 通过线程局部变量找到输出缓冲区
-#[derive(Clone)]
-struct Hook {
-    console: Arc<Mutex<ConsoleBuf>>,
-    keys: JsObject,
-}
-
-thread_local! {
-    static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
-}
-
-/// 在 Context 销毁之前清掉线程局部变量里的 JsObject
-struct HookGuard;
-
-impl HookGuard {
-    fn install(hook: Hook) -> Self {
-        HOOK.with(|h| *h.borrow_mut() = Some(hook));
-        Self
+fn register_console<'js>(ctx: &Ctx<'js>, console_buf: Arc<Mutex<ConsoleBuf>>) -> Result<(), CaughtError<'js>> {
+    let console = Object::new(ctx.clone()).catch(ctx)?;
+    for (name, level) in [
+        ("log", ChainLogLevel::Log),
+        ("info", ChainLogLevel::Info),
+        ("warn", ChainLogLevel::Warn),
+        ("error", ChainLogLevel::Error),
+    ] {
+        let buf = console_buf.clone();
+        let func = Function::new(ctx.clone(), move |ctx: Ctx<'js>, args: Rest<JsValue<'js>>| {
+            console_write(level, &args.0, &buf, &ctx)
+        })
+        .catch(ctx)?;
+        console.set(name, func).catch(ctx)?;
     }
+    ctx.globals().prop("console", Property::from(console).writable().configurable()).catch(ctx)?;
+    Ok(())
 }
 
-impl Drop for HookGuard {
-    fn drop(&mut self) {
-        HOOK.with(|h| h.borrow_mut().take());
-    }
-}
-
-fn register_console(ctx: &mut Context) -> JsResult<()> {
-    let console = ObjectInitializer::new(ctx)
-        .function(NativeFunction::from_fn_ptr(console_log), js_string!("log"), 0)
-        .function(NativeFunction::from_fn_ptr(console_info), js_string!("info"), 0)
-        .function(NativeFunction::from_fn_ptr(console_warn), js_string!("warn"), 0)
-        .function(NativeFunction::from_fn_ptr(console_error), js_string!("error"), 0)
-        .build();
-    ctx.register_global_property(js_string!("console"), console, Attribute::WRITABLE | Attribute::CONFIGURABLE)
-}
-
-fn console_log(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    console_write(ChainLogLevel::Log, args, ctx)
-}
-
-fn console_info(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    console_write(ChainLogLevel::Info, args, ctx)
-}
-
-fn console_warn(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    console_write(ChainLogLevel::Warn, args, ctx)
-}
-
-fn console_error(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    console_write(ChainLogLevel::Error, args, ctx)
-}
-
-fn console_write(level: ChainLogLevel, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    // 先克隆出来再格式化：格式化可能调用用户的 getter，getter 里可能再调用 console
-    let Some(hook) = HOOK.with(|h| h.borrow().clone()) else { return Ok(JsValue::undefined()) };
-    let remaining = lock(&hook.console).remaining();
+fn console_write<'js>(
+    level: ChainLogLevel,
+    args: &[JsValue<'js>],
+    console: &Arc<Mutex<ConsoleBuf>>,
+    ctx: &Ctx<'js>,
+) -> rquickjs::Result<()> {
+    let remaining = lock(console).remaining();
     if remaining == 0 {
-        lock(&hook.console).overflow();
-        return Ok(JsValue::undefined());
+        lock(console).overflow();
+        return Ok(());
     }
 
-    let mut exporter = Exporter { keys: hook.keys, budget: remaining };
+    let mut exporter = Exporter { budget: remaining };
     let mut parts = Vec::with_capacity(args.len());
     for arg in args {
         match format_arg(arg, &mut exporter, ctx) {
             Ok(part) => parts.push(part),
-            Err(ExportError::Js(e)) => return Err(e),
+            Err(ExportError::Js(err)) => return Err(err.throw(ctx)),
             Err(_) => {
-                lock(&hook.console).overflow();
-                return Ok(JsValue::undefined());
+                lock(console).overflow();
+                return Ok(());
             }
         }
     }
-    lock(&hook.console).push(level, parts.join(" "));
-    Ok(JsValue::undefined())
+    lock(console).push(level, parts.join(" "));
+    Ok(())
 }
 
-fn format_arg(arg: &JsValue, exporter: &mut Exporter, ctx: &mut Context) -> Result<String, ExportError> {
-    match arg.variant() {
-        JsVariant::String(s) => Ok(s.to_std_string_escaped()),
-        JsVariant::Symbol(_) => Ok(arg.display().to_string()),
-        JsVariant::Object(obj) if obj.is_callable() => Ok("[function]".into()),
-        JsVariant::Object(_) => {
+fn format_arg<'js>(
+    arg: &JsValue<'js>,
+    exporter: &mut Exporter,
+    ctx: &Ctx<'js>,
+) -> Result<String, ExportError<'js>> {
+    match arg.type_of() {
+        Type::String => {
+            let s = arg.as_string().map(|s| s.to_string()).transpose().catch(ctx).map_err(ExportError::Js)?;
+            Ok(s.unwrap_or_default())
+        }
+        Type::Symbol => js_to_string(arg).catch(ctx).map_err(ExportError::Js),
+        Type::Function | Type::Constructor => Ok("[function]".into()),
+        Type::Exception => Ok(arg.as_exception().map(format_exception).unwrap_or_else(|| "Error".into())),
+        Type::Object | Type::Array | Type::Promise | Type::Proxy => {
             // Error 的 message 不可枚举，导出成 JSON 会变成 {}
-            if let Ok(native) = JsError::from_opaque(arg.clone()).try_native(ctx) {
-                return Ok(native.to_string());
+            if let Some(exc) = arg.as_object().and_then(|o| Exception::from_object(o.clone())) {
+                return Ok(format_exception(&exc));
             }
             match exporter.value(arg, 0, ctx) {
                 Ok(json) => Ok(json.map(|j| j.to_string()).unwrap_or_else(|| "undefined".into())),
-                Err(ExportError::TooDeep | ExportError::BigInt) => Ok(arg.to_string(ctx)?.to_std_string_escaped()),
+                Err(ExportError::TooDeep | ExportError::BigInt) => {
+                    js_to_string(arg).catch(ctx).map_err(ExportError::Js)
+                }
                 Err(e) => Err(e),
             }
         }
-        _ => Ok(arg.to_string(ctx)?.to_std_string_escaped()),
+        _ => js_to_string(arg).catch(ctx).map_err(ExportError::Js),
     }
 }
 
@@ -691,7 +685,6 @@ mod tests {
 
     #[test]
     fn timeout() {
-        // 迭代计数按调用帧统计，每次调用都不超过上限，只能靠超时
         let limits = ScriptLimits { timeout: Duration::from_millis(200), ..ScriptLimits::default() };
         let code = "function spin() { for (let i = 0; i < 1000000; i++) {} } \
                     function main(c) { for (let j = 0; j < 100; j++) spin(); return c; }";

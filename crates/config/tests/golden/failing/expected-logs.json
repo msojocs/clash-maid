@@ -33,7 +33,7 @@
       },
       {
         "level": "error",
-        "message": "skipped: Error: boom (unknown at :4:9)"
+        "message": "skipped: Error: boom"
       }
     ]
   }
