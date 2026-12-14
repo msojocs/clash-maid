@@ -316,7 +316,12 @@ impl Exporter {
     }
 
     /// `None` 是 `JSON.stringify` 会省略的值：undefined、函数、Symbol
-    fn value<'js>(&mut self, value: &JsValue<'js>, depth: usize, ctx: &Ctx<'js>) -> Result<Option<Json>, ExportError<'js>> {
+    fn value<'js>(
+        &mut self,
+        value: &JsValue<'js>,
+        depth: usize,
+        ctx: &Ctx<'js>,
+    ) -> Result<Option<Json>, ExportError<'js>> {
         let json = match value.type_of() {
             Type::Undefined | Type::Uninitialized | Type::Symbol | Type::Function | Type::Constructor => {
                 return Ok(None);
@@ -344,7 +349,12 @@ impl Exporter {
         Ok(Some(json))
     }
 
-    fn object<'js>(&mut self, obj: &Object<'js>, depth: usize, ctx: &Ctx<'js>) -> Result<Option<Json>, ExportError<'js>> {
+    fn object<'js>(
+        &mut self,
+        obj: &Object<'js>,
+        depth: usize,
+        ctx: &Ctx<'js>,
+    ) -> Result<Option<Json>, ExportError<'js>> {
         if obj.as_function().is_some() {
             return Ok(None);
         }
@@ -353,10 +363,8 @@ impl Exporter {
         }
         let to_json: JsValue = obj.get("toJSON").catch(ctx).map_err(ExportError::Js)?;
         if let Some(to_json) = to_json.into_function() {
-            let replaced: JsValue = to_json
-                .call((rquickjs::function::This(obj.clone()), ""))
-                .catch(ctx)
-                .map_err(ExportError::Js)?;
+            let replaced: JsValue =
+                to_json.call((rquickjs::function::This(obj.clone()), "")).catch(ctx).map_err(ExportError::Js)?;
             return self.value(&replaced, depth + 1, ctx);
         }
 
@@ -511,11 +519,7 @@ fn console_write<'js>(
     Ok(())
 }
 
-fn format_arg<'js>(
-    arg: &JsValue<'js>,
-    exporter: &mut Exporter,
-    ctx: &Ctx<'js>,
-) -> Result<String, ExportError<'js>> {
+fn format_arg<'js>(arg: &JsValue<'js>, exporter: &mut Exporter, ctx: &Ctx<'js>) -> Result<String, ExportError<'js>> {
     match arg.type_of() {
         Type::String => {
             let s = arg.as_string().map(|s| s.to_string()).transpose().catch(ctx).map_err(ExportError::Js)?;

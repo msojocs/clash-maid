@@ -196,7 +196,7 @@ async fn try_script_uses_the_owner_profile() {
 
     // 全局脚本：用当前订阅
     let trial = profiles.try_script(GLOBAL_SCRIPT.into(), "function main(c, name) { throw name; }".into()).await;
-    assert!(trial.unwrap().result.unwrap_err().to_string().starts_with("\"A\""));
+    assert_eq!(trial.unwrap().result.unwrap_err().to_string(), "A");
 
     let merge = profiles.get().find(&a.uid).unwrap().option.merge.clone().unwrap();
     let e = profiles.try_script(merge, code.into()).await.unwrap_err();
