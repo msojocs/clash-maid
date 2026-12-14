@@ -55,6 +55,8 @@ pub struct AppGlobal {
     pub models: Models,
     pub install: Install,
     pub window: Option<MainWindow>,
+    /// 主窗口正在异步打开中，避免重复创建
+    pub window_opening: bool,
     /// 关闭窗口时的页面，重新打开时回到这里
     pub last_page: Option<Page>,
     pub tray: Option<Tray>,
@@ -105,6 +107,7 @@ pub fn init(startup: Startup, cx: &mut App) {
         models,
         install,
         window: None,
+        window_opening: false,
         last_page: None,
         tray: None,
         tray_available: false,

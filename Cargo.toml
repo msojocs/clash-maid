@@ -26,7 +26,7 @@ cm-config = { path = "crates/config" }
 cm-platform = { path = "crates/platform" }
 cm-service-ipc = { path = "crates/service-ipc" }
 
-gpui-kit = { version = "0.12", features = ["tree-sitter-yaml", "tree-sitter-javascript"] }
+gpui-kit = { version = "0.13", features = ["tree-sitter-yaml", "tree-sitter-javascript"] }
 
 anyhow = "1"
 arc-swap = "1.9"

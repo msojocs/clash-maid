@@ -58,6 +58,9 @@ pub fn show(cx: &mut App) {
         }
         cx.global_mut::<AppGlobal>().window = None;
     }
+    if cx.global::<AppGlobal>().window_opening {
+        return;
+    }
     open(cx);
 }
 
@@ -67,9 +70,12 @@ pub fn toggle(cx: &mut App) {
 
 /// 打开窗口并切换到某一页
 pub fn go(page: Page, cx: &mut App) {
-    show(cx);
     if let Some(view) = view(cx) {
+        show(cx);
         view.update(cx, |view, cx| view.set_page(page, cx));
+    } else {
+        cx.global_mut::<AppGlobal>().last_page = Some(page);
+        show(cx);
     }
 }
 
@@ -177,18 +183,33 @@ fn open(cx: &mut App) {
         ..TitleBar::window_options()
     };
     let page = initial_page(cx);
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    cx.global_mut::<AppGlobal>().window_opening = true;
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         window.on_window_should_close(cx, should_close);
         cx.new(|cx| MainView::new(page, window, cx))
     });
-    match opened {
-        Ok((handle, view)) => {
-            cx.global_mut::<AppGlobal>().window = Some(MainWindow { handle, view });
-            activate(handle, cx);
-            super::update::show_pending(cx);
-        }
-        Err(e) => tracing::error!("cannot open the main window: {e:#}"),
-    }
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        cx.update(|cx| {
+            let global = cx.global_mut::<AppGlobal>();
+            global.window_opening = false;
+            match result {
+                Ok((handle, view)) => {
+                    let target_page = global.last_page;
+                    global.window = Some(MainWindow { handle, view: view.clone() });
+                    if let Some(target_page) = target_page
+                        && target_page != page
+                    {
+                        view.update(cx, |view, cx| view.set_page(target_page, cx));
+                    }
+                    activate(handle, cx);
+                    super::update::show_pending(cx);
+                }
+                Err(e) => tracing::error!("cannot open the main window: {e:#}"),
+            }
+        });
+    })
+    .detach();
 }
 
 /// Linux 上客户端绘制的关闭按钮不经过 `on_window_should_close`
