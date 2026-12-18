@@ -133,49 +133,9 @@ jobs:
           # 发布的版本在发布页下载，artifact 只保留一周
           retention-days: 7
 
-  # 在 Apple Silicon 上原生构建 arm64，并交叉编译 x86_64
-  macos:
-    name: macos (${{ matrix.arch }})
-    needs: version
-    if: needs.version.outputs.build == 'true'
-    strategy:
-      matrix:
-        include:
-          - arch: aarch64
-            target: aarch64-apple-darwin
-          - arch: x86_64
-            target: x86_64-apple-darwin
-    runs-on: macos-latest
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "12.0"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-        with:
-          packaging: "true"
-          target: ${{ matrix.target }}
-      - name: Set the preview version
-        if: needs.version.outputs.preview == 'true'
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo xtask set-version "$VERSION"
-      - name: Download mihomo
-        run: cargo xtask fetch-core --target "${{ matrix.target }}"
-      - name: Bundle
-        run: |
-          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          cargo xtask bundle --format dmg --target "${{ matrix.target }}"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-${{ matrix.arch }}
-          path: target/bundle/*
-          if-no-files-found: error
-          # 发布的版本在发布页下载，artifact 只保留一周
-          retention-days: 7
-
   # 版本号带 `-` 的标记为预发布，不会成为 latest
   publish:
-    needs: [version, linux, windows, macos]
+    needs: [version, linux, windows]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-22.04
     permissions:
@@ -232,7 +192,7 @@ jobs:
       - name: Write latest.json
         run: |
           gh release download "$TAG" --dir target/release-assets --pattern '*.deb' --pattern '*.rpm' \
-            --pattern '*.tar.gz' --pattern '*.AppImage' --pattern '*.exe' --pattern '*.zip' --pattern '*.dmg'
+            --pattern '*.tar.gz' --pattern '*.AppImage' --pattern '*.exe' --pattern '*.zip'
           gh release view "$TAG" --json body --jq .body > target/release-notes.md
           cargo xtask release-manifest --dir target/release-assets --notes target/release-notes.md \
             --out target/latest.json
