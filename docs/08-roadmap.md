@@ -82,13 +82,12 @@ tests/golden/<case>/
 | lint | ubuntu-22.04、windows-latest | `cargo fmt --check`；`cargo clippy --workspace --all-targets -D warnings`（两个平台都跑，因为有大量 `cfg` 代码）；`cargo xtask licenses --check`（打包进程序的依赖的许可证都在白名单中，白名单只包含与 GPL-3.0 兼容的许可证，例如 MIT、BSD、Apache-2.0、MPL-2.0、LGPL、GPL-3.0，拒绝 GPL-2.0-only 等不兼容的许可证；第三方许可证清单是否最新）；`cargo deny check advisories bans sources`（安全公告、撤回的版本、禁止的依赖、依赖的来源，重复依赖只提示，配置在 `deny.toml`）；`cargo xtask deps`（crate 之间的依赖方向，[01-overview.md](01-overview.md#6-工程结构)） |
 | test | ubuntu-22.04、windows-latest | 单元测试、黄金样本、集成测试（真实内核、模拟订阅服务器、特权服务） |
 | build | `x86_64-pc-windows-msvc`（windows-latest）；`x86_64-unknown-linux-gnu`（ubuntu-22.04 容器）；`aarch64-unknown-linux-gnu`（ubuntu-22.04-arm） | release 构建，产物上传为 artifact |
-| release | 推送 tag 时触发 | `cargo xtask bundle` 生成全部格式 → 计算 sha256 → `cargo xtask release-manifest` 生成并签名 `latest.json` → 上传到 GitHub Release |
-| nightly | 每晚，main 分支在上一次成功的每晚构建之后有新提交时 | 同 build，产物只作为 artifact 保留 7 天，不发布；版本号与 `Cargo.toml` 相同，只用于测试 |
+| release | 推送 `v<version>` tag 时发布正式版或预发布版；推送到 main 时发布预览版（见下） | `cargo xtask bundle` 生成全部格式 → 计算 sha256 → `cargo xtask release-manifest` 生成并签名 `latest.json` → 上传到 GitHub Release |
 | fuzz | 每周定时 | 运行模糊测试，各目标限时 |
 
 - 使用 `Swatinem/rust-cache` 缓存构建；mihomo 按版本号缓存。
 - 更新清单的 minisign 私钥只存在于 release 环境的 secrets 中，PR 构建无法访问。它只用于校验应用更新（[07-platform.md](07-platform.md#9-应用自动更新)），不是代码签名；本项目不做代码签名。
-- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build、release 和 nightly，`fuzz.yml` 是 fuzz；前两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。
+- 工作流在 `.github/workflows/` 中：`ci.yml` 是 lint 和 test，`release.yml` 是 build 和 release，`fuzz.yml` 是 fuzz；前两者共用 `.github/actions/setup`（Linux 构建库、打包工具、`rust-toolchain.toml` 指定的工具链、缓存）。
 
 **发布步骤**
 
@@ -96,7 +95,9 @@ tests/golden/<case>/
 2. `release.yml` 检查 tag 与版本一致，在 Linux 的 x86_64 和 aarch64 上分别生成 deb、rpm、tar.gz 和 AppImage，在 Windows 上生成 x64 的安装程序和便携版 zip，按 GitHub 附件的命名规则改名（预发布版本号中的 `~` 换成 `.`），连同 `SHA256SUMS` 上传并直接发布，发布说明自动生成；版本号带 `-` 的标记为预发布。
 3. `manifest` job 接着下载附件，以发布说明为 `notes` 生成 `latest.json`，上传到该发布和 `updater-alpha`（没有时建立，标记为预发布，不会成为 latest）。
 
-Alpha 版本也按这些步骤发布，版本号写成 `0.2.0-alpha.1` 这样的预发布版本。它被标记为预发布，不会成为 latest，所以只有 Alpha 渠道（读取 `updater-alpha` 下的清单）收到更新提示。
+**预览版**：推送到 main 时，如果 `Cargo.toml` 的版本是 `0.2.0-alpha.1` 这样的预发布版本，`release.yml` 以“版本号.运行序号”（例如 `0.2.0-alpha.1.57`）自动发布，不用打 tag：构建前用 `cargo xtask set-version` 把这个版本写进 `Cargo.toml`、`Cargo.lock` 和 metainfo（只在 CI 中，不提交），之后同样按上面第 2、3 步发布，tag 建在该提交上。按语义化版本它比 `0.2.0-alpha.1` 和之前的预览版都新，比 `0.2.0` 旧。版本是正式版时 main 上的推送不发布，正式版只通过 tag 发布。同一分支的运行排队执行，排队中的被更新的推送替换。手动运行 `release.yml` 只构建，产物保留在 artifact 中。
+
+预发布版本被标记为预发布，不会成为 latest，所以只有 Alpha 渠道（读取 `updater-alpha` 下的清单）收到更新提示。
 
 ## 4. 风险与对策
 

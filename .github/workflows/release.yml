@@ -1,47 +1,68 @@
 name: Release
 
-# 推送 v<version> tag 时构建全部安装包并直接发布，再生成 latest.json 上传到该发布和 updater-alpha
+# 推送 v<version> tag 时按 Cargo.toml 的版本发布；推送到 main 时，Cargo.toml 的版本是预发布版本（如 0.2.0-alpha.1）
+# 的，以 <version>.<运行序号> 发布预览版。构建全部安装包并直接发布，再生成 latest.json 上传到该发布和 updater-alpha
 # （docs/07-platform.md §9.1、docs/08-roadmap.md §3）
 on:
   push:
+    branches: [main]
     tags: ["v*"]
-  # 每晚构建 main，只在它有新提交时；与手动运行一样只构建，产物留在 artifact 中
-  schedule:
-    - cron: "17 18 * * *"
+  # 手动运行只构建，产物留在 artifact 中
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# 同一分支的运行排队，不取消正在发布的：否则较早的运行可能晚完成，用旧版本覆盖 updater-alpha 的清单。
+# 排队中的被更新的推送替换，只发布最新的
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # 是否构建安装包：每晚构建与上一次成功的每晚构建比较，没有新提交时跳过
-  changed:
+  # 确定发布的版本：tag 必须与 Cargo.toml 的版本一致；main 上的预发布版本追加运行序号，
+  # 例如 0.2.0-alpha.1.57，按语义化版本比 0.2.0-alpha.1 和之前的预览版都新，比 0.2.0 旧
+  version:
     runs-on: ubuntu-22.04
-    permissions:
-      actions: read
     outputs:
-      build: ${{ steps.check.outputs.build }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
+      preview: ${{ steps.version.outputs.preview }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - uses: actions/checkout@v7
+      - id: version
         run: |
-          last=""
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            last=$(gh run list --workflow release.yml --event schedule --branch "$GITHUB_REF_NAME" --status success \
-              --limit 1 --json headSha --jq '.[0].headSha // ""')
+          base=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          version=$base build=true publish=false preview=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$base" = "$GITHUB_REF_NAME" || { echo "::error::the tag $GITHUB_REF_NAME does not match the version $base"; exit 1; }
+            publish=true
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [[ "$base" == *-* ]]; then
+              version="$base.$GITHUB_RUN_NUMBER" publish=true preview=true
+            else
+              # 正式版只通过 tag 发布
+              echo "::notice::$base is a stable version; push the v$base tag to release it"
+              build=false
+            fi
           fi
-          echo "build=$([ "$last" = "$GITHUB_SHA" ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "publish=$publish"
+            echo "preview=$preview"
+          } >> "$GITHUB_OUTPUT"
+          echo "::notice::version $version, publish: $publish"
 
   linux:
     name: linux (${{ matrix.arch }})
-    needs: changed
-    if: needs.changed.outputs.build == 'true'
+    needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -56,11 +77,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           packaging: "true"
-      - name: Check the version
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Set the preview version
+        if: needs.version.outputs.preview == 'true'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo xtask set-version "$VERSION"
       - name: Download mihomo
         run: cargo xtask fetch-core
       - name: Bundle
@@ -74,14 +95,14 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: target/bundle/*
           if-no-files-found: error
-          # 每晚构建的产物保留一周，其余用仓库的默认值
-          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
+          # 发布的版本在发布页下载，artifact 只保留一周
+          retention-days: 7
 
   # 在 Windows 上构建：gpui 的 release 构建要用 Windows SDK 的 fxc 预编译着色器
   windows:
     name: windows (x86_64)
-    needs: changed
-    if: needs.changed.outputs.build == 'true'
+    needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -91,11 +112,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           packaging: "true"
-      - name: Check the version
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Set the preview version
+        if: needs.version.outputs.preview == 'true'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo xtask set-version "$VERSION"
       - name: Download mihomo
         run: cargo xtask fetch-core
       - name: Bundle
@@ -109,14 +130,14 @@ jobs:
           name: windows-x86_64
           path: target/bundle/*
           if-no-files-found: error
-          # 每晚构建的产物保留一周，其余用仓库的默认值
-          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
+          # 发布的版本在发布页下载，artifact 只保留一周
+          retention-days: 7
 
   # 在 Apple Silicon 上原生构建 arm64，并交叉编译 x86_64
   macos:
     name: macos (${{ matrix.arch }})
-    needs: changed
-    if: needs.changed.outputs.build == 'true'
+    needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         include:
@@ -133,11 +154,11 @@ jobs:
         with:
           packaging: "true"
           target: ${{ matrix.target }}
-      - name: Check the version
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "the tag $GITHUB_REF_NAME does not match the version $version"; exit 1; }
+      - name: Set the preview version
+        if: needs.version.outputs.preview == 'true'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo xtask set-version "$VERSION"
       - name: Download mihomo
         run: cargo xtask fetch-core --target "${{ matrix.target }}"
       - name: Bundle
@@ -149,13 +170,13 @@ jobs:
           name: macos-${{ matrix.arch }}
           path: target/bundle/*
           if-no-files-found: error
-          # 每晚构建的产物保留一周，其余用仓库的默认值
-          retention-days: ${{ github.event_name == 'schedule' && 7 || 0 }}
+          # 发布的版本在发布页下载，artifact 只保留一周
+          retention-days: 7
 
   # 版本号带 `-` 的标记为预发布，不会成为 latest
   publish:
-    needs: [linux, windows, macos]
-    if: github.ref_type == 'tag'
+    needs: [version, linux, windows, macos]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -173,29 +194,41 @@ jobs:
             [ "$file" = "$asset" ] || mv -- "$file" "$asset"
           done
           sha256sum -- * > SHA256SUMS
+      # 推送的 tag 必须已经存在；预览版在本次构建的提交上新建 tag
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PREVIEW: ${{ needs.version.outputs.preview }}
         run: |
-          prerelease=()
-          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" bundle/* "${prerelease[@]}" \
-            --verify-tag --title "Clash Maid ${GITHUB_REF_NAME#v}" --generate-notes
+          options=()
+          [[ "$VERSION" == *-* ]] && options+=(--prerelease)
+          if [ "$PREVIEW" = true ]; then
+            options+=(--target "$GITHUB_SHA")
+          else
+            options+=(--verify-tag)
+          fi
+          gh release create "v$VERSION" bundle/* "${options[@]}" --title "Clash Maid $VERSION" --generate-notes
 
   # 签名在 M5 加在这里
   manifest:
-    needs: publish
+    needs: [version, publish]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: v${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # release-manifest 按编译时的工作区版本找附件
+      - name: Set the preview version
+        if: needs.version.outputs.preview == 'true'
+        run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) cargo xtask set-version "$VERSION"
       - name: Write latest.json
         run: |
           gh release download "$TAG" --dir target/release-assets --pattern '*.deb' --pattern '*.rpm' \

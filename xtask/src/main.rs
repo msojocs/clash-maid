@@ -10,6 +10,7 @@ mod deps;
 mod fetch;
 mod licenses;
 mod manifest;
+mod version;
 mod zip;
 
 const USAGE: &str = "usage: cargo xtask <command>
@@ -29,7 +30,10 @@ commands:
                      are for Windows; dmg is for macOS; nsis runs makensis, or the one in MAKENSIS
   release-manifest [--notes <file>] [--dir <dir>] [--out <file>]
                      write latest.json for the update check from the packages in target/bundle,
-                     or in the given directory; the notes are Markdown";
+                     or in the given directory; the notes are Markdown
+  set-version <version>
+                     set the workspace version in Cargo.toml and Cargo.lock, and add its <release> to
+                     the metainfo; the release workflow uses it for the previews built from main";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -88,6 +92,7 @@ fn main() -> Result<()> {
             }
             manifest::run(options)
         }
+        ["set-version", version] => version::run(version),
         _ => fail(),
     }
 }
