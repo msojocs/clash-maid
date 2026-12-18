@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "clash-maid"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "clash-maid-service"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "cm-service-ipc",
  "hex",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "cm-config"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "cm-core"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "arc-swap",
  "base64 0.22.1",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "cm-mihomo"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "cm-platform"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "dirs 6.0.0",
  "hex",
@@ -1151,7 +1151,7 @@ dependencies = [
 
 [[package]]
 name = "cm-service-ipc"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "bytes",
  "ciborium",
@@ -9033,7 +9033,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 dependencies = [
  "anyhow",
  "cm-platform",
