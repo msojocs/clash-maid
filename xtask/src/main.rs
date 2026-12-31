@@ -32,8 +32,9 @@ commands:
                      write latest.json for the update check from the packages in target/bundle,
                      or in the given directory; the notes are Markdown
   set-version <version>
-                     set the workspace version in Cargo.toml and Cargo.lock, and add its <release> to
-                     the metainfo; the release workflow uses it for the previews built from main";
+                     set the workspace version in Cargo.toml and both Cargo.lock files, and add its
+                     <release> to the metainfo; run it before tagging a release, and the release
+                     workflow uses it for the previews built from main";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

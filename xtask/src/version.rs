@@ -1,7 +1,8 @@
-//! `cargo xtask set-version`：改写工作区版本，供 main 分支的预览版构建使用
+//! `cargo xtask set-version`：改写工作区版本，供发布前升版本和 main 分支的预览版构建使用
 //!
 //! 只改工作区里的文件，不联网：`Cargo.toml` 的 `[workspace.package]`、`Cargo.lock` 中工作区 crate 的版本
-//! （`bundle` 用 `--locked` 构建），以及 metainfo 中该版本的 `<release>`（`bundle` 会检查）
+//! （`bundle` 用 `--locked` 构建）、`fuzz/Cargo.lock` 中工作区 crate 的版本
+//! （CI 用 `--locked` 检查），以及 metainfo 中该版本的 `<release>`（`bundle` 会检查）
 
 use std::fs;
 use std::path::Path;
@@ -19,8 +20,10 @@ pub fn run(version: &str) -> Result<()> {
         println!("the version is already {version}");
     }
     fs::write(root.join("Cargo.toml"), manifest)?;
-    let lock = root.join("Cargo.lock");
-    fs::write(&lock, lock_versions(&read(&lock)?, &old, version))?;
+    for lock in ["Cargo.lock", "fuzz/Cargo.lock"] {
+        let lock = root.join(lock);
+        fs::write(&lock, lock_versions(&read(&lock)?, &old, version))?;
+    }
     let metainfo = root.join("packaging/linux").join(format!("{APP_ID}.metainfo.xml"));
     fs::write(&metainfo, add_release(&read(&metainfo)?, version, &date)?)?;
     println!("version {old} -> {version}");
