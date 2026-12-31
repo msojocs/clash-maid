@@ -22,7 +22,7 @@ pub use trial::{Delta, KeyChange, ScriptTrial, Shape, try_script};
 
 use crate::base::CONTROLLER_KEYS;
 use crate::dns::DnsConfig;
-use crate::profile::Uid;
+use crate::profile::{PROXY_POOL_GROUP, ProxyPool, ProxyPoolMode, Uid};
 use crate::settings::AppSettings;
 use crate::yaml;
 use authority::Authority;
@@ -44,6 +44,8 @@ pub struct ProfileChain {
     pub groups: Option<ChainItem>,
     /// 链式代理节点顺序：入口 → … → 出口（至少 2 个节点时为后续节点注入 `dialer-proxy`）
     pub proxy_chain: Vec<String>,
+    /// 集合代理配置（至少 2 个节点时自动生成集合代理组并加入可选组）
+    pub proxy_pool: ProxyPool,
 }
 
 /// 全局 Merge（uid `Merge`）和全局 Script（uid `Script`）
@@ -142,6 +144,8 @@ struct Pipeline {
     dns_override: DnsOverrideState,
     authority: Authority,
     proxy_chain: Vec<String>,
+    proxy_pool: ProxyPool,
+    latency_test_url: String,
     script_limits: ScriptLimits,
 }
 
@@ -198,6 +202,8 @@ impl Pipeline {
         let authority = Authority::capture(&config, authority::paths(base, dns_paths));
 
         let proxy_chain = chain.proxy_chain;
+        let proxy_pool = chain.proxy_pool;
+        let latency_test_url = settings.latency.test_url.clone();
         let steps = [(global.merge, false), (global.script, true), (chain.merge, false), (chain.script, true)];
         let steps = steps.into_iter().filter_map(|(item, script)| Some(Step { item: item?, script })).collect();
         let pipeline = Self {
@@ -209,6 +215,8 @@ impl Pipeline {
             dns_override,
             authority,
             proxy_chain,
+            proxy_pool,
+            latency_test_url,
             script_limits,
         };
         (pipeline, steps)
@@ -246,13 +254,27 @@ impl Pipeline {
 
     /// 第 11、12 步
     fn finish(self) -> EnhanceOutput {
-        let Self { mut config, logs, mut exists_keys, mut warnings, dns_override, authority, proxy_chain, .. } = self;
+        let Self {
+            mut config,
+            logs,
+            mut exists_keys,
+            mut warnings,
+            dns_override,
+            authority,
+            proxy_chain,
+            proxy_pool,
+            latency_test_url,
+            ..
+        } = self;
 
         // 11. 强制权威字段
         let discarded_keys = authority.enforce(&mut config);
 
         // 链式代理：为链中除入口外的每个节点写入上一跳的 `dialer-proxy`
         apply_proxy_chain(&mut config, &proxy_chain, &mut warnings);
+
+        // 集合代理：生成自动切换代理组（负载均衡 / 故障转移 / 自动测速）并注入可选组
+        apply_proxy_pool(&mut config, &proxy_pool, &latency_test_url, &mut warnings);
 
         // 12. 规范化
         normalize::normalize(&mut config, &mut warnings);
@@ -460,6 +482,85 @@ fn apply_proxy_chain(config: &mut Mapping, proxy_chain: &[String], warnings: &mu
                     "proxy chain: node `{curr}` was not found in `proxies`, skipped `dialer-proxy: {prev}`"
                 ));
             }
+        }
+    }
+}
+
+/// 集合代理：根据用户勾选的节点与切换方式自动生成 `PROXY_POOL_GROUP` 代理组，
+/// 并将其插入相关 `select` 组的 `proxies` 头部，方便规则/全局模式立即切换使用。
+fn apply_proxy_pool(config: &mut Mapping, proxy_pool: &ProxyPool, test_url: &str, warnings: &mut Vec<String>) {
+    let pool = proxy_pool.clone().normalized();
+    if !pool.is_active() {
+        return;
+    }
+
+    let mut group = Mapping::new();
+    group.insert("name".into(), Value::from(PROXY_POOL_GROUP));
+    group.insert("type".into(), Value::from(pool.mode.as_str()));
+    group.insert("proxies".into(), Value::Sequence(pool.nodes.iter().map(|n| Value::from(n.as_str())).collect()));
+    let url = if test_url.trim().is_empty() { "https://cp.cloudflare.com/generate_204" } else { test_url.trim() };
+    group.insert("url".into(), Value::from(url));
+    group.insert("interval".into(), Value::from(300u64));
+    match pool.mode {
+        ProxyPoolMode::LoadBalance => {
+            group.insert("strategy".into(), Value::from(pool.strategy.as_str()));
+        }
+        ProxyPoolMode::UrlTest => {
+            group.insert("tolerance".into(), Value::from(50u64));
+        }
+        ProxyPoolMode::Fallback => {}
+    }
+
+    if !matches!(config.get("proxy-groups"), Some(Value::Sequence(_))) {
+        config.insert("proxy-groups".into(), Value::Sequence(Vec::new()));
+    }
+    let Some(Value::Sequence(groups)) = config.get_mut("proxy-groups") else {
+        warnings.push("proxy pool: cannot access `proxy-groups`".into());
+        return;
+    };
+
+    // 如果已存在同名组，先移除再重新生成
+    groups.retain(|g| yaml::name_of(g) != Some(PROXY_POOL_GROUP));
+
+    // 将集合代理注入到包含其成员节点的 `select` 组；若无匹配则注入到第一个 `select` 组
+    let mut matched_any = false;
+    let mut first_select: Option<usize> = None;
+    for (ix, item) in groups.iter_mut().enumerate() {
+        let Some(m) = item.as_mapping_mut() else { continue };
+        if yaml::str_of(m, "type") != Some("select") {
+            continue;
+        }
+        if first_select.is_none() {
+            first_select = Some(ix);
+        }
+        let has_member = m
+            .get("proxies")
+            .and_then(Value::as_sequence)
+            .is_some_and(|list| list.iter().filter_map(Value::as_str).any(|name| pool.nodes.iter().any(|n| n == name)));
+        if has_member {
+            prepend_group_member(m, PROXY_POOL_GROUP);
+            matched_any = true;
+        }
+    }
+    if !matched_any
+        && let Some(ix) = first_select
+        && let Some(m) = groups[ix].as_mapping_mut()
+    {
+        prepend_group_member(m, PROXY_POOL_GROUP);
+    }
+
+    groups.insert(0, Value::Mapping(group));
+}
+
+fn prepend_group_member(group: &mut Mapping, name: &str) {
+    match group.get_mut("proxies") {
+        Some(Value::Sequence(list)) => {
+            if !list.iter().any(|v| v.as_str() == Some(name)) {
+                list.insert(0, Value::from(name));
+            }
+        }
+        _ => {
+            group.insert("proxies".into(), Value::Sequence(vec![Value::from(name)]));
         }
     }
 }
@@ -676,5 +777,55 @@ proxies:
         let out_missing = enhance(inp_missing);
         assert_eq!(out_missing.warnings.len(), 1);
         assert!(out_missing.warnings[0].contains("gone"));
+    }
+
+    #[test]
+    fn proxy_pool_creates_group_and_injects_into_select_groups() {
+        use crate::profile::{LoadBalanceStrategy, PROXY_POOL_GROUP, ProxyPool, ProxyPoolMode};
+
+        let base = Mapping::new();
+        let dns = DnsConfig::default();
+        let controller = LocalController::Unix("/run/cg.sock".into());
+        let s = settings();
+        let profile = r#"
+proxies:
+  - { name: hk1, type: ss, server: 1.1.1.1, port: 443 }
+  - { name: sg1, type: vless, server: 2.2.2.2, port: 443 }
+  - { name: jp1, type: trojan, server: 3.3.3.3, port: 443 }
+proxy-groups:
+  - { name: Proxy, type: select, proxies: [hk1, sg1, jp1] }
+  - { name: AdBlock, type: select, proxies: [REJECT, DIRECT] }
+"#;
+        let mut inp = input(profile, &base, &s, &dns, &controller);
+        inp.chain.proxy_pool = ProxyPool {
+            mode: ProxyPoolMode::LoadBalance,
+            strategy: LoadBalanceStrategy::RoundRobin,
+            nodes: vec!["hk1".into(), "sg1".into()],
+        };
+        let out = enhance(inp);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let groups = out.config["proxy-groups"].as_sequence().unwrap();
+        let pool = groups[0].as_mapping().unwrap();
+        assert_eq!(yaml::str_of(pool, "name"), Some(PROXY_POOL_GROUP));
+        assert_eq!(yaml::str_of(pool, "type"), Some("load-balance"));
+        assert_eq!(yaml::str_of(pool, "strategy"), Some("round-robin"));
+        assert_eq!(pool["proxies"].as_sequence().unwrap(), &vec![Value::from("hk1"), Value::from("sg1")]);
+        // Proxy 组包含成员节点，自动前置集合代理；AdBlock 不含成员节点，不被污染
+        let proxy_group = groups.iter().find(|g| yaml::name_of(g) == Some("Proxy")).unwrap().as_mapping().unwrap();
+        assert_eq!(proxy_group["proxies"].as_sequence().unwrap()[0], Value::from(PROXY_POOL_GROUP));
+        let adblock = groups.iter().find(|g| yaml::name_of(g) == Some("AdBlock")).unwrap().as_mapping().unwrap();
+        assert!(!adblock["proxies"].as_sequence().unwrap().contains(&Value::from(PROXY_POOL_GROUP)));
+
+        // 故障转移模式不写 strategy
+        let mut inp_fb = input(profile, &base, &s, &dns, &controller);
+        inp_fb.chain.proxy_pool = ProxyPool {
+            mode: ProxyPoolMode::Fallback,
+            strategy: LoadBalanceStrategy::RoundRobin,
+            nodes: vec!["sg1".into(), "jp1".into()],
+        };
+        let out_fb = enhance(inp_fb);
+        let pool_fb = out_fb.config["proxy-groups"].as_sequence().unwrap()[0].as_mapping().unwrap();
+        assert_eq!(yaml::str_of(pool_fb, "type"), Some("fallback"));
+        assert!(!pool_fb.contains_key("strategy"));
     }
 }

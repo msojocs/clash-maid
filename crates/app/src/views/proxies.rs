@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cm_config::Uid;
+use cm_config::profile::{LoadBalanceStrategy, PROXY_POOL_GROUP, ProxyPool, ProxyPoolMode};
 use cm_core::proxies::{DelayMap, DelayState, GLOBAL, GroupView, Member, SortMode, arrange, test_url};
 use cm_mihomo::TunnelMode;
 use gpui_kit::assets::IconName as Lucide;
@@ -103,6 +104,14 @@ pub struct ProxiesPage {
     chain_profile: Option<Uid>,
     /// 正在应用链式代理；drop 时取消
     applying_chain: Option<Task<()>>,
+    /// 集合代理编辑面板是否展开
+    pool_open: bool,
+    /// 当前正在编辑的集合代理配置
+    pool_draft: ProxyPool,
+    /// `pool_draft` 对应的订阅 uid；切换订阅时自动同步
+    pool_profile: Option<Uid>,
+    /// 正在应用集合代理；drop 时取消
+    applying_pool: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -179,6 +188,7 @@ impl ProxiesPage {
             cx.observe(&models.base, |_, _, cx| cx.notify()),
             cx.observe(&models.profiles, |this, _, cx| {
                 this.sync_chain_profile(cx);
+                this.sync_pool_profile(cx);
                 cx.notify();
             }),
             cx.observe(&models.settings, |this, _, cx| this.invalidate(cx)),
@@ -201,9 +211,14 @@ impl ProxiesPage {
             chain_draft: Vec::new(),
             chain_profile: None,
             applying_chain: None,
+            pool_open: false,
+            pool_draft: ProxyPool::default(),
+            pool_profile: None,
+            applying_pool: None,
             _subscriptions: subscriptions,
         };
         page.sync_chain_profile(cx);
+        page.sync_pool_profile(cx);
         page
     }
 
@@ -383,6 +398,7 @@ impl ProxiesPage {
     fn toggle_chain(&mut self, cx: &mut Context<Self>) {
         self.chain_open = !self.chain_open;
         if self.chain_open {
+            self.pool_open = false;
             self.providers = None;
             let (uid, saved) = self.saved_chain(cx);
             self.chain_profile = uid;
@@ -457,6 +473,121 @@ impl ProxiesPage {
                             }
                         } else {
                             notify::success(t!("proxies.chain.disabled"), cx);
+                        }
+                    }
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn saved_pool(&self, cx: &App) -> (Option<Uid>, ProxyPool) {
+        let profiles = app::models(cx).profiles.read(cx).get();
+        match profiles.current_item() {
+            Some(item) => (Some(item.uid.clone()), item.proxy_pool.clone()),
+            None => (None, ProxyPool::default()),
+        }
+    }
+
+    /// 切换订阅或外部更新集合代理时同步草稿
+    fn sync_pool_profile(&mut self, cx: &App) {
+        let (uid, saved) = self.saved_pool(cx);
+        if self.pool_profile != uid || !self.pool_open {
+            self.pool_profile = uid;
+            self.pool_draft = saved;
+        }
+    }
+
+    fn toggle_pool(&mut self, cx: &mut Context<Self>) {
+        self.pool_open = !self.pool_open;
+        if self.pool_open {
+            self.chain_open = false;
+            self.providers = None;
+            let (uid, saved) = self.saved_pool(cx);
+            self.pool_profile = uid;
+            self.pool_draft = saved;
+        }
+        cx.notify();
+    }
+
+    fn toggle_pool_node(&mut self, name: String, cx: &mut Context<Self>) {
+        if let Some(pos) = self.pool_draft.nodes.iter().position(|n| n == &name) {
+            self.pool_draft.nodes.remove(pos);
+        } else {
+            self.pool_draft.nodes.push(name);
+        }
+        cx.notify();
+    }
+
+    fn move_pool_node(&mut self, ix: usize, delta: isize, cx: &mut Context<Self>) {
+        let Some(target) = ix.checked_add_signed(delta) else { return };
+        if ix < self.pool_draft.nodes.len() && target < self.pool_draft.nodes.len() {
+            self.pool_draft.nodes.swap(ix, target);
+            cx.notify();
+        }
+    }
+
+    fn remove_pool_node(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.pool_draft.nodes.len() {
+            self.pool_draft.nodes.remove(ix);
+            cx.notify();
+        }
+    }
+
+    fn set_pool_mode(&mut self, mode: ProxyPoolMode, cx: &mut Context<Self>) {
+        if self.pool_draft.mode != mode {
+            self.pool_draft.mode = mode;
+            cx.notify();
+        }
+    }
+
+    fn set_pool_strategy(&mut self, strategy: LoadBalanceStrategy, cx: &mut Context<Self>) {
+        if self.pool_draft.strategy != strategy {
+            self.pool_draft.strategy = strategy;
+            cx.notify();
+        }
+    }
+
+    fn reset_pool(&mut self, cx: &mut Context<Self>) {
+        let (uid, saved) = self.saved_pool(cx);
+        self.pool_profile = uid;
+        self.pool_draft = saved;
+        cx.notify();
+    }
+
+    fn apply_pool(&mut self, pool: ProxyPool, cx: &mut Context<Self>) {
+        if self.applying_pool.is_some() {
+            return;
+        }
+        let Some(uid) = self.saved_pool(cx).0 else { return };
+        let target = pool.normalized();
+        let activating = target.is_active();
+        let task = app::core(cx).profiles().set_proxy_pool(uid, target.clone());
+        self.applying_pool = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.applying_pool = None;
+                match result {
+                    Ok(report) => {
+                        this.pool_draft = target.clone();
+                        if activating {
+                            notify::success(t!("proxies.pool.applied"), cx);
+                            if let Some(report) = report {
+                                let pool_warns: Vec<&str> = report
+                                    .warnings
+                                    .iter()
+                                    .map(String::as_str)
+                                    .filter(|w| w.starts_with("proxy pool:") || w.contains(PROXY_POOL_GROUP))
+                                    .collect();
+                                if !pool_warns.is_empty() {
+                                    notify::warning(pool_warns.join("\n"), cx);
+                                }
+                            }
+                            select_pool_group(&target.nodes, cx);
+                        } else {
+                            notify::success(t!("proxies.pool.disabled"), cx);
                         }
                     }
                     Err(e) => notify::core_error(&e, cx),
@@ -589,10 +720,16 @@ impl ProxiesPage {
             let (uid, chain) = self.saved_chain(cx);
             (uid.is_some(), chain.len())
         };
+        let saved_pool_len = self.saved_pool(cx).1.nodes.len();
         let chain_label: SharedString = if saved_chain_len >= 2 {
             t!("proxies.chain.title_count", n = saved_chain_len).into()
         } else {
             t!("proxies.chain.title").into()
+        };
+        let pool_label: SharedString = if saved_pool_len >= 2 {
+            t!("proxies.pool.title_count", n = saved_pool_len).into()
+        } else {
+            t!("proxies.pool.title").into()
         };
         let modes = [TunnelMode::Rule, TunnelMode::Global, TunnelMode::Direct];
         let buttons = modes.iter().map(|m| {
@@ -660,6 +797,16 @@ impl ProxiesPage {
                                 .label(chain_label)
                                 .selected(self.chain_open || saved_chain_len >= 2)
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_chain(cx))),
+                        )
+                        .child(
+                            Button::new("proxy-pool")
+                                .small()
+                                .ghost()
+                                .cursor_pointer()
+                                .icon(Icon::from(Lucide::Layers))
+                                .label(pool_label)
+                                .selected(self.pool_open || saved_pool_len >= 2)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_pool(cx))),
                         )
                     })
                     .when(has_providers || self.providers.is_some(), |this| {
@@ -1087,6 +1234,258 @@ impl ProxiesPage {
             )
     }
 
+    fn render_pool_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (_, saved) = self.saved_pool(cx);
+        let draft = &self.pool_draft;
+        let applying = self.applying_pool.is_some();
+        let modified = *draft != saved;
+        let can_apply = !applying && modified && (draft.nodes.is_empty() || draft.nodes.len() >= 2);
+        let proxies = &app::models(cx).proxies.read(cx).get().proxies;
+        let has_provider_node =
+            draft.nodes.iter().any(|name| proxies.get(name).is_some_and(|p| p.provider_name.is_some()));
+
+        let status = if saved.is_active() && !modified {
+            Tag::success().small().child(SharedString::from(t!("proxies.pool.active"))).into_any_element()
+        } else if modified {
+            Tag::warning().small().child(SharedString::from(t!("proxies.pool.unsaved"))).into_any_element()
+        } else {
+            Tag::secondary().small().child(SharedString::from(t!("proxies.pool.inactive"))).into_any_element()
+        };
+
+        let mode_buttons = ProxyPoolMode::ALL.iter().enumerate().map(|(ix, &mode)| {
+            Button::new(("pool-mode", ix))
+                .disabled(applying)
+                .when(!applying, |this| this.cursor_pointer())
+                .label(SharedString::from(t!(format!("proxies.pool.mode.{}", mode.as_str()))))
+                .selected(draft.mode == mode)
+        });
+        let strategy_buttons = LoadBalanceStrategy::ALL.iter().enumerate().map(|(ix, &strategy)| {
+            Button::new(("pool-strategy", ix))
+                .disabled(applying)
+                .when(!applying, |this| this.cursor_pointer())
+                .label(SharedString::from(t!(format!("proxies.pool.strategy.{}", strategy.as_str()))))
+                .selected(draft.strategy == strategy)
+        });
+
+        let controls = h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(SharedString::from(t!("proxies.pool.mode_label"))),
+                    )
+                    .child(
+                        ButtonGroup::new("pool-mode-group")
+                            .outline()
+                            .compact()
+                            .xsmall()
+                            .children(mode_buttons)
+                            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                                if let Some(&ix) = selected.first()
+                                    && let Some(&mode) = ProxyPoolMode::ALL.get(ix)
+                                {
+                                    this.set_pool_mode(mode, cx);
+                                }
+                            })),
+                    ),
+            )
+            .when(draft.mode == ProxyPoolMode::LoadBalance, |this| {
+                this.child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(SharedString::from(t!("proxies.pool.strategy_label"))),
+                        )
+                        .child(
+                            ButtonGroup::new("pool-strategy-group")
+                                .outline()
+                                .compact()
+                                .xsmall()
+                                .children(strategy_buttons)
+                                .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                                    if let Some(&ix) = selected.first()
+                                        && let Some(&strategy) = LoadBalanceStrategy::ALL.get(ix)
+                                    {
+                                        this.set_pool_strategy(strategy, cx);
+                                    }
+                                })),
+                        ),
+                )
+            });
+
+        let nodes_row = if draft.nodes.is_empty() {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SharedString::from(t!("proxies.pool.empty_hint")))
+                .into_any_element()
+        } else {
+            let len = draft.nodes.len();
+            let mut row = h_flex().flex_wrap().items_center().gap_2();
+            for (ix, name) in draft.nodes.iter().enumerate() {
+                let chip = h_flex()
+                    .id(("pool-node", ix))
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .child(Tag::info().xsmall().child(format!("#{}", ix + 1)))
+                    .child(div().text_xs().font_medium().child(name.clone()))
+                    .when(draft.mode == ProxyPoolMode::Fallback, |this| {
+                        this.child(
+                            Button::new(("pool-left", ix))
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::from(Lucide::ChevronLeft))
+                                .disabled(applying || ix == 0)
+                                .when(!applying && ix > 0, |this| this.cursor_pointer())
+                                .on_click(cx.listener(move |this, _, _, cx| this.move_pool_node(ix, -1, cx))),
+                        )
+                        .child(
+                            Button::new(("pool-right", ix))
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::from(Lucide::ChevronRight))
+                                .disabled(applying || ix + 1 == len)
+                                .when(!applying && ix + 1 < len, |this| this.cursor_pointer())
+                                .on_click(cx.listener(move |this, _, _, cx| this.move_pool_node(ix, 1, cx))),
+                        )
+                    })
+                    .child(
+                        Button::new(("pool-remove", ix))
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::from(Lucide::X))
+                            .disabled(applying)
+                            .when(!applying, |this| this.cursor_pointer())
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_pool_node(ix, cx))),
+                    );
+                row = row.child(chip);
+            }
+            if len == 1 {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(SharedString::from(t!("proxies.pool.need_more"))),
+                );
+            }
+            row.into_any_element()
+        };
+
+        v_flex()
+            .px_4()
+            .py_3()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.secondary.opacity(0.25))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(div().text_sm().font_semibold().child(SharedString::from(t!("proxies.pool.title"))))
+                            .child(status)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(SharedString::from(t!("proxies.pool.desc"))),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .when(saved.is_active(), |this| {
+                                this.child(
+                                    Button::new("pool-disable")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::from(Lucide::Trash))
+                                        .label(SharedString::from(t!("proxies.pool.disable")))
+                                        .disabled(applying)
+                                        .when(!applying, |this| this.cursor_pointer())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let mut cleared = this.pool_draft.clone();
+                                            cleared.nodes.clear();
+                                            this.apply_pool(cleared, cx);
+                                        })),
+                                )
+                            })
+                            .when(modified, |this| {
+                                this.child(
+                                    Button::new("pool-reset")
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::from(Lucide::RotateCcw))
+                                        .label(SharedString::from(t!("proxies.pool.reset")))
+                                        .disabled(applying)
+                                        .when(!applying, |this| this.cursor_pointer())
+                                        .on_click(cx.listener(|this, _, _, cx| this.reset_pool(cx))),
+                                )
+                            })
+                            .child({
+                                let next = draft.clone();
+                                Button::new("pool-apply")
+                                    .xsmall()
+                                    .primary()
+                                    .icon(Icon::from(Lucide::Check))
+                                    .label(SharedString::from(t!("proxies.pool.apply")))
+                                    .loading(applying)
+                                    .disabled(!can_apply)
+                                    .when(can_apply, |this| this.cursor_pointer())
+                                    .on_click(cx.listener(move |this, _, _, cx| this.apply_pool(next.clone(), cx)))
+                            })
+                            .child(
+                                Button::new("pool-close")
+                                    .xsmall()
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .icon(Icon::from(Lucide::X))
+                                    .tooltip(SharedString::from(t!("common.close")))
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_pool(cx))),
+                            ),
+                    ),
+            )
+            .child(controls)
+            .child(nodes_row)
+            .when(has_provider_node, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(SharedString::from(t!("proxies.pool.provider_warn"))),
+                )
+            })
+            .relative()
+            .with_animation(
+                "pool-panel-enter",
+                Animation::new(Duration::from_millis(160)).with_easing(ease_out_cubic),
+                |this, delta| this.opacity(delta).top(px(-6.0 * (1.0 - delta))),
+            )
+    }
+
     fn render_node(
         &self,
         id: usize,
@@ -1106,7 +1505,16 @@ impl ProxiesPage {
                 Member::Group(_) => chain_pos.is_some() || self.chain_draft.is_empty(),
                 Member::Unresolved(_) => false,
             };
-        let selectable = !self.chain_open && group.group.kind.is_selectable() && !selected;
+        let pool_pos = self.pool_open.then(|| self.pool_draft.nodes.iter().position(|n| n == &name)).flatten();
+        let poolable = self.pool_open
+            && name != PROXY_POOL_GROUP
+            && match member {
+                Member::Node(p) => !p.kind.is_builtin(),
+                Member::Group(_) => true,
+                Member::Unresolved(_) => false,
+            };
+        let picking = self.chain_open || self.pool_open;
+        let selectable = !picking && group.group.kind.is_selectable() && !selected;
 
         let mut info = match member {
             Member::Group(p) | Member::Node(p) => p.kind.as_str().to_owned(),
@@ -1126,7 +1534,8 @@ impl ProxiesPage {
             }
         }
         let delay = member.proxy().and_then(|p| delays.get(p, url));
-        let border = if chain_pos.is_some() {
+        let picked = chain_pos.is_some() || pool_pos.is_some();
+        let border = if picked {
             theme.info
         } else if selected {
             theme.primary
@@ -1144,13 +1553,19 @@ impl ProxiesPage {
             .rounded(theme.radius)
             .border_1()
             .border_color(border)
-            .when(chain_pos.is_some(), |this| this.bg(theme.info.opacity(0.08)))
-            .when(chain_pos.is_none() && selected, |this| this.bg(theme.primary.opacity(0.08)))
+            .when(picked, |this| this.bg(theme.info.opacity(0.08)))
+            .when(!picked && selected, |this| this.bg(theme.primary.opacity(0.08)))
             .when(chainable, |this| {
                 let node = name.clone();
                 this.cursor_pointer()
                     .hover(|style| style.bg(theme.list_hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_chain_node(node.clone(), cx)))
+            })
+            .when(poolable, |this| {
+                let node = name.clone();
+                this.cursor_pointer()
+                    .hover(|style| style.bg(theme.list_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_pool_node(node.clone(), cx)))
             })
             .when(selectable, |this| {
                 let (group_name, node) = (group.name().to_owned(), name.clone());
@@ -1175,7 +1590,8 @@ impl ProxiesPage {
                         Tag::secondary().xsmall().child(label)
                     };
                     this.child(tag)
-                }),
+                })
+                .when_some(pool_pos, |this, pos| this.child(Tag::info().xsmall().child(format!("#{}", pos + 1)))),
         )
         .child(
             h_flex()
@@ -1217,10 +1633,12 @@ impl Render for ProxiesPage {
         };
 
         let show_chain = running && self.chain_open && self.providers.is_none() && mode != TunnelMode::Direct;
+        let show_pool = running && self.pool_open && self.providers.is_none() && mode != TunnelMode::Direct;
         v_flex()
             .size_full()
             .child(self.render_header(running, cx))
             .when(show_chain, |this| this.child(self.render_chain_panel(cx)))
+            .when(show_pool, |this| this.child(self.render_pool_panel(cx)))
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -1257,6 +1675,25 @@ fn select_exit_node(exit: &str, cx: &mut App) {
     };
     if let Some(group) = group_name {
         app::select_proxy(group, exit.to_owned(), cx);
+    }
+}
+
+/// 应用集合代理后，自动在当前模式的对应可选组中切到“集合代理”，使其立即生效
+fn select_pool_group(nodes: &[String], cx: &mut App) {
+    let view = app::models(cx).proxies.read(cx).get().clone();
+    let group_name = if view.mode == TunnelMode::Global {
+        view.group(GLOBAL).filter(|g| g.group.kind.is_selectable()).map(|g| g.name().to_owned())
+    } else {
+        view.visible_groups()
+            .find(|g| {
+                g.group.kind.is_selectable()
+                    && (g.member(PROXY_POOL_GROUP).is_some() || nodes.iter().any(|n| g.member(n).is_some()))
+            })
+            .or_else(|| view.visible_groups().find(|g| g.group.kind.is_selectable()))
+            .map(|g| g.name().to_owned())
+    };
+    if let Some(group) = group_name {
+        app::select_proxy(group, PROXY_POOL_GROUP.to_owned(), cx);
     }
 }
 

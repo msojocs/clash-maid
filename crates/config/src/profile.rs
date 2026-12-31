@@ -382,6 +382,9 @@ pub struct ProfileItem {
     /// 链式代理节点顺序：从入口节点到出口节点（至少 2 个节点时生效）
     #[serde(deserialize_with = "nullable", skip_serializing_if = "Vec::is_empty")]
     pub proxy_chain: Vec<String>,
+    /// 集合代理配置：将多个节点组合成负载均衡 / 故障转移 / 自动测速代理组（至少 2 个节点时生效）
+    #[serde(default, skip_serializing_if = "ProxyPool::is_empty")]
+    pub proxy_pool: ProxyPool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "ProfileOption::is_empty")]
     pub option: ProfileOption,
     #[serde(flatten)]
@@ -422,6 +425,86 @@ impl ProfileItem {
     pub fn set_proxy_chain(&mut self, nodes: impl IntoIterator<Item = String>) {
         let chain = normalize_proxy_chain(nodes);
         self.proxy_chain = if chain.len() >= 2 { chain } else { Vec::new() };
+    }
+
+    /// 设置集合代理；去重去空后不足 2 个节点时视为关闭（清空节点列表）
+    pub fn set_proxy_pool(&mut self, pool: ProxyPool) {
+        self.proxy_pool = pool.normalized();
+    }
+}
+
+/// 集合代理自动生成的代理组名称
+pub const PROXY_POOL_GROUP: &str = "集合代理";
+
+/// 集合代理切换方式
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyPoolMode {
+    #[default]
+    LoadBalance,
+    Fallback,
+    UrlTest,
+}
+
+impl ProxyPoolMode {
+    pub const ALL: [Self; 3] = [Self::LoadBalance, Self::Fallback, Self::UrlTest];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LoadBalance => "load-balance",
+            Self::Fallback => "fallback",
+            Self::UrlTest => "url-test",
+        }
+    }
+}
+
+/// 负载均衡策略（仅 `ProxyPoolMode::LoadBalance` 使用）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LoadBalanceStrategy {
+    #[default]
+    ConsistentHashing,
+    RoundRobin,
+    StickySessions,
+}
+
+impl LoadBalanceStrategy {
+    pub const ALL: [Self; 3] = [Self::ConsistentHashing, Self::RoundRobin, Self::StickySessions];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ConsistentHashing => "consistent-hashing",
+            Self::RoundRobin => "round-robin",
+            Self::StickySessions => "sticky-sessions",
+        }
+    }
+}
+
+/// 集合代理配置
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ProxyPool {
+    pub mode: ProxyPoolMode,
+    pub strategy: LoadBalanceStrategy,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
+}
+
+impl ProxyPool {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.nodes.len() >= 2
+    }
+
+    /// 清理节点列表：去空、去重、排除集合代理自身；不足 2 个节点时清空节点列表
+    pub fn normalized(mut self) -> Self {
+        let nodes: Vec<String> =
+            normalize_proxy_chain(self.nodes).into_iter().filter(|n| n != PROXY_POOL_GROUP).collect();
+        self.nodes = if nodes.len() >= 2 { nodes } else { Vec::new() };
+        self
     }
 }
 

@@ -514,6 +514,75 @@ proxies:
     disabled:
       en: Proxy chain disabled
       zh-CN: 已停用链式代理
+  pool:
+    title:
+      en: Proxy Pool
+      zh-CN: 集合代理
+    title_count:
+      en: "Proxy Pool (%{n})"
+      zh-CN: "集合代理 (%{n})"
+    desc:
+      en: Pick multiple nodes below to combine into an automatic group
+      zh-CN: 点击下方多个节点组成集合，按所选策略自动分配或切换
+    active:
+      en: Active
+      zh-CN: 已生效
+    inactive:
+      en: Off
+      zh-CN: 未启用
+    unsaved:
+      en: Unsaved
+      zh-CN: 未保存
+    mode_label:
+      en: Mode
+      zh-CN: 切换方式
+    mode:
+      load-balance:
+        en: Load Balance
+        zh-CN: 负载均衡
+      fallback:
+        en: Fallback
+        zh-CN: 故障转移
+      url-test:
+        en: Auto (URL Test)
+        zh-CN: 自动测速
+    strategy_label:
+      en: Strategy
+      zh-CN: 分配策略
+    strategy:
+      consistent-hashing:
+        en: Consistent Hashing
+        zh-CN: 一致性哈希
+      round-robin:
+        en: Round Robin
+        zh-CN: 轮询
+      sticky-sessions:
+        en: Sticky Sessions
+        zh-CN: 粘性会话
+    apply:
+      en: Apply
+      zh-CN: 应用
+    reset:
+      en: Reset
+      zh-CN: 重置
+    disable:
+      en: Disable
+      zh-CN: 停用
+    empty_hint:
+      en: Click at least 2 nodes below to build a proxy pool.
+      zh-CN: 点击下方至少 2 个节点组成集合代理，应用后将自动生成“集合代理”组并切换生效。
+    need_more:
+      en: Pick at least one more node
+      zh-CN: 请再点击至少 1 个节点
+    provider_warn:
+      en: Nodes from a proxy provider are not defined in `proxies` and cannot be added to a proxy pool directly.
+      zh-CN: 注意：代理集（proxy-provider）中的节点不在订阅的 proxies 中，无法直接加入集合代理。
+    applied:
+      en: Proxy pool applied
+      zh-CN: 集合代理已应用
+    disabled:
+      en: Proxy pool disabled
+      zh-CN: 已停用集合代理
 
 providers:
   title:
