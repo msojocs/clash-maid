@@ -1303,6 +1303,23 @@ fn core_page(anim: PageAnim, cx: &App) -> SettingPage {
             .on_click(|_, _, cx| app::run(Command::RestartCore, cx))
     });
 
+    let upgrade_busy = app::models(cx).upgrade.read(cx).busy();
+    let channel_items = CORE_CHANNELS.iter().map(|(_, key)| (SharedString::from(*key), t!(*key).into())).collect();
+    let channel = SettingField::dropdown(
+        channel_items,
+        |cx| {
+            let value = models::settings(cx).core.channel;
+            CORE_CHANNELS.iter().find(|(o, _)| *o == value).map(|(_, key)| SharedString::from(*key)).unwrap_or_default()
+        },
+        |key, cx| {
+            if let Some(&(value, _)) = CORE_CHANNELS.iter().find(|(_, k)| *k == key.as_ref()) {
+                let upgrade = app::models(cx).upgrade.clone();
+                upgrade.update(cx, |upgrade, cx| upgrade.switch_channel(value, cx));
+            }
+        },
+    )
+    .cursor_pointer();
+
     anim.groups(
         SettingPage::new(t!("settings.core.title").into_owned()).icon(Icon::from(Lucide::Cpu)),
         [
@@ -1310,11 +1327,9 @@ fn core_page(anim: PageAnim, cx: &App) -> SettingPage {
                 SettingItem::new(t!("settings.core.running").into_owned(), running)
                     .description(running_desc)
                     .disabled(busy),
-                SettingItem::new(
-                    t!("settings.core.channel").into_owned(),
-                    choice(CORE_CHANNELS, |s| s.core.channel, |s, v| s.core.channel = v),
-                )
-                .description(t!("settings.core.channel_desc").into_owned()),
+                SettingItem::new(t!("settings.core.channel").into_owned(), channel)
+                    .description(t!("settings.core.channel_desc").into_owned())
+                    .disabled(busy || upgrade_busy),
                 version,
                 upgrade_item(cx),
                 SettingItem::new(t!("settings.core.restart").into_owned(), restart),

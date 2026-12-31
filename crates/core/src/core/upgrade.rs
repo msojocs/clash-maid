@@ -241,12 +241,22 @@ impl CoreUpgrader {
         self.progress.subscribe()
     }
 
+    /// 检查本地是否已有指定渠道的可用内核（用户副本或内置副本）
+    pub async fn has_core(&self, channel: CoreChannel) -> bool {
+        self.deps.locator.resolve(channel).await.is_ok()
+    }
+
     /// 查询设置中所选渠道的最新版本
     pub async fn check(&self) -> Result<CoreUpdate> {
+        let channel = self.deps.settings.get().core.channel;
+        self.check_channel(channel).await
+    }
+
+    /// 查询指定渠道的最新版本
+    pub async fn check_channel(&self, channel: CoreChannel) -> Result<CoreUpdate> {
         let _busy = self.lock()?;
         let _idle = BackToIdle(&self.progress);
         self.progress.send_replace(UpgradeProgress::Checking);
-        let channel = self.deps.settings.get().core.channel;
         let url = version_url(&self.releases, channel);
         let preferred = *self.preferred_source.lock();
         let mut errors = Vec::new();
@@ -420,7 +430,7 @@ impl CoreUpgrader {
         });
         let wanted = match cores.into_iter().find(|(c, _)| *c == channel) {
             Some((_, trusted)) => trusted != version,
-            None => state.channel == channel && self.prefers_service(),
+            None => self.prefers_service(),
         };
         wanted.then_some(admin)
     }

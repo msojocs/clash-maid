@@ -2,8 +2,10 @@
 
 use std::rc::Rc;
 
+use cm_config::settings::CoreChannel;
 use cm_core::AppCore;
 use cm_core::core::upgrade::{CoreUpdate, UpgradeProgress, Upgraded};
+use cm_core::settings::Timing;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use rust_i18n::t;
 
@@ -102,6 +104,66 @@ impl CoreUpgrade {
                             description: t!("settings.core.upgrade_manual_desc").into(),
                             ok: t!("settings.core.restart").into(),
                             on_ok: Rc::new(|cx: &mut App| crate::app::run(Command::RestartCore, cx)),
+                        };
+                        show_manual(command, prompt, cx);
+                    }
+                    Err(e) if e.is_cancelled() => {}
+                    Err(e) => notify::core_error(&e, cx),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 切换内核渠道：本地已有该渠道内核时直接切换；否则保持当前内核运行先下载安装，完成后再切换
+    pub fn switch_channel(&mut self, channel: CoreChannel, cx: &mut Context<Self>) {
+        if self.busy() || crate::models::settings(cx).core.channel == channel {
+            return;
+        }
+        let core = self.core.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let has_local = core.has_core(channel).await.unwrap_or(false);
+            if has_local {
+                let _ = this.update(cx, |this, cx| {
+                    this.task = None;
+                    crate::models::update_settings(cx, Timing::Immediate, move |s| s.core.channel = channel);
+                    cx.notify();
+                });
+                return;
+            }
+            let update = match core.check_core_update_for(channel).await {
+                Ok(update) => update,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.task = None;
+                        if !e.is_cancelled() {
+                            notify::core_error(&e, cx);
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let result = core.upgrade_core(update.clone()).await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                match result {
+                    Ok(Upgraded::Done) => {
+                        this.update = None;
+                        crate::models::update_settings(cx, Timing::Immediate, move |s| s.core.channel = channel);
+                        notify::success(t!("settings.core.upgraded", version = update.latest), cx);
+                    }
+                    Ok(Upgraded::Manual { command }) => {
+                        this.update = None;
+                        let prompt = ManualPrompt {
+                            description: t!("settings.core.upgrade_manual_desc").into(),
+                            ok: t!("settings.core.restart").into(),
+                            on_ok: Rc::new(move |cx: &mut App| {
+                                crate::models::update_settings(cx, Timing::Immediate, move |s| {
+                                    s.core.channel = channel
+                                });
+                            }),
                         };
                         show_manual(command, prompt, cx);
                     }

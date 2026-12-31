@@ -476,10 +476,22 @@ impl AppCore {
         CoreTask::spawn(&self.inner.rt, async move { sysproxy.resume_guard().await })
     }
 
+    /// 检查本地是否已有指定渠道的可用内核
+    pub fn has_core(&self, channel: cm_config::settings::CoreChannel) -> CoreTask<bool> {
+        let upgrader = self.inner.upgrader.clone();
+        CoreTask::spawn(&self.inner.rt, async move { Ok(upgrader.has_core(channel).await) })
+    }
+
     /// 查询设置中所选渠道的最新内核版本
     pub fn check_core_update(&self) -> CoreTask<CoreUpdate> {
         let upgrader = self.inner.upgrader.clone();
         CoreTask::spawn(&self.inner.rt, async move { upgrader.check().await })
+    }
+
+    /// 查询指定渠道的最新内核版本
+    pub fn check_core_update_for(&self, channel: cm_config::settings::CoreChannel) -> CoreTask<CoreUpdate> {
+        let upgrader = self.inner.upgrader.clone();
+        CoreTask::spawn(&self.inner.rt, async move { upgrader.check_channel(channel).await })
     }
 
     /// 下载并安装新内核，服务也在用时经管理员授权交给服务，这个渠道正在使用时重启内核。

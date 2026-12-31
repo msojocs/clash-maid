@@ -19,9 +19,9 @@ commands:
   golden [--bless]   run the enhance pipeline golden tests; --bless rewrites the expected files
   licenses [--check] write assets/THIRD-PARTY-LICENSES.txt; --check fails if it is out of date
   deps               check that the workspace crates depend on each other only in the allowed direction
-  fetch-core [--target <triple>] [--out <dir>] [--no-alpha]
-                     download the bundled mihomo: stable as pinned in packaging/mihomo.json, and the
-                     latest alpha; both are checked against their sha256
+  fetch-core [--target <triple>] [--out <dir>] [--alpha]
+                     download the bundled stable mihomo as pinned in packaging/mihomo.json (checked
+                     against its sha256); pass --alpha to also download the latest alpha core
   fetch-core --update
                      pin the latest stable mihomo in packaging/mihomo.json
   bundle --format deb|rpm|tar|appimage|nsis|zip|dmg [--target <triple>] [--cores <dir>] [--out <dir>]
@@ -50,13 +50,14 @@ fn main() -> Result<()> {
         ["deps"] => deps::run(),
         ["fetch-core", "--update"] => fetch::update_pins(),
         ["fetch-core", rest @ ..] => {
-            let mut options = fetch::CoreOptions { target: None, out: None, alpha: true };
+            let mut options = fetch::CoreOptions { target: None, out: None, alpha: false };
             let mut rest = rest.iter().copied();
             while let Some(arg) = rest.next() {
                 let mut value = || rest.next().with_context(|| format!("{arg} needs a value"));
                 match arg {
                     "--target" => options.target = Some(value()?.to_owned()),
                     "--out" => options.out = Some(PathBuf::from(value()?)),
+                    "--alpha" => options.alpha = true,
                     "--no-alpha" => options.alpha = false,
                     _ => return fail(),
                 }

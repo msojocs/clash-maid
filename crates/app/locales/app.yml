@@ -1750,8 +1750,8 @@ settings:
       en: Core channel
       zh-CN: 内核渠道
     channel_desc:
-      en: Switching restarts the core
-      zh-CN: 切换后会重启内核
+      en: Switching restarts the core; Alpha is downloaded automatically if not yet installed
+      zh-CN: 切换后会重启内核；首次切换到 Alpha 预览版时自动下载
     channel_stable:
       en: Stable
       zh-CN: 稳定版

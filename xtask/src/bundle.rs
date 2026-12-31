@@ -165,11 +165,8 @@ impl Inputs {
             None => "run `cargo xtask fetch-core` or pass --cores".to_owned(),
         };
         let cores = options.cores.clone().unwrap_or_else(|| crate::fetch::core_dir(root, target));
-        let mut core_files = vec![("maid-mihomo", file(cores.join(format!("maid-mihomo{exe}")), &fetch_core)?)];
-        match file(cores.join(format!("maid-mihomo-alpha{exe}")), &fetch_core) {
-            Ok(path) => core_files.push(("maid-mihomo-alpha", path)),
-            Err(e) => eprintln!("warning: {e}; the package has no alpha core"),
-        }
+        // 安装包只附带稳定版内核；Alpha 内核由用户在切换渠道时按需下载
+        let core_files = vec![("maid-mihomo", file(cores.join(format!("maid-mihomo{exe}")), &fetch_core)?)];
         let built = "the release build did not produce it";
         Ok(Self {
             exe,
