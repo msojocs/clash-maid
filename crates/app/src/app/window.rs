@@ -7,8 +7,8 @@ use cm_config::settings::{CloseBehavior, Page};
 use cm_config::state::WindowState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Entity, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, DisplayId, Entity, Pixels, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, point, px, size,
 };
 
 use super::AppGlobal;
@@ -19,6 +19,10 @@ const DEFAULT_SIZE: (f32, f32) = (1000.0, 680.0);
 const MIN_SIZE: (f32, f32) = (800.0, 560.0);
 /// 判断保存的位置是否还在某个显示器上时，只看窗口顶部这一条（标题栏）
 const TITLE_BAR_HEIGHT: f32 = 40.0;
+/// 非最大化窗口高度（或宽度）距离工作区边缘不足该阈值时，视为占满屏幕并回退到舒适尺寸
+const FULL_EDGE_EPSILON: f32 = 8.0;
+/// 回退默认尺寸时，最多占工作区高度/宽度的比例
+const FALLBACK_MAX_RATIO: f32 = 0.85;
 
 pub struct MainWindow {
     pub handle: AnyWindowHandle,
@@ -152,14 +156,97 @@ fn initial_page(cx: &App) -> Page {
     cx.global::<AppGlobal>().last_page.unwrap_or_else(|| models::settings(cx).general.start_page)
 }
 
-fn restore_bounds(saved: &WindowState, cx: &App) -> WindowBounds {
-    let window_size = size(px(saved.width.max(MIN_SIZE.0)), px(saved.height.max(MIN_SIZE.1)));
-    let title_bar = Bounds::new(point(px(saved.x), px(saved.y)), size(window_size.width, px(TITLE_BAR_HEIGHT)));
-    // 显示器拔掉之后，保存的位置可能已经不在屏幕上
-    let visible = cx.displays().iter().any(|display| display.bounds().intersects(&title_bar));
-    let bounds =
-        if visible { Bounds::new(title_bar.origin, window_size) } else { Bounds::centered(None, window_size, cx) };
-    if saved.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }
+fn restore_bounds(saved: Option<&WindowState>, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let displays: Vec<(DisplayId, Bounds<Pixels>)> =
+        cx.displays().into_iter().map(|d| (d.id(), d.visible_bounds())).collect();
+    let primary = cx.primary_display().map(|d| (d.id(), d.visible_bounds())).or_else(|| displays.first().copied());
+    resolve_window_bounds(saved, &displays, primary)
+}
+
+/// 根据保存的窗口状态与当前各显示器的可见工作区（不含任务栏），计算合理的窗口位置、大小与目标显示器。
+///
+/// 解决两类会导致非最大化窗口高度占满屏幕的问题：
+/// 1. Windows 上若未传 `display_id` 或窗口中心不在主显示器，GPUI 会回退到 `DEFAULT_WINDOW_SIZE`（1536×1095）
+///    并贴满屏幕高度；
+/// 2. 贴边吸附、切换分辨率/DPI 或此前异常保存导致非最大化高度已占满工作区时，回退到舒适高度并限制在工作区内。
+fn resolve_window_bounds(
+    saved: Option<&WindowState>,
+    displays: &[(DisplayId, Bounds<Pixels>)],
+    primary: Option<(DisplayId, Bounds<Pixels>)>,
+) -> (WindowBounds, Option<DisplayId>) {
+    let comfortable =
+        |default: f32, min: f32, avail: f32| -> f32 { default.min(avail * FALLBACK_MAX_RATIO).max(min.min(avail)) };
+
+    let Some(saved) = saved else {
+        let Some((id, area)) = primary else {
+            let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)));
+            return (WindowBounds::Windowed(bounds), None);
+        };
+        let w = comfortable(DEFAULT_SIZE.0, MIN_SIZE.0, f32::from(area.size.width));
+        let h = comfortable(DEFAULT_SIZE.1, MIN_SIZE.1, f32::from(area.size.height));
+        let bounds = centered_in(area, w, h);
+        return (WindowBounds::Windowed(bounds), Some(id));
+    };
+
+    let raw_w = if saved.width.is_finite() { saved.width } else { DEFAULT_SIZE.0 };
+    let raw_h = if saved.height.is_finite() { saved.height } else { DEFAULT_SIZE.1 };
+    let raw_x = if saved.x.is_finite() { saved.x } else { 0.0 };
+    let raw_y = if saved.y.is_finite() { saved.y } else { 0.0 };
+
+    let raw_bounds =
+        Bounds::new(point(px(raw_x), px(raw_y)), size(px(raw_w.max(MIN_SIZE.0)), px(raw_h.max(MIN_SIZE.1))));
+    let title_bar = Bounds::new(raw_bounds.origin, size(raw_bounds.size.width, px(TITLE_BAR_HEIGHT)));
+
+    // 优先选包含窗口中心点的显示器，其次选与标题栏相交的显示器，否则回退到主显示器
+    let matched = displays
+        .iter()
+        .find(|(_, area)| area.contains(&raw_bounds.center()))
+        .or_else(|| displays.iter().find(|(_, area)| area.intersects(&title_bar)))
+        .copied();
+    let Some((display_id, area)) = matched.or(primary) else {
+        let w = raw_w.max(MIN_SIZE.0);
+        let h = raw_h.max(MIN_SIZE.1);
+        let bounds = Bounds::new(point(px(raw_x), px(raw_y)), size(px(w), px(h)));
+        let wb = if saved.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+        return (wb, None);
+    };
+
+    let avail_w = f32::from(area.size.width);
+    let avail_h = f32::from(area.size.height);
+    let min_w = MIN_SIZE.0.min(avail_w);
+    let min_h = MIN_SIZE.1.min(avail_h);
+
+    let full_w = raw_w >= avail_w - FULL_EDGE_EPSILON;
+    let full_h = raw_h >= avail_h - FULL_EDGE_EPSILON;
+    let w = if full_w { comfortable(DEFAULT_SIZE.0, MIN_SIZE.0, avail_w) } else { raw_w.clamp(min_w, avail_w) };
+    let h = if full_h { comfortable(DEFAULT_SIZE.1, MIN_SIZE.1, avail_h) } else { raw_h.clamp(min_h, avail_h) };
+
+    let bounds = if matched.is_some() {
+        let area_x = f32::from(area.origin.x);
+        let area_y = f32::from(area.origin.y);
+        let x = if full_w {
+            area_x + ((avail_w - w) / 2.0).max(0.0)
+        } else {
+            raw_x.clamp(area_x, area_x + (avail_w - w).max(0.0))
+        };
+        let y = if full_h {
+            area_y + ((avail_h - h) / 2.0).max(0.0)
+        } else {
+            raw_y.clamp(area_y, area_y + (avail_h - h).max(0.0))
+        };
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    } else {
+        centered_in(area, w, h)
+    };
+
+    let wb = if saved.maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) };
+    (wb, Some(display_id))
+}
+
+fn centered_in(area: Bounds<Pixels>, w: f32, h: f32) -> Bounds<Pixels> {
+    let x = f32::from(area.origin.x) + ((f32::from(area.size.width) - w) / 2.0).max(0.0);
+    let y = f32::from(area.origin.y) + ((f32::from(area.size.height) - h) / 2.0).max(0.0);
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
 }
 
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
@@ -169,12 +256,10 @@ fn window_icon() -> Option<Arc<image::RgbaImage>> {
 
 fn open(cx: &mut App) {
     let saved = super::core(cx).app_state().borrow().window;
-    let bounds = match &saved {
-        Some(saved) => restore_bounds(saved, cx),
-        None => WindowBounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx),
-    };
+    let (bounds, display_id) = restore_bounds(saved.as_ref(), cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
+        display_id,
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(cm_platform::APP_ID.to_owned()),
@@ -246,4 +331,47 @@ pub fn watch_closed(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(id: u64, x: f32, y: f32, w: f32, h: f32) -> (DisplayId, Bounds<Pixels>) {
+        (DisplayId::new(id), Bounds::new(point(px(x), px(y)), size(px(w), px(h))))
+    }
+
+    #[test]
+    fn full_height_windowed_state_resets_to_comfortable_height() {
+        let primary = display(1, 0.0, 0.0, 1920.0, 1032.0);
+        let saved = WindowState { width: 1000.0, height: 1032.0, x: 200.0, y: 0.0, maximized: false };
+        let (wb, did) = resolve_window_bounds(Some(&saved), &[primary], Some(primary));
+        assert_eq!(did, Some(primary.0));
+        let WindowBounds::Windowed(b) = wb else { panic!("expected windowed") };
+        assert_eq!(f32::from(b.size.width), 1000.0);
+        assert_eq!(f32::from(b.size.height), DEFAULT_SIZE.1);
+        assert!(f32::from(b.origin.y) > 0.0);
+    }
+
+    #[test]
+    fn secondary_monitor_keeps_display_id_and_position() {
+        let primary = display(1, 0.0, 0.0, 1920.0, 1032.0);
+        let secondary = display(2, 1920.0, 0.0, 1920.0, 1032.0);
+        let saved = WindowState { width: 1100.0, height: 720.0, x: 2100.0, y: 120.0, maximized: false };
+        let (wb, did) = resolve_window_bounds(Some(&saved), &[primary, secondary], Some(primary));
+        assert_eq!(did, Some(secondary.0));
+        let WindowBounds::Windowed(b) = wb else { panic!("expected windowed") };
+        assert_eq!((f32::from(b.origin.x), f32::from(b.origin.y)), (2100.0, 120.0));
+        assert_eq!((f32::from(b.size.width), f32::from(b.size.height)), (1100.0, 720.0));
+    }
+
+    #[test]
+    fn high_dpi_small_screen_clamps_default_height() {
+        let primary = display(1, 0.0, 0.0, 1280.0, 672.0);
+        let (wb, did) = resolve_window_bounds(None, &[primary], Some(primary));
+        assert_eq!(did, Some(primary.0));
+        let WindowBounds::Windowed(b) = wb else { panic!("expected windowed") };
+        assert!(f32::from(b.size.height) < 672.0);
+        assert!(f32::from(b.size.height) >= MIN_SIZE.1);
+    }
 }
