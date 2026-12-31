@@ -80,13 +80,16 @@ const PAGE_TRANSITION_DURATION: Duration = Duration::from_millis(200);
 const PAGE_SLIDE_PX: f32 = 20.0;
 const NAV_ROW_REM: f32 = 2.25;
 const NAV_GAP_REM: f32 = 0.75;
+const NAV_INDICATOR_REM: f32 = 1.125;
 
-/// SidebarMenu 只支持静态选中背景。过渡时在同一滚动区域内给原菜单垫一层滑块，
-/// 到位后由 SidebarMenuItem 恢复绘制选中态。
+/// SidebarMenu 只支持静态选中背景，也不提供左侧选中指示滑块。
+/// 这里在同一滚动区域内叠加：过渡时在菜单底层垫一层滑动背景（到位后交回 SidebarMenuItem 绘制选中态），
+/// 并在左侧始终叠加一条随选中项平滑滑动的小指示滑块。
 #[derive(Clone)]
 struct NavMenu {
     menu: SidebarMenu,
-    sliding_row: Option<f32>,
+    /// `(当前视觉行号, 是否正在过渡滑动)`
+    selection: Option<(f32, bool)>,
 }
 
 impl Collapsible for NavMenu {
@@ -102,14 +105,15 @@ impl Collapsible for NavMenu {
 
 impl SidebarItem for NavMenu {
     fn render(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let row_top = |row: f32| rems(row * (NAV_ROW_REM + NAV_GAP_REM));
         div()
             .relative()
             .w_full()
-            .when_some(self.sliding_row, |this, row| {
+            .when_some(self.selection.filter(|&(_, sliding)| sliding), |this, (row, _)| {
                 this.child(
                     div()
                         .absolute()
-                        .top(rems(row * (NAV_ROW_REM + NAV_GAP_REM)))
+                        .top(row_top(row))
                         .w_full()
                         .h(rems(NAV_ROW_REM))
                         .rounded(cx.theme().radius)
@@ -117,6 +121,17 @@ impl SidebarItem for NavMenu {
                 )
             })
             .child(self.menu.render(id, window, cx))
+            .when_some(self.selection, |this, (row, _)| {
+                this.child(
+                    div().absolute().top(row_top(row)).left_0().h(rems(NAV_ROW_REM)).flex().items_center().child(
+                        div()
+                            .w(px(3.0))
+                            .h(rems(NAV_INDICATOR_REM))
+                            .rounded_full()
+                            .bg(cx.theme().tokens.sidebar_primary),
+                    ),
+                )
+            })
     }
 }
 
@@ -280,7 +295,7 @@ impl MainView {
     fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let collapsed = models::settings(cx).ui.sidebar_collapsed;
         let pages = sidebar_pages(cx);
-        let sliding_row = pages.iter().position(|&page| page == self.page).and_then(|index| {
+        let selection = pages.iter().position(|&page| page == self.page).map(|index| {
             let motion = transition_with_status(
                 "nav-selection",
                 index as f32,
@@ -288,18 +303,19 @@ impl MainView {
                 window,
                 cx,
             );
-            (motion.status == MotionStatus::Running).then_some(motion.value)
+            (motion.value, motion.status == MotionStatus::Running)
         });
+        let sliding = selection.is_some_and(|(_, running)| running);
         let items = pages.into_iter().map(|page| {
             SidebarMenuItem::new(page_title(page))
                 .icon(Icon::from(page_icon(page)))
-                .active(self.page == page && sliding_row.is_none())
+                .active(self.page == page && !sliding)
                 .min_h(rems(NAV_ROW_REM))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
         });
         let menu = SidebarMenu::new().gap(rems(NAV_GAP_REM)).children(items);
-        Sidebar::new("nav").collapsed(collapsed).child(NavMenu { menu, sliding_row }).footer(
+        Sidebar::new("nav").collapsed(collapsed).child(NavMenu { menu, selection }).footer(
             v_flex().w_full().gap_2().when(!collapsed, |this| this.child(self.render_status(cx))).child(
                 SidebarToggleButton::new().collapsed(collapsed).on_click(move |_, _, cx| {
                     models::update_settings(cx, Timing::Immediate, move |s: &mut AppSettings| {
