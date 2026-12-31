@@ -11,8 +11,7 @@ pub const DATA_DIR_ENV: &str = "CLASH_MAID_DATA_DIR";
 /// 可执行文件旁存在这个文件时进入便携模式
 pub const PORTABLE_MARKER: &str = ".portable";
 
-/// 开发构建与正式版分开，避免互相干扰
-const APP_DIR: &str = if cfg!(debug_assertions) { "clash-maid-dev" } else { "clash-maid" };
+const APP_DIR: &str = "clash-maid";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {
